@@ -379,7 +379,24 @@ class GoTuiRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await scan_task
 
-    @staticmethod
+    def _print_usage_summary(self) -> None:
+        """Print token/usage summary to the terminal after the TUI exits."""
+        if self.report_state is None:
+            return
+        usage = self.report_state.get_total_llm_usage()
+        if not usage:
+            return
+        total_tokens = usage.get("total_tokens", 0)
+        cost = usage.get("cost", 0)
+        if total_tokens == 0 and cost == 0:
+            return
+        print("\n=== Scan Summary ===", file=sys.__stdout__)
+        if total_tokens:
+            print(f"Total tokens used: {total_tokens}", file=sys.__stdout__)
+        if cost:
+            print(f"Total cost: ${cost:.4f}", file=sys.__stdout__)
+        print("====================\n", file=sys.__stdout__)
+
     def binary_command() -> list[str]:
         source = tui_source_dir()
         # A checkout may also contain a stale wheel/build sidecar. Running the
@@ -456,11 +473,10 @@ class GoTuiRuntime:
                 sys.stdout = original_stdout
                 sys.stderr = original_stderr
                 output_sink.close()
-        # Mirror run_tui: surface the captured scan failure once the app has
-        # exited cleanly so the CLI reports it instead of exiting 0.
-        if self.scan_error is not None:
-            raise self.scan_error
-
-
-async def run_go_tui(args: argparse.Namespace) -> None:
+            # Mirror run_tui: surface the captured scan failure once the app has
+            # exited cleanly so the CLI reports it instead of exiting 0.
+            if self.scan_error is not None:
+                raise self.scan_error
+        # Print token/usage summary to the terminal after the TUI exits.
+        self._print_usage_summary()
     await GoTuiRuntime(args).run()

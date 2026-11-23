@@ -466,6 +466,9 @@ async def cleanup(scan_id: str) -> None:
     swallowed. We never want a cleanup failure to prevent the next
     scan from starting; the worst case is a stranded container that
     Docker's normal reaping will catch on next ``docker prune``.
+
+    Every blocking call is wrapped in a timeout so a stuck container
+    or unresponsive Docker daemon cannot freeze the caller.
     """
     bundle = _SESSION_CACHE.pop(scan_id, None)
     if bundle is None:
@@ -475,14 +478,21 @@ async def cleanup(scan_id: str) -> None:
     caido_client = bundle.get("caido_client")
     if caido_client is not None:
         try:
-            await caido_client.aclose()
+            await asyncio.wait_for(caido_client.aclose(), timeout=15.0)
+        except asyncio.TimeoutError:
+            logger.warning("cleanup(%s): caido_client.aclose() timed out", scan_id)
         except Exception:  # noqa: BLE001
             logger.debug("cleanup(%s): caido_client.aclose() raised", scan_id, exc_info=True)
 
     client = bundle["client"]
     try:
-        await client.delete(bundle["session"])
+        await asyncio.wait_for(client.delete(bundle["session"]), timeout=30.0)
         logger.info("Cleaned up sandbox session for scan %s", scan_id)
+    except asyncio.TimeoutError:
+        logger.error(
+            "cleanup(%s): client.delete timed out; container may be orphaned",
+            scan_id,
+        )
     except Exception:
         logger.exception(
             "cleanup(%s): client.delete raised; container may need manual reaping",
@@ -492,6 +502,10 @@ async def cleanup(scan_id: str) -> None:
     docker_client = getattr(client, "docker_client", None)
     if docker_client is not None:
         try:
-            docker_client.close()
+            await asyncio.wait_for(
+                asyncio.to_thread(docker_client.close), timeout=10.0
+            )
+        except asyncio.TimeoutError:
+            logger.debug("cleanup(%s): docker_client.close() timed out", scan_id)
         except Exception:  # noqa: BLE001
             logger.debug("cleanup(%s): docker_client.close() raised", scan_id, exc_info=True)
