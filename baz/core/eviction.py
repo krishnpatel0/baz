@@ -29,6 +29,7 @@ just stops paying to re-read raw bytes it has finished with.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -97,7 +98,10 @@ _EST_CHARS_PER_TOKEN = 4
 
 # Tool results arrive as text; the stand-in has to survive being re-sent as
 # part of the same message list, so it is plain text with the original handle.
-_STANDIN = "[{tool} output evicted after {turns} turns — {chars} chars]\n{path_line}{summary}"
+_STANDIN = "[{tool} output evicted {turns} tool results ago — {chars} chars]\n{path_line}{summary}"
+
+NOT_RETAINED_LINE = "full text: not retained — re-run the command if you need it\n"
+_SPILL_PATH = re.compile(r"full output saved to (\S+) in the sandbox")
 
 _NO_RECORD_MARKER = (
     "\n! no note recorded after this result — if it mattered, record it now "
@@ -215,7 +219,12 @@ def _path_line(item: dict[str, Any]) -> str:
         value = item.get(key)
         if isinstance(value, str) and value.strip():
             return f"full text: {value}\n"
-    return "full text: not retained — re-run the command if you need it\n"
+    # Output too large for history was spilled when it arrived; the notice
+    # inside the text names the file. SDK items never carry a path key.
+    match = _SPILL_PATH.search(_text_of(item))
+    if match:
+        return f"full text: {match.group(1)}\n"
+    return NOT_RETAINED_LINE
 
 
 def _replace_text(item: dict[str, Any], replacement: str) -> dict[str, Any]:
@@ -276,7 +285,8 @@ def evict(items: list[Any], *, keep_recent: int = KEEP_RECENT) -> tuple[list[Any
             continue
 
         summary = _summarise(text)
-        turns_old = sum(1 for j in result_indices if j < index and j in eligible) + 1
+        # Age: tool results that arrived after this one (it was the position).
+        turns_old = sum(1 for j in result_indices if j > index)
         standin = _STANDIN.format(
             tool=str(item.get("name") or item.get("tool") or "tool"),
             turns=turns_old,
@@ -301,6 +311,35 @@ def evict(items: list[Any], *, keep_recent: int = KEEP_RECENT) -> tuple[list[Any
     if plan.evicted:
         logger.info("%s", plan.summary())
     return out, plan
+
+
+async def retain_evicted_text(
+    original: list[Any], rewritten: list[Any], indices: list[int]
+) -> list[Any]:
+    """Save evicted text that exists nowhere else; point the stand-in at it.
+
+    Only oversized output was spilled to the sandbox when it arrived. Anything
+    smaller lived only in history, so evicting it deleted it — contradicting
+    "eviction points, never deletes". It is written to the sandbox first.
+    Without a spill writer (tests, no sandbox) the honest "not retained" line
+    stays.
+    """
+    from baz.tools.output_store import spill_text  # noqa: PLC0415 - import cycle
+
+    out = list(rewritten)
+    for index in indices:
+        item = out[index]
+        if not isinstance(item, dict):
+            continue
+        standin = _text_of(item)
+        if NOT_RETAINED_LINE not in standin:
+            continue
+        path = await spill_text(_text_of(original[index]))
+        if path:
+            out[index] = _replace_text(
+                item, standin.replace(NOT_RETAINED_LINE, f"full text: {path}\n")
+            )
+    return out
 
 
 def estimate(items: list[Any]) -> dict[str, int]:

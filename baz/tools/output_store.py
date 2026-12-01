@@ -140,6 +140,18 @@ def bound_text(text: str, *, max_lines: int, max_bytes: int) -> str:
     return _join(head, tail, _TRUNCATION_NOTICE.format(lines=dropped_lines, bytes=dropped_bytes))
 
 
+async def spill_text(text: str) -> str | None:
+    """Write ``text`` to the sandbox spill directory; return its path or None."""
+    writer = _spill.get("writer")
+    if writer is None or not text:
+        return None
+    try:
+        return await writer(uuid.uuid4().hex, text)
+    except Exception:  # noqa: BLE001 - a failed spill keeps the caller's fallback
+        logger.debug("spill failed", exc_info=True)
+        return None
+
+
 async def bound_and_store(text: str, *, max_lines: int, max_bytes: int) -> str:
     """Like :func:`bound_text`, but spill the full output into the sandbox and
     point the agent at its path. Degrades to a plain preview if the spill fails.

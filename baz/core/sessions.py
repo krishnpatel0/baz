@@ -39,6 +39,31 @@ class _PooledConnectionSession(SQLiteSession):
             finally:
                 connection.close()
 
+    async def replace_all_items(self, items: list[TResponseInputItem]) -> None:
+        """Replace this session's history in **one** SQLite transaction.
+
+        ``clear_session`` + ``add_items`` commits twice: a crash or cancellation
+        between them (quitting mid-turn) left the agent with an empty or
+        half-written history on disk, and a resumed agent with no memory. Here
+        the delete and the inserts commit together or not at all.
+        """
+
+        def _replace_sync() -> None:
+            with self._locked_connection() as conn:
+                try:
+                    conn.execute(
+                        # Table name is the SDK's own config, never user input.
+                        f"DELETE FROM {self.messages_table} WHERE session_id = ?",  # noqa: S608
+                        (self.session_id,),
+                    )
+                    self._insert_items(conn, items)
+                    conn.commit()
+                except BaseException:
+                    conn.rollback()
+                    raise
+
+        await asyncio.to_thread(_replace_sync)
+
 
 def open_agent_session(agent_id: str, path: Path) -> SQLiteSession:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,14 +137,7 @@ async def _rewrite_session(
             return False
         rebuilt_items = cast("list[TResponseInputItem]", rebuilt)
         original_items = cast("list[TResponseInputItem]", list(items))
-        await session.clear_session()
-        try:
-            await session.add_items(rebuilt_items)
-        except Exception:
-            logger.exception("session rewrite failed; restoring original items")
-            await session.clear_session()
-            await session.add_items(original_items)
-            raise
+        await _replace_items(session, rebuilt_items, original_items)
         return True
 
 
@@ -145,15 +163,24 @@ async def replace_session_items(
             )
             return False
         rebuilt = cast("list[TResponseInputItem]", new_items)
-        await session.clear_session()
-        try:
-            await session.add_items(rebuilt)
-        except Exception:
-            logger.exception("session rewrite failed; restoring original items")
-            await session.clear_session()
-            await session.add_items(original)
-            raise
+        await _replace_items(session, rebuilt, original)
         return True
+
+
+async def _replace_items(session: Session, rebuilt: list[Any], original: list[Any]) -> None:
+    """Swap a session's history atomically where the store allows it."""
+    replace_all = getattr(session, "replace_all_items", None)
+    if callable(replace_all):
+        await replace_all(rebuilt)  # one transaction: nothing to restore on failure
+        return
+    await session.clear_session()
+    try:
+        await session.add_items(rebuilt)
+    except Exception:
+        logger.exception("session rewrite failed; restoring original items")
+        await session.clear_session()
+        await session.add_items(original)
+        raise
 
 
 async def strip_all_images_from_session(session: Session) -> bool:
