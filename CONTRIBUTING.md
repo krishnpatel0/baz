@@ -31,7 +31,7 @@ Thank you for your interest in contributing to Baz! This guide will help you get
 
 3. **Configure your LLM provider**
    ```bash
-   export BAZ_LLM="openrouter/z-ai/glm-5.3"
+   export BAZ_LLM="openrouter/z-ai/glm-5.3"   # or vercel_ai_gateway/zai/glm-5.3
    export LLM_API_KEY="your-api-key"
    ```
 

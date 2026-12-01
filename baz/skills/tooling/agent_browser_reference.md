@@ -6,9 +6,27 @@ template: jinja
 
 # agent-browser — full reference
 
-Load this when the core loop in `tooling/agent_browser` is not enough: you need
-waits, semantic locators, multi-tab or iframe work, dialogs, network mocking,
-the auth vault, session persistence, React introspection, or video capture.
+Load this when the core loop in `tooling/agent_browser` is not enough. Prefer the
+direct `browser_*` tools (Playwright) for interactive work; this CLI is the shell
+fallback.
+
+## Core
+
+Fast browser automation CLI for AI agents. Chrome/Chromium via CDP, no
+Playwright or Puppeteer dependency. Accessibility-tree snapshots with compact
+`@eN` refs let agents interact with pages in ~200-400 tokens instead of
+parsing raw HTML.
+
+Pre-installed in the sandbox image. Always invoke via the
+``exec_command`` shell tool. The Caido HTTP/HTTPS proxy is already
+wired via ``http_proxy`` / ``https_proxy`` env vars — **do not pass
+``--proxy``**; agent-browser picks it up automatically and Caido
+captures all page traffic. Localhost (CDP) traffic is excluded via
+``NO_PROXY=localhost,127.0.0.1``.
+
+Default viewport is 1280×720. For sites that gate behavior on real
+desktop dimensions (responsive breakpoints, bot fingerprinting), run
+``agent-browser viewport 1920 1080`` once per session.
 
 ## The core loop
 
@@ -194,7 +212,7 @@ agent-browser snapshot -i
 ```
 
 Credentials in shell history are a leak. For anything sensitive, use the
-auth vault (see [references/authentication.md](references/authentication.md)):
+auth vault (see `references/authentication.md`):
 
 ```bash
 agent-browser auth save my-app --url https://app.example.com/login \
@@ -354,7 +372,7 @@ agent-browser click @e3
 agent-browser record stop
 ```
 
-See [references/video-recording.md](references/video-recording.md) for
+See `references/video-recording.md` for
 codec options, GIF export, and more.
 
 ### Iframes
@@ -478,8 +496,8 @@ snapshot — fall back to `eval` in the iframe's origin or use the
 
 **Authentication expires mid-workflow**
 Use `--session-name <name>` or `state save`/`state load` so your session
-survives browser restarts. See [references/session-management.md](references/session-management.md)
-and [references/authentication.md](references/authentication.md).
+survives browser restarts. See `references/session-management.md`
+and `references/authentication.md`.
 
 ## Global flags worth knowing
 

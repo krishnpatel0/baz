@@ -23,6 +23,14 @@ Default viewport is 1280×720. For sites that gate behavior on real
 desktop dimensions (responsive breakpoints, bot fingerprinting), run
 ``agent-browser viewport 1920 1080`` once per session.
 
+## Use your own session
+
+The default `agent-browser` session is **shared with every other agent in the
+sandbox** — if another agent navigates it, your page and refs are gone. Pass
+`--session <your-agent-name>` on **every** command, hold one session at a time
+(each is a separate Chromium, ~340 MB), and `close` it when done. An idle
+session is reclaimed after 3 minutes; `state save` first if you are logged in.
+
 
 ## The core loop
 

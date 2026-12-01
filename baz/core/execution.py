@@ -23,12 +23,15 @@ from openai import (
 )
 
 from baz.config import codex, load_settings
+from baz.core.eviction import retain_evicted_text
 from baz.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
     BudgetExceededError,
     BudgetPausedError,
     SubagentBudgetReservedError,
+    finish_tool_name,
+    subagent_finish_tool,
 )
 from baz.core.inputs import child_initial_input
 from baz.core.sessions import (
@@ -145,10 +148,11 @@ async def _evict_session(session: Session, run_config: RunConfig) -> None:
     rewritten, plan = manage(items, context_tokens=context_tokens)
     if not plan.evicted:
         return
+    rewritten = await retain_evicted_text(items, rewritten, plan.indices)
 
-    await session.clear_session()
-    for item in rewritten:
-        await session.add_items([item])
+    # Under the session write lock, in one transaction, and only if no turn was
+    # appended while eviction was computing (a concurrent message would be lost).
+    await replace_session_items(session, rewritten, expected_len=len(items))
 
 
 async def _compact_session(
@@ -463,6 +467,7 @@ async def spawn_child_agent(
             parent_id=parent_id,
             task=task,
             parent_history=parent_history,
+            finish_tool=subagent_finish_tool(parent_ctx),
         ),
         event_sink=event_sink,
         hooks=hooks,
@@ -674,7 +679,6 @@ async def _run_until_lifecycle(
         input_data = await _append_tool_required_message(
             session=session,
             context=context,
-            root_finish_tool=coordinator.root_finish_tool,
             attempt=recoveries,
             limit=recovery_limit,
             interactive=interactive,
@@ -1030,9 +1034,8 @@ async def _append_tool_required_message(
     limit: int,
     interactive: bool,
     silent_yield: bool = False,
-    root_finish_tool: str = "finish_scan",
 ) -> list[dict[str, str]]:
-    finish_tool = root_finish_tool if context.get("parent_id") is None else "agent_finish"
+    finish_tool = finish_tool_name(context)
     if silent_yield:
         message = (
             "You called wait_for_user without having written anything to the user since "

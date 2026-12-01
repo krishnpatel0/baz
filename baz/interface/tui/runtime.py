@@ -48,6 +48,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A cold go run can download a toolchain and modules, then compile, before the
+# child connects and answers the handshake.
+_GO_RUN_HANDSHAKE_TIMEOUT = 300.0
+
 
 def _revision_count(report: dict[str, Any]) -> int:
     history = report.get("update_history")
@@ -98,6 +102,7 @@ class GoTuiRuntime:
             "local_sources": self.args.local_sources or [],
             "workspace_files": getattr(self.args, "workspace_files", None) or [],
             "scope_mode": self.args.scope_mode,
+            "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
             "resume_instruction": self.args.user_explicit_instruction or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
@@ -213,7 +218,7 @@ class GoTuiRuntime:
             self.scan_task = asyncio.create_task(self._run_scan())
 
     async def _run_scan(self) -> None:
-        image = str(load_settings().runtime.image or "baz-sandbox:latest")
+        image = str(load_settings().runtime.image or "baz-sandbox:dev")
         try:
             await run_baz_scan(
                 scan_config=self.scan_config,
@@ -379,6 +384,16 @@ class GoTuiRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await scan_task
 
+    @staticmethod
+    def _announce_compile(cwd: str | None, stream: Any) -> None:
+        """go run compiles the sidecar on a cold cache; say why the screen is empty."""
+        if cwd is not None:
+            print(
+                "\x1b[2mCompiling the TUI from source (cached after the first run)...\x1b[0m",
+                file=stream,
+                flush=True,
+            )
+
     def _announce_shutdown(self, stream: Any) -> None:
         """The TUI has left the screen; tell the terminal what the wait is for."""
         if self.scan_task is not None and not self.scan_task.done():
@@ -448,16 +463,10 @@ class GoTuiRuntime:
             env["BAZ_VERSION"] = package_version()
             command = self.binary_command()
             cwd = str(tui_source_dir()) if command[:2] == ["go", "run"] else None
-            if cwd is not None:
-                # go run compiles the sidecar when the build cache is cold, so
-                # tell the terminal why nothing is on screen yet.
-                print(
-                    "\x1b[2mCompiling the TUI from source (cached after the first run)...\x1b[0m",
-                    file=original_stdout,
-                    flush=True,
-                )
-            process, backend_socket = await launch_tui_process(command, env, cwd)
-            await self.server.start(backend_socket)
+            self._announce_compile(cwd, original_stdout)
+            startup_timeout = _GO_RUN_HANDSHAKE_TIMEOUT if cwd is not None else None
+            process, backend_socket = await launch_tui_process(command, env, cwd, startup_timeout)
+            await self.server.start(backend_socket, handshake_timeout=startup_timeout)
             prepare_task = self._start_preparation()
             sync_task = asyncio.create_task(self.sync_state())
             return_code = await wait_process(process)

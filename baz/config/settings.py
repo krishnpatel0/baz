@@ -61,6 +61,15 @@ class LlmSettings(BaseSettings):
         repr=False,
     )
     reasoning_effort: ReasoningEffort = Field(default="high", alias="BAZ_REASONING_EFFORT")
+    input_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="BAZ_LLM_INPUT_COST_PER_MTOK"
+    )
+    output_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="BAZ_LLM_OUTPUT_COST_PER_MTOK"
+    )
+    cached_input_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="BAZ_LLM_CACHED_INPUT_COST_PER_MTOK"
+    )
     force_required_tool_choice: bool = Field(
         default=False,
         alias="BAZ_FORCE_REQUIRED_TOOL_CHOICE",
@@ -153,7 +162,10 @@ class RuntimeSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     image: str = Field(
-        default="ghcr.io/Baz/baz-sandbox:1.3.0",
+        # The image is built locally (containers/Dockerfile); there is no
+        # published registry image. The renamed upstream default
+        # "ghcr.io/Baz/..." was not even a valid reference (uppercase).
+        default="baz-sandbox:dev",
         alias="BAZ_IMAGE",
     )
     backend: str = Field(default="docker", alias="BAZ_RUNTIME_BACKEND")
@@ -164,7 +176,11 @@ class RuntimeSettings(BaseSettings):
 class TelemetrySettings(BaseSettings):
     model_config = _BASE_CONFIG
 
-    enabled: bool = Field(default=True, alias="BAZ_TELEMETRY")
+    # Off unless asked for. The PostHog key and Scarf endpoint were inherited
+    # from upstream Strix by the rename, so "on" meant sending every scan's
+    # start, finding severities/CWEs, errors and model to a third party's
+    # analytics. Set BAZ_TELEMETRY=1 to opt in.
+    enabled: bool = Field(default=False, alias="BAZ_TELEMETRY")
     run_record_timings: bool = Field(default=False, alias="BAZ_RUN_RECORD_TIMINGS")
 
 
@@ -212,7 +228,11 @@ class ViewerSettings(BaseSettings):
     # Base URL of the Baz relay the local viewer proxies to for email
     # verification and encrypted report delivery. The browser never talks to
     # the relay directly; the local server is the only caller.
-    app_url: str = Field(default="https://app.baz.ai", alias="BAZ_APP_URL")
+    # No default. The renamed upstream default (app.baz.ai) is a subdomain of
+    # someone else's live domain; email verification, report delivery and
+    # `baz cloud` would send findings and source there. Set BAZ_APP_URL to a
+    # platform you operate to enable them.
+    app_url: str = Field(default="", alias="BAZ_APP_URL")
 
 
 class Settings(BaseSettings):

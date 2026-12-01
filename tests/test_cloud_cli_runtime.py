@@ -19,6 +19,9 @@ from baz.interface.cloud.source_upload import prepare_source
 from baz.interface.main import main as interface_main
 
 
+pytestmark = pytest.mark.usefixtures("configured_platform")
+
+
 if TYPE_CHECKING:
     from pathlib import Path
 

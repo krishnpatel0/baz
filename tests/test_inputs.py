@@ -38,6 +38,12 @@ def test_child_initial_input_single_message_without_history() -> None:
     assert "Inherited context" not in content
 
 
+def test_child_initial_input_names_the_finish_tool() -> None:
+    assert "Call agent_finish" in child_initial_input(**_child_kwargs([]))[0]["content"]
+    content = child_initial_input(**_child_kwargs([]), finish_tool="validator_finish")[0]["content"]
+    assert "Call validator_finish" in content
+
+
 def test_child_initial_input_single_message_with_history() -> None:
     history = [{"role": "assistant", "content": "previous work"}]
     result = child_initial_input(**_child_kwargs(history))
@@ -468,10 +474,15 @@ def test_openrouter_attribution_rides_on_the_request_headers() -> None:
         None, model_name="openrouter/anthropic/claude-sonnet-4-5"
     ).extra_headers
     assert headers == {
-        "HTTP-Referer": "https://baz.ai",
+        "HTTP-Referer": "https://github.com/krishnpatel0/baz",
         "X-Title": "Baz",
         "X-OpenRouter-Categories": "cli-agent",
     }
+
+
+def test_vercel_ai_gateway_attribution_rides_on_the_request_headers() -> None:
+    headers = make_model_settings(None, model_name="vercel_ai_gateway/zai/glm-5.3").extra_headers
+    assert headers == {"HTTP-Referer": "https://github.com/krishnpatel0/baz", "X-Title": "Baz"}
 
 
 def test_openrouter_attribution_absent_for_other_providers() -> None:
@@ -487,7 +498,7 @@ def test_user_headers_override_openrouter_attribution() -> None:
     assert headers is not None
     assert headers["X-Title"] == "Custom"
     assert headers["X-Tenant"] == "acme"
-    assert headers["HTTP-Referer"] == "https://baz.ai"
+    assert headers["HTTP-Referer"] == "https://github.com/krishnpatel0/baz"
 
 
 def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:
