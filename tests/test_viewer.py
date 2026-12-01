@@ -10,6 +10,8 @@ import urllib.request
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+import pytest
+
 from baz.core.paths import latest_run_dir, runs_base_dir
 from baz.interface.viewer.cli import _state_label, run_view
 from baz.interface.viewer.server import serve
@@ -24,8 +26,6 @@ from baz.interface.viewer.transcript import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-
-    import pytest
 
 
 def _make_run(base: Path, name: str, *, status: str, end_time: str | None) -> Path:
@@ -748,6 +748,43 @@ def test_server_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.Monke
         # A traversal target must never leak the file; it falls back to index.html.
         _, _, body = _get(f"{url}/..%2f..%2fsecret.txt")
         assert b"top secret" not in body
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_evidence_endpoint_serves_finding_files_and_refuses_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run(tmp_path, "evid", status="completed", end_time="2026-01-01T00:00:00Z")
+    folder = run_dir / "vulnerabilities" / "vuln-0001"
+    folder.mkdir(parents=True)
+    (folder / "01-proof.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    (folder / "export.csv").write_text("id,email\n", encoding="utf-8")
+    (run_dir / "run.json").touch()
+    assets = tmp_path / "bundle"
+    assets.mkdir()
+    (assets / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setattr("baz.interface.viewer.server.bundle_dir", lambda: assets)
+
+    httpd, url, token = serve(run_dir, open_browser=False)
+    try:
+        cookie = _session_cookie(url, token)
+        status, ctype, body = _get(
+            f"{url}/api/evidence?id=vuln-0001&file=01-proof.png", cookie=cookie
+        )
+        assert status == 200
+        assert ctype == "image/png"
+        assert body.startswith(b"\x89PNG")
+        status, ctype, _ = _get(f"{url}/api/evidence?id=vuln-0001&file=export.csv", cookie=cookie)
+        assert status == 200
+        for bad in ("id=vuln-0001&file=../run.json", "id=..&file=run.json", "id=vuln-0001&file="):
+            with pytest.raises(urllib.error.HTTPError) as err:
+                _get(f"{url}/api/evidence?{bad}", cookie=cookie)
+            assert err.value.code in {400, 404}
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _get(f"{url}/api/evidence?id=vuln-0001&file=01-proof.png")
+        assert err.value.code == 403
     finally:
         httpd.shutdown()
         httpd.server_close()

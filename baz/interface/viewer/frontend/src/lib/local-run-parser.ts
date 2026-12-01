@@ -220,6 +220,9 @@ function parseOneVulnerability(
     code_locations: Array.isArray(raw.code_locations)
       ? (raw.code_locations as Vulnerability["code_locations"])
       : null,
+    evidence_steps: Array.isArray(raw.evidence_steps)
+      ? (raw.evidence_steps as Vulnerability["evidence_steps"])
+      : null,
     remediation_steps: asStringOrNull(raw.remediation_steps),
     fix_pr_body: asStringOrNull(raw.fix_pr_body),
     evidence: asStringOrNull(raw.evidence),

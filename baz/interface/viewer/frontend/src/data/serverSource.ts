@@ -110,7 +110,10 @@ export async function fetchVulnerabilities(
   runName?: string | null
 ): Promise<Vulnerability[]> {
   const arr = await getJson("/api/vulnerabilities" + runQuery(runName));
-  return parseVulnerabilitiesJson(JSON.stringify(arr), runId);
+  return parseVulnerabilitiesJson(JSON.stringify(arr), runId).map((v) => ({
+    ...v,
+    evidence_run: runName ?? null,
+  }));
 }
 
 export async function fetchReportMarkdown(runName?: string | null): Promise<string | null> {

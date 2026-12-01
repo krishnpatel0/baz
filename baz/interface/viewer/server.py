@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import mimetypes
+import re
 import secrets
 import threading
 import webbrowser
@@ -242,7 +243,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             self.send_response(HTTPStatus.NO_CONTENT)
             self.end_headers()
 
-        def _handle_api(  # noqa: PLR0911
+        def _handle_api(  # noqa: PLR0911, PLR0912
             self, path: str, query: dict[str, list[str]]
         ) -> None:
             # The cross-run history list (/api/runs) unlocks its entries only for
@@ -303,6 +304,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, {"markdown": read_report_markdown(run_dir)})
             elif path == "/api/transcript":
                 self._send_json(HTTPStatus.OK, build_run_state(run_dir))
+            elif path == "/api/evidence":
+                self._handle_evidence(run_dir, query)
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
 
@@ -588,6 +591,37 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     "Set-Cookie",
                     f"{state.cookie_name}={state.session_token}; Path=/; HttpOnly; SameSite=Strict",
                 )
+            self.end_headers()
+            self.wfile.write(content)
+
+        def _handle_evidence(self, run_dir: Path, query: dict[str, list[str]]) -> None:
+            """Serve one file from a finding's evidence folder (screenshots, .http, data).
+
+            Reached only past the session and run gates in ``_handle_api``. The
+            finding id and file name are single path segments resolved inside
+            ``<run>/vulnerabilities/<id>/``; anything else is refused.
+            """
+            finding = (query.get("id") or [""])[0]
+            name = (query.get("file") or [""])[0]
+            segment = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,200}$")
+            if not segment.match(finding) or not segment.match(name) or ".." in name:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "bad evidence path"})
+                return
+            root = (run_dir / "vulnerabilities" / finding).resolve()
+            target = (root / name).resolve()
+            if target.parent != root or not target.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "no such evidence"})
+                return
+            content = target.read_bytes()
+            content_type, _ = mimetypes.guess_type(str(target))
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type or "application/octet-stream")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # Evidence is target data: never let the browser render it as a page.
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'")
+            if not (content_type or "").startswith("image/"):
+                self.send_header("Content-Disposition", f'attachment; filename="{target.name}"')
             self.end_headers()
             self.wfile.write(content)
 

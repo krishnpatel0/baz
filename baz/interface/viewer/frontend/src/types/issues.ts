@@ -67,6 +67,25 @@ export const FIX_EFFORT_META: Record<FixEffort, { label: string; color: string }
   high: { label: "High", color: "bg-orange-500/10 text-orange-400 border-orange-500/20" },
 };
 
+/** One reproduction step the harness re-ran when the finding was filed. */
+export interface EvidenceStep {
+  number: number;
+  title: string;
+  kind: "http" | "command" | "browser" | "file";
+  control?: boolean;
+  ok?: boolean;
+  shows?: string;
+  expect?: string | null;
+  command?: string;
+  request?: string;
+  url?: string;
+  script?: string;
+  path?: string;
+  observed?: string;
+  error?: string;
+  artifacts?: { file: string; caption?: string }[];
+}
+
 export interface CodeLocation {
   file: string;
   start_line: number;
@@ -114,6 +133,9 @@ export interface Vulnerability {
   code_after: string | null;
   cwe: string[] | null;
   code_locations: CodeLocation[] | null;
+  evidence_steps?: EvidenceStep[] | null;
+  /** Run the finding belongs to, for fetching its evidence files. */
+  evidence_run?: string | null;
   remediation_steps: string | null;
   fix_pr_body: string | null;
   evidence: string | null;
