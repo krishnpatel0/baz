@@ -14,6 +14,9 @@ from baz.interface.cloud import http, runner
 from baz.interface.completions import completion_candidates
 
 
+pytestmark = pytest.mark.usefixtures("configured_platform")
+
+
 class FakeResponse:
     def __init__(self, payload: Any, *, status_code: int = 200) -> None:
         self._payload = payload

@@ -130,6 +130,15 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "transfer-encoding",
     ),
     "ldap_injection": ("ldap", "directory", "dn injection", "xpath"),
+    "query_language_injection": (
+        "query language",
+        "jsonpath",
+        "jmespath",
+        "odata",
+        "lucene",
+        "cypher",
+        "filter expression",
+    ),
     "subdomain_takeover_verification": (
         "subdomain takeover",
         "dangling dns",

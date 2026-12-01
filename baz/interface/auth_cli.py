@@ -390,8 +390,8 @@ _CALLBACK_HTML = """<!doctype html>
   .close { margin: 24px 0 0; color: #5a5a5a; font-size: .78rem; text-align: center; }
 </style></head>
 <body>
-  <a class="topbar" href="https://baz.ai" target="_blank" rel="noopener"
-     aria-label="Baz — baz.ai">
+  <a class="topbar" href="https://github.com/krishnpatel0/baz" target="_blank" rel="noopener"
+     aria-label="Baz">
     <!--LOGO-->
     <span>Baz</span>
   </a>
@@ -405,9 +405,9 @@ _CALLBACK_HTML = """<!doctype html>
     <p class="tagline">Autonomous AI hackers that <b>find and fix</b> your app's
       vulnerabilities.</p>
     <nav class="links">
-      <a href="https://baz.ai" target="_blank" rel="noopener">baz.ai</a>
+      <a href="https://github.com/krishnpatel0/baz" target="_blank" rel="noopener">github</a>
       <span class="dot">·</span>
-      <a href="https://docs.baz.ai" target="_blank" rel="noopener">docs</a>
+      <a href="https://github.com/krishnpatel0/baz#readme" target="_blank" rel="noopener">docs</a>
       <span class="dot">·</span>
       <a href="https://discord.gg/baz-ai" target="_blank" rel="noopener">community</a>
     </nav>

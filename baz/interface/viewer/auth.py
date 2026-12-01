@@ -140,6 +140,9 @@ def _post_json(path: str, payload: dict[str, Any], *, timeout: int) -> tuple[int
     error responses (4xx/5xx) are returned as (status, body) for the caller to
     map, not raised.
     """
+    if not _app_url():
+        logger.info("viewer relay not configured (BAZ_APP_URL unset); skipping %s", path)
+        raise RelayError("unavailable")
     url = f"{_app_url()}{path}"
     try:
         with requests.post(

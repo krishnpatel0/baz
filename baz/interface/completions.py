@@ -338,7 +338,7 @@ _baz() {
   candidates=("${(@f)$($words[1] completions --candidates "${words[@]:2}")}")
   _describe 'baz' candidates
 }
-compdef _.baz/baz
+compdef _baz baz
 """
 
 

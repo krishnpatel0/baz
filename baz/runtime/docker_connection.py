@@ -17,7 +17,7 @@ DEFAULT_CONTEXT = "default"
 
 @dataclass(frozen=True)
 class DockerEndpoint:
-    """Where .baz/talks to Docker and how that address was chosen."""
+    """Where Baz talks to Docker and how that address was chosen."""
 
     host: str | None
     source: str

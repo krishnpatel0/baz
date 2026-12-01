@@ -29,13 +29,15 @@ re-bills the scan; a note costs nothing.
 ## The four durable stores
 
 Everything you learn goes in one of these. Nothing else survives.
+(Agents built without coverage tools or with their own report tool see only
+the stores they have.)
 
 | Store | Use for | Tool |
 |---|---|---|
 | **Notes** | facts the next agent needs: an endpoint inventory, working credentials, a rate-limit quirk, a technology version | `create_note` / `update_note` |
-| **Coverage** | what you tested and how it closed — including what came back clean | `record_coverage` |
-| **Threat model** | corrections to what the target's trust boundaries actually are | `amend_threat_model` |
-| **Findings** | a validated vulnerability, with its evidence | `create_vulnerability_report` |
+{% if coverage_tools %}| **Coverage** | what you tested and how it closed — including what came back clean | `record_coverage` |
+{% endif %}| **Threat model** | corrections to what the target's trust boundaries actually are | `amend_threat_model` |
+| **Findings** | a validated vulnerability, with its evidence | your reporting tool |
 
 **Notes are shared.** Every other agent in this scan reads them. Write for a
 reader who was not here and cannot see your transcript: name the host, the path,
@@ -50,8 +52,8 @@ otherwise redo:
 |---|---|
 | You discovered an endpoint, host or parameter | note: the inventory, with what it does |
 | You found a credential, token or key | note: where it works, and its scope |
-| You ruled something out | coverage: `ruled_out` + the control that closed it |
-| You hit a WAF, rate limit or block | note: the shape, so the next agent does not retry blindly |
+{% if coverage_tools %}| You ruled something out | coverage: `ruled_out` + the control that closed it |
+{% endif %}| You hit a WAF, rate limit or block | note: the shape, so the next agent does not retry blindly |
 | You identified a version | note: the component, version, and how you know |
 | You filed a finding | the report itself; the raw output is not the evidence, the bundle is |
 | You are about to run a long scan | note: what you are about to check, so the result lands somewhere if you are interrupted |

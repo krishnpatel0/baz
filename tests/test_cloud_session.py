@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import sys
-
 import json
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -14,6 +13,9 @@ from rich.console import Console
 from baz.interface import cloud, platform_cli, platform_identity
 from baz.interface.cloud import http
 from baz.interface.cloud import session as cloud_session
+
+
+pytestmark = pytest.mark.usefixtures("configured_platform")
 
 
 if TYPE_CHECKING:

@@ -41,7 +41,7 @@ from baz.evidence.capture import (
 from baz.evidence.gather import exchange_filter, read_any_from_sandbox
 from baz.evidence.pipeline import attach_finding_evidence
 from baz.evidence.render import render_browser, render_http_pair, render_terminal, window
-from baz.evidence.repro import ReproRequest, clean_script
+from baz.evidence.repro import ReproRequest, clean_script, is_sandbox_destructive
 from baz.report.writer import render_vulnerability_md, write_vulnerabilities
 
 
@@ -615,3 +615,11 @@ def test_reopened_bundle_continues_numbering(tmp_path: Path) -> None:
     bundle.seal({"id": "vuln-0001"})
     again = reopen_bundle(tmp_path, "vuln-0001", "x")
     assert again.capture_screenshot(_png(), label="after").startswith("02-")
+
+
+def test_only_sandbox_destroying_commands_block_a_repro() -> None:
+    for command in ("rm -rf /", "sudo rm -rf /workspace", "rm -rf ~", "rm -fr /etc", "mkfs.ext4 x"):
+        assert is_sandbox_destructive(command), command
+    # Routine PoC cleanup used to get the whole finding refused.
+    for command in ("rm -f /tmp/cookies.txt", "rm -rf /tmp/poc", "rm -f /workspace/out.json"):
+        assert not is_sandbox_destructive(command), command

@@ -51,9 +51,16 @@ MAX_OUTPUT_CHARS = 8_000
 """How much of the PoC's output is kept. Enough to see what happened, bounded so
 a runaway script cannot flood the transcript."""
 
+_RM_TARGET = r"""
+    (?:/|/\*|~/?|~/\*|\$HOME/?|/workspace/?|/workspace/\*|/home/?|/home/pentester/?
+      |/(?:etc|usr|bin|sbin|lib|lib64|var|opt|root|boot|dev|proc|sys)(?:/\S*)?
+      |\*|\.|\.\./?)
+"""
 _UNSAFE_SHELL = re.compile(
     r"""
-    rm\s+(-\w*\s+)*-\w*[rf]\w*          # any rm with -r or -f anywhere
+    \brm\s+(?:-\S+\s+|--\S+\s+)*"""
+    + _RM_TARGET
+    + r"""(?=\s|$|[;&|)])                # rm of the system, home, workspace or cwd
   | \bmkfs
   | \bdd\s+.*\bof=/dev/
   | :\(\)\s*\{                        # fork bomb
@@ -61,9 +68,18 @@ _UNSAFE_SHELL = re.compile(
   | \breboot\b
   | \bwipefs\b
   | >\s*/dev/sd
+  | \bchmod\s+(?:-\w+\s+)*[0-7]*\s+/(?:\s|$)
     """,
     re.VERBOSE,
 )
+"""Commands that would wreck the sandbox or the evidence in it — blocked always.
+
+Deliberately about the *sandbox*, not the target: ``rm -f /tmp/cookies.txt``
+(routine PoC cleanup) used to match and got the whole finding refused. Whether
+a repro may be *re-run* against the target is a separate question, answered
+by the agent's ``replay_safe`` flag: ``False`` runs it once, at filing, and
+the end-of-scan verifier never replays it.
+"""
 
 
 class Verdict(StrEnum):
@@ -159,6 +175,11 @@ class ReproResult:
         if body:
             head += f"\n{body[:limit]}"
         return head
+
+
+def is_sandbox_destructive(script: str) -> bool:
+    """Whether ``script`` would damage the sandbox or the evidence in it."""
+    return _UNSAFE_SHELL.search(script) is not None
 
 
 def is_replay_safe(script: str) -> bool:

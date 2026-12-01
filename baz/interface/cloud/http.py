@@ -99,6 +99,16 @@ def configure(
 
 
 def app_url() -> str:
+    url = _resolve_app_url()
+    if not url:
+        raise CloudError(
+            "No Baz platform is configured.",
+            next_step="Set BAZ_APP_URL (or pass --base-url) to a platform you operate.",
+        )
+    return url
+
+
+def _resolve_app_url() -> str:
     if _app_url_override:
         return _app_url_override
     viewer = load_settings().viewer

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+import pytest
 from rich.console import Console
 
 from baz.interface.cloud import billing
 
 
-if TYPE_CHECKING:
-    import pytest
+pytestmark = pytest.mark.usefixtures("configured_platform")
+
+
 
 
 _MIN_LINK_CONTEXT_CHARS = 100

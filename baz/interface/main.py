@@ -255,16 +255,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     console.print("\n")
     console.print(panel)
     console.print()
-    console.print(
-        "[#60a5fa]baz.ai[/]  [dim]·[/]  "
-        "[#60a5fa]docs.baz.ai[/]  [dim]·[/]  "
-        "[#60a5fa]discord.gg/baz-ai[/]"
-    )
-    if not args.non_interactive:
-        console.print(
-            "[dim]Run a pentest in Baz Cloud[/]  [#60a5fa]app.baz.ai[/]  [dim]·[/]  "
-            "[dim]Enterprise[/]  [#60a5fa]baz.ai/demo[/]"
-        )
+    console.print("[#60a5fa]github.com/krishnpatel0/baz[/]")
     console.print()
     if not args.non_interactive:
         notify_update(console)

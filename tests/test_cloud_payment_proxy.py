@@ -12,6 +12,9 @@ import requests
 from baz.interface.cloud import payment_proxy
 
 
+pytestmark = pytest.mark.usefixtures("configured_platform")
+
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
