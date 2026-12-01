@@ -38,8 +38,10 @@ logger = logging.getLogger(__name__)
 # In-container Caido sidecar port (matches the image's caido-cli bind).
 _CONTAINER_CAIDO_PORT = 48080
 
-# In-container browser DevTools MCP gateway port (see baz/browser/stack.py).
-_CONTAINER_BROWSER_PORT = 48081
+# In-container browser MCP ports: DevTools gateway and Playwright (see
+# baz/browser/stack.py). Published at container creation; Docker cannot add a
+# published port later.
+_BROWSER_PORTS = (48081, 48082)
 
 
 _SESSION_CACHE: dict[str, dict[str, Any]] = {}
@@ -363,8 +365,9 @@ async def create_or_reuse(
             backend(
                 image=image,
                 manifest=manifest,
-                exposed_ports=(_CONTAINER_CAIDO_PORT, _CONTAINER_BROWSER_PORT),
+                exposed_ports=(_CONTAINER_CAIDO_PORT, *_BROWSER_PORTS),
                 bind_mounts=bind_mounts,
+                **(await _prepare_labels(backend_name, scan_id)),
             )
         )
         try:
@@ -397,7 +400,7 @@ async def create_or_reuse(
         deferred = DeferredSandboxSession(
             bring_up,
             manifest=manifest,
-            exposed_ports=(_CONTAINER_CAIDO_PORT, _CONTAINER_BROWSER_PORT),
+            exposed_ports=(_CONTAINER_CAIDO_PORT, *_BROWSER_PORTS),
         )
 
         async def _caido_when_up() -> Any:
@@ -429,6 +432,62 @@ async def create_or_reuse(
     _SESSION_CACHE[scan_id] = bundle
     logger.info("Sandbox session for scan %s ready and cached", scan_id)
     return bundle
+
+
+MANAGED_LABEL = "baz.managed"
+SCAN_LABEL = "baz.scan"
+
+
+def container_labels(scan_id: str) -> dict[str, str]:
+    """Labels every Baz sandbox carries, so stale ones can be found and removed."""
+    return {MANAGED_LABEL: "1", SCAN_LABEL: scan_id}
+
+
+async def _prepare_labels(backend_name: str, scan_id: str) -> dict[str, Any]:
+    """Reap stale sandboxes and return the label kwargs for a new one (Docker)."""
+    if backend_name != "docker":
+        return {}
+    await asyncio.to_thread(reap_stale_containers, scan_id)
+    return {"labels": container_labels(scan_id)}
+
+
+def reap_stale_containers(scan_id: str | None = None) -> int:
+    """Remove Baz sandboxes a previous process left behind. Never raises.
+
+    Removes every stopped Baz container, and any running one for ``scan_id``:
+    this process has no session for that scan yet (the cache is checked
+    first), so a running container labelled with it belongs to a process that
+    died before it could clean up — the resume case that used to stack up a
+    new container per resume.
+    """
+    try:
+        from baz.runtime.docker_connection import connect_docker  # noqa: PLC0415
+
+        client = connect_docker()
+    except Exception:  # noqa: BLE001 - reaping is housekeeping
+        return 0
+    removed = 0
+    try:
+        for container in client.containers.list(all=True, filters={"label": f"{MANAGED_LABEL}=1"}):
+            labels = container.labels or {}
+            stale = container.status in {"exited", "dead", "created"} or (
+                scan_id is not None and labels.get(SCAN_LABEL) == scan_id
+            )
+            if not stale:
+                continue
+            try:
+                container.remove(force=True)
+                removed += 1
+            except Exception:  # noqa: BLE001
+                logger.debug("could not remove stale container %s", container.short_id)
+    except Exception:  # noqa: BLE001
+        logger.debug("stale container sweep failed", exc_info=True)
+    finally:
+        with contextlib.suppress(Exception):
+            client.close()
+    if removed:
+        logger.info("Removed %d stale Baz sandbox container(s)", removed)
+    return removed
 
 
 _DISCARD_TASKS: set[asyncio.Task[None]] = set()
@@ -479,20 +538,19 @@ async def cleanup(scan_id: str) -> None:
     if caido_client is not None:
         try:
             await asyncio.wait_for(caido_client.aclose(), timeout=15.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("cleanup(%s): caido_client.aclose() timed out", scan_id)
         except Exception:  # noqa: BLE001
             logger.debug("cleanup(%s): caido_client.aclose() raised", scan_id, exc_info=True)
 
     client = bundle["client"]
     try:
-        await asyncio.wait_for(client.delete(bundle["session"]), timeout=30.0)
+        await asyncio.wait_for(client.delete(bundle["session"]), timeout=120.0)
         logger.info("Cleaned up sandbox session for scan %s", scan_id)
-    except asyncio.TimeoutError:
-        logger.error(
-            "cleanup(%s): client.delete timed out; container may be orphaned",
-            scan_id,
-        )
+    except TimeoutError:
+        # A wedged daemon call: remove by label instead, off the event loop.
+        logger.exception("cleanup(%s): delete timed out; force-removing by label", scan_id)
+        await asyncio.to_thread(reap_stale_containers, scan_id)
     except Exception:
         logger.exception(
             "cleanup(%s): client.delete raised; container may need manual reaping",
@@ -502,10 +560,8 @@ async def cleanup(scan_id: str) -> None:
     docker_client = getattr(client, "docker_client", None)
     if docker_client is not None:
         try:
-            await asyncio.wait_for(
-                asyncio.to_thread(docker_client.close), timeout=10.0
-            )
-        except asyncio.TimeoutError:
+            await asyncio.wait_for(asyncio.to_thread(docker_client.close), timeout=10.0)
+        except TimeoutError:
             logger.debug("cleanup(%s): docker_client.close() timed out", scan_id)
         except Exception:  # noqa: BLE001
             logger.debug("cleanup(%s): docker_client.close() raised", scan_id, exc_info=True)

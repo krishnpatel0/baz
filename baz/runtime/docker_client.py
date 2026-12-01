@@ -137,12 +137,14 @@ def _apply_log_limits(create_kwargs: dict[str, Any]) -> None:
     )
 
 
-def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
-    run_id = os.getenv("BAZ_RUN_ID")
-    if not run_id:
-        return
+def _apply_run_labels(create_kwargs: dict[str, Any], extra: dict[str, str] | None = None) -> None:
+    """Label the container: Baz's own labels, plus the optional run id from env."""
     labels = create_kwargs.setdefault("labels", {})
     if not isinstance(labels, dict):
+        return
+    labels.update(extra or {})
+    run_id = os.getenv("BAZ_RUN_ID")
+    if not run_id:
         return
     labels["baz-run-id"] = run_id
     run_type = os.getenv("BAZ_RUN_TYPE")
@@ -192,6 +194,7 @@ class BazDockerSandboxClient(DockerSandboxClient):
     # Host directories to bind-mount into the container, set by the docker
     # backend before ``create()``. Each item is ``{source, target, read_only}``.
     baz_bind_mounts: list[dict[str, Any]] | None = None
+    baz_labels: dict[str, str] | None = None
 
     async def _create_container(
         self,
@@ -263,7 +266,7 @@ class BazDockerSandboxClient(DockerSandboxClient):
         _apply_sandbox_devices(create_kwargs)
         _apply_resource_limits(create_kwargs)
         _apply_log_limits(create_kwargs)
-        _apply_run_labels(create_kwargs)
+        _apply_run_labels(create_kwargs, self.baz_labels)
 
         # Baz injection: local source trees, sorted shallowest-first so a
         # nested spec lands on top of the tree it covers.
@@ -317,4 +320,14 @@ class BazDockerSandboxClient(DockerSandboxClient):
                 docker_errors.NotFound, docker_errors.APIError, RequestException
             ):
                 self.docker_client.containers.get(container_id).kill()
-        return await super().delete(session)
+        try:
+            return await super().delete(session)
+        finally:
+            # The SDK removes the container after a best-effort shutdown; make
+            # removal unconditional so a killed container is never left behind
+            # as ``Exited (137)``.
+            if container_id:
+                with contextlib.suppress(
+                    docker_errors.NotFound, docker_errors.APIError, RequestException
+                ):
+                    self.docker_client.containers.get(container_id).remove(force=True)

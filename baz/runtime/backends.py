@@ -23,6 +23,7 @@ async def _docker_backend(
     manifest: Manifest,
     exposed_ports: tuple[int, ...],
     bind_mounts: list[dict[str, Any]] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> tuple[Any, Any]:
     """Bring up a session backed by the local Docker daemon.
 
@@ -45,6 +46,7 @@ async def _docker_backend(
 
     client = BazDockerSandboxClient(connect_docker())
     client.baz_bind_mounts = bind_mounts or []
+    client.baz_labels = dict(labels or {})
     options = DockerSandboxClientOptions(image=image, exposed_ports=exposed_ports)
     session = await client.create(options=options, manifest=manifest)
     await session.start()

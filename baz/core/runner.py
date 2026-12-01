@@ -18,6 +18,9 @@ from openai import RateLimitError
 
 from baz.agents.factory import build_baz_agent, make_child_factory
 from baz.agents.prompt import render_scope_prompt, render_system_prompt
+from baz.browser.runtime import BrowserRuntime
+from baz.browser.runtime import register_runtime as register_browser_runtime
+from baz.browser.runtime import unregister_runtime as unregister_browser_runtime
 from baz.config import codex, load_settings
 from baz.config.models import (
     BazProvider,
@@ -136,37 +139,120 @@ def _record_mcp_connections(connection_names: list[str]) -> None:
     report_state.record_mcp_connections(connection_names)
 
 
-async def _browser_mcp_requests(
-    session: Any,
-    configured: list[Any],
-) -> list[Any]:
-    """Start the browser DevTools MCP bridge and return its connection request.
+FINALIZE_TIMEOUT_SECONDS = 600.0
+"""Upper bound on end-of-scan verification, backfill and severity adjudication."""
 
-    Returns an empty list when a connection named ``browser`` is already
-    configured (the caller's config wins), or when the bridge cannot be
-    brought up. Losing the browser is a capability downgrade, not a run
-    failure: the agent still has ``agent-browser`` over the shell, so this
-    fails open deliberately.
+
+async def _finalize_findings(
+    *,
+    scan_id: str,
+    image: str,
+    status_sink: StatusSink | None,
+    sandbox_session: Any,
+    verify: bool,
+) -> None:
+    """Re-prove, backfill and re-rate findings once a scan has finished.
+
+    Bounded by :data:`FINALIZE_TIMEOUT_SECONDS` so a hung verifier container or
+    model call cannot hold the scan open indefinitely.
     """
-    from baz.browser import CONNECTION_NAME, connect, connection_config
-    from baz.tools.mcp import McpConnectionRequest
 
-    if any(getattr(req.config, "name", None) == CONNECTION_NAME for req in configured):
-        logger.info("browser MCP connection supplied by config; not starting the bridge")
-        return []
+    async def finalize() -> None:
+        # Re-prove every replay-safe finding before the report is finalized.
+        if verify:
+            with contextlib.suppress(Exception):
+                await run_verification_pass(
+                    scan_id=scan_id,
+                    image=image,
+                    report_state=get_global_report_state(),
+                    status_sink=status_sink,
+                )
+        # Findings filed by an older build carry no bundle; backfill from what
+        # the sandbox still holds, then re-render.
+        with contextlib.suppress(Exception):
+            state = get_global_report_state()
+            if state is not None:
+                from baz.evidence.backfill import backfill_run_evidence
+                from baz.report.writer import write_vulnerabilities
+
+                reports = state.get_existing_vulnerabilities()
+                enriched = await backfill_run_evidence(
+                    run_dir=state.get_run_dir(),
+                    reports=reports,
+                    sandbox_session=sandbox_session,
+                )
+                if enriched:
+                    logger.info("Backfilled evidence for %d finding(s)", enriched)
+                    write_vulnerabilities(state.get_run_dir(), reports, set())
+        # Severity after verification and before export, so both carry the
+        # rating the program will see.
+        with contextlib.suppress(Exception):
+            state = get_global_report_state()
+            if state is not None:
+                reports = state.get_existing_vulnerabilities()
+                await adjudicate_severities(reports)
+                write_submission_export(reports, state.get_run_dir())
 
     try:
-        stack = await connect(session)
-    except Exception:
-        logger.exception("browser MCP bridge failed; continuing without it")
-        return []
+        await asyncio.wait_for(finalize(), FINALIZE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        logger.warning("Scan %s: end-of-scan finalization timed out", scan_id)
 
-    if stack is None:
-        logger.warning("browser DevTools bridge unavailable; shell browser still works")
-        return []
 
-    logger.info("browser DevTools control online at %s", stack.url)
-    return [McpConnectionRequest(config=connection_config(stack))]
+async def _teardown(
+    *,
+    scan_id: str,
+    sessions_to_close: list[SQLiteSession],
+    browser_runtime: BrowserRuntime | None,
+    mcp_registry: McpRegistry | None,
+    coordinator: AgentCoordinator,
+    cleanup_on_exit: bool,
+) -> None:
+    for s in sessions_to_close:
+        with contextlib.suppress(Exception):
+            s.close()
+    if browser_runtime is not None:
+        with contextlib.suppress(Exception):
+            await browser_runtime.close()
+        unregister_browser_runtime(scan_id)
+    if mcp_registry is not None:
+        with contextlib.suppress(Exception):
+            await mcp_registry.close()
+    with contextlib.suppress(Exception):
+        await coordinator._maybe_snapshot()
+    with contextlib.suppress(Exception):
+        from baz.interface.viewer.live_view import unregister
+
+        unregister(scan_id)
+    with contextlib.suppress(Exception):
+        from baz.tools.recon.sandbox import unregister as unregister_sandbox
+
+        unregister_sandbox()
+    if cleanup_on_exit:
+        logger.info("Tearing down sandbox session for scan %s", scan_id)
+        await session_manager.cleanup(scan_id)
+
+
+async def _run_to_completion(coro: Any) -> None:
+    """Run ``coro`` to the end even if this task is cancelled meanwhile.
+
+    Teardown is the step that removes the sandbox container. When it ran
+    unshielded, a second cancellation (the user pressing Ctrl-C again while
+    the terminal looked stuck) stopped it between ``kill`` and ``remove``:
+    the scan's container stayed behind as ``Exited (137)`` on every quit.
+    The cancellation is re-raised once teardown has finished.
+    """
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    with contextlib.suppress(BaseException):
+        task.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 def _note_exit_reason(reason: str) -> None:
@@ -438,7 +524,7 @@ async def run_baz_scan(
     with contextlib.suppress(Exception):
         from baz.interface.viewer.live_view import FrameGrabber, register
 
-        register(scan_id, FrameGrabber(sandbox_session))
+        register(scan_id, FrameGrabber(scan_id))
 
     # Host-side tools that enrich from the sandbox (vulnx CVE lookup, for one)
     # reach it through this registry; there is no session in their scope.
@@ -460,7 +546,9 @@ async def run_baz_scan(
     configure_spill_writer(_spill_to_workspace)
 
     sessions_to_close: list[SQLiteSession] = []
+    interrupted = False
     mcp_registry: McpRegistry | None = None
+    browser_runtime: BrowserRuntime | None = None
 
     try:
         targets = scan_config.get("targets") or []
@@ -521,6 +609,11 @@ async def run_baz_scan(
         )
 
         mcp_registry = McpRegistry()
+        # The shared browser starts in the background: a slow or broken
+        # browser must never hold up the scan. Its tools wait on first use.
+        browser_runtime = BrowserRuntime(bundle["session"], mcp_registry)
+        browser_runtime.start()
+        register_browser_runtime(scan_id, browser_runtime)
         try:
             if mcp_connection_requests is None:
                 # Command-line default: read the user's file and wrap each config
@@ -531,10 +624,6 @@ async def run_baz_scan(
                 ]
             else:
                 mcp_requests = mcp_connection_requests
-            mcp_requests = [
-                *mcp_requests,
-                *await _browser_mcp_requests(bundle["session"], mcp_requests),
-            ]
             if mcp_requests:
                 for request in mcp_requests:
                     mcp_registry.register(request)
@@ -642,6 +731,7 @@ async def run_baz_scan(
             "sandbox_session": bundle["session"],
             "caido_client": bundle["caido_client"],
             "mcp_registry": mcp_registry,
+            "browser_runtime": browser_runtime,
             "agent_id": root_id,
             "parent_id": None,
             "interactive": interactive,
@@ -749,6 +839,7 @@ async def run_baz_scan(
                 await coordinator.set_status(root_id, "stopped")
         return None
     except (asyncio.CancelledError, KeyboardInterrupt):
+        interrupted = True
         logger.info("Scan %s interrupted by the user", scan_id)
         if root_id is not None:
             with contextlib.suppress(Exception):
@@ -767,63 +858,30 @@ async def run_baz_scan(
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.cancel_descendants(root_id)
-        # Re-prove every replay-safe finding before the report is finalized.
-        # This is the last moment a finding can be checked against something
-        # other than the session state that produced it.
-        if verify_findings_on_exit:
-            with contextlib.suppress(Exception):
-                await run_verification_pass(
-                    scan_id=scan_id,
-                    image=image,
-                    report_state=get_global_report_state(),
-                    status_sink=status_sink,
-                )
-        # Findings filed before the collection step ran — by an older build, or
-        # by a scan that was resumed rather than restarted — carry no bundle, so
-        # their report renders without proof. Backfill from whatever the sandbox
-        # still holds, then re-render, since the report cites its own bundle.
-        with contextlib.suppress(Exception):
-            _state = get_global_report_state()
-            if _state is not None:
-                _reports = _state.get_existing_vulnerabilities()
-                from baz.evidence.backfill import backfill_run_evidence
-                from baz.report.writer import write_vulnerabilities
-
-                enriched = await backfill_run_evidence(
-                    run_dir=_state.get_run_dir(),
-                    reports=_reports,
-                    sandbox_session=sandbox_session,
-                )
-                if enriched:
-                    logger.info("Backfilled evidence for %d finding(s)", enriched)
-                    write_vulnerabilities(_state.get_run_dir(), _reports, set())
-        # Severity is adjudicated after verification and before export, so both
-        # the report and the submission package carry the rating the program will
-        # see rather than the one the agent guessed at filing time.
-        with contextlib.suppress(Exception):
-            _state = get_global_report_state()
-            if _state is not None:
-                _reports = _state.get_existing_vulnerabilities()
-                await adjudicate_severities(_reports)
-                write_submission_export(_reports, _state.get_run_dir())
-        for s in sessions_to_close:
-            with contextlib.suppress(Exception):
-                s.close()
-        if mcp_registry is not None:
-            with contextlib.suppress(Exception):
-                await mcp_registry.close()
-        with contextlib.suppress(Exception):
-            await coordinator._maybe_snapshot()
-        with contextlib.suppress(Exception):
-            from baz.interface.viewer.live_view import unregister
-
-            unregister(scan_id)
-        with contextlib.suppress(Exception):
-            from baz.tools.recon.sandbox import unregister as unregister_sandbox
-
-            unregister_sandbox()
-        if cleanup_on_exit:
-            logger.info("Tearing down sandbox session for scan %s", scan_id)
-            await session_manager.cleanup(scan_id)
+        if interrupted:
+            # The user is waiting on a terminal that has already left the TUI.
+            # Verification starts a second container and asks the model about
+            # every finding; on quit that is minutes of apparent hang (and, if
+            # interrupted again, an orphaned container). It runs when a scan
+            # finishes, and a resumed scan finishes the same way.
+            logger.info("Scan %s interrupted: skipping end-of-scan verification", scan_id)
+        else:
+            await _finalize_findings(
+                scan_id=scan_id,
+                image=image,
+                status_sink=status_sink,
+                sandbox_session=sandbox_session,
+                verify=verify_findings_on_exit,
+            )
+        await _run_to_completion(
+            _teardown(
+                scan_id=scan_id,
+                sessions_to_close=sessions_to_close,
+                browser_runtime=browser_runtime,
+                mcp_registry=mcp_registry,
+                coordinator=coordinator,
+                cleanup_on_exit=cleanup_on_exit,
+            )
+        )
         logger.info("Baz scan %s done", scan_id)
         teardown_logging()

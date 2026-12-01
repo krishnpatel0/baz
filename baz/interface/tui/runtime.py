@@ -379,6 +379,13 @@ class GoTuiRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await scan_task
 
+    def _announce_shutdown(self, stream: Any) -> None:
+        """The TUI has left the screen; tell the terminal what the wait is for."""
+        if self.scan_task is not None and not self.scan_task.done():
+            print(
+                "Stopping the scan and removing its sandbox container...", file=stream, flush=True
+            )
+
     def _print_usage_summary(self) -> None:
         """Print token/usage summary to the terminal after the TUI exits."""
         if self.report_state is None:
@@ -397,6 +404,7 @@ class GoTuiRuntime:
             print(f"Total cost: ${cost:.4f}", file=sys.__stdout__)
         print("====================\n", file=sys.__stdout__)
 
+    @staticmethod
     def binary_command() -> list[str]:
         source = tui_source_dir()
         # A checkout may also contain a stale wheel/build sidecar. Running the
@@ -467,16 +475,20 @@ class GoTuiRuntime:
                 if backend_socket is not None:
                     backend_socket.close()
                 await self._cancel_tasks(prepare_task, sync_task)
+                self._announce_shutdown(original_stdout)
                 await self.quit()
                 await self.server.close()
             finally:
                 sys.stdout = original_stdout
                 sys.stderr = original_stderr
                 output_sink.close()
-            # Mirror run_tui: surface the captured scan failure once the app has
-            # exited cleanly so the CLI reports it instead of exiting 0.
-            if self.scan_error is not None:
-                raise self.scan_error
-        # Print token/usage summary to the terminal after the TUI exits.
+        # Usage first, so it prints whether or not the scan failed.
         self._print_usage_summary()
+        # Mirror run_tui: surface the captured scan failure once the app has
+        # exited cleanly so the CLI reports it instead of exiting 0.
+        if self.scan_error is not None:
+            raise self.scan_error
+
+
+async def run_go_tui(args: argparse.Namespace) -> None:
     await GoTuiRuntime(args).run()
