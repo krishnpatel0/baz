@@ -279,6 +279,13 @@ async def call_mcp(
     registry = _registry_from_ctx(ctx)
     if registry is None or not registry:
         return _NO_CONNECTIONS
+    if connection in {"browser", "devtools"}:
+        # The shared browser is driven through the direct browser_* and
+        # devtools tools, which keep each agent in its own tab.
+        return (
+            f"Use the direct tools for {connection!r}: browser_navigate, browser_snapshot, "
+            "browser_click, browser_type, ... and devtools(tool=..., arguments=...)."
+        )
     entry = registry.get(connection)
     if entry is None:
         return _unknown_connection(connection, registry)

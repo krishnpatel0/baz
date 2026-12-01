@@ -21,23 +21,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import logging
-import shutil
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 
 logger = logging.getLogger(__name__)
 
 
-FRAME_DIR = "/workspace/.live-view"
-FRAME_LIMIT = 2
-"""Frames kept in the sandbox. Two lets a newer frame be written while an older
-one is being fetched, without letting a slow poller grow a directory."""
-
-MIN_INTERVAL_S = 0.5
+MIN_INTERVAL_S = 1.0
 """Floor between captures. One throttle point, shared by however many viewers
 poll — otherwise five open tabs are five screenshots a second against the
 agent's browser."""
@@ -47,7 +41,6 @@ agent's browser."""
 class Frame:
     data: bytes
     captured_at: float
-    page_id: int | None = None
 
     @property
     def age_ms(self) -> int:
@@ -55,76 +48,58 @@ class Frame:
 
 
 class FrameGrabber:
-    """Captures the sandbox browser viewport on demand, throttled.
+    """Captures the shared sandbox browser on demand, throttled.
 
-    One grabber per scan. It holds the sandbox session and the CDP page id, and
-    it never blocks its caller for longer than one capture.
+    One grabber per scan. It photographs the same Chromium the agents drive
+    (through :class:`baz.browser.runtime.BrowserRuntime`), so the viewer shows
+    the page an agent is actually on. The previous grabber shelled out to the
+    ``chrome-devtools`` CLI, which started its own private browser — the frames
+    were of a blank page no agent ever used.
     """
 
-    def __init__(self, session: Any, *, page_id: int | None = None) -> None:
-        self._session = session
-        self._page_id = page_id
+    def __init__(self, scan_id: str) -> None:
+        self._scan_id = scan_id
         self._lock = asyncio.Lock()
         self._last_at = 0.0
         self._last_frame: Frame | None = None
 
     async def grab(self) -> Frame | None:
-        """Return the current viewport, or the last frame if we are throttled.
-
-        Never raises: the viewer is decoration. A dead browser or a failed
-        screenshot returns ``None`` and the UI shows nothing, which is the
-        correct outcome — it must not take the run down with it.
-        """
+        """Return the current viewport, or the last frame if throttled. Never raises."""
         async with self._lock:
             now = time.time()
             if self._last_frame is not None and now - self._last_at < MIN_INTERVAL_S:
                 return self._last_frame
-
             try:
                 data = await self._capture()
-            except (OSError, RuntimeError, ValueError):
+            except Exception:  # noqa: BLE001 - the viewer is decoration
                 logger.debug("live viewport capture failed", exc_info=True)
                 return self._last_frame
-
             if data is None:
                 return self._last_frame
-
             self._last_at = now
-            self._last_frame = Frame(data=data, captured_at=now, page_id=self._page_id)
+            self._last_frame = Frame(data=data, captured_at=now)
             return self._last_frame
 
     async def _capture(self) -> bytes | None:
-        """Ask the sandbox browser for one screenshot and read it back."""
-        # The CLI decides the extension from --format and ignores the one on
-        # --filePath, so the path has to agree with the format or the file lands
-        # somewhere we are not reading.
-        path = f"{FRAME_DIR}/{int(time.time() * 1000)}.jpeg"
-        page = self._page_id if self._page_id is not None else 1
-        # chrome-devtools takes the picture; the CLI is already in the image and
-        # needs no MCP round trip for a single frame.
-        command = (
-            f"mkdir -p {FRAME_DIR} && "
-            f"/home/pentester/.npm-global/bin/chrome-devtools take_screenshot {page} "
-            f"--filePath {path} --format jpeg --quality 60 >/dev/null 2>&1"
-        )
-        await self._session.exec(command)
-        await self._session.exec(
-            f"ls -1t {FRAME_DIR}/*.jpeg {FRAME_DIR}/*.jpg 2>/dev/null "
-            f"| tail -n +{FRAME_LIMIT + 1} | xargs -r rm -f"
-        )
-        try:
-            raw = await self._session.read(Path(path))
-        except (OSError, ValueError):
+        from baz.browser.runtime import runtime_for  # noqa: PLC0415 - optional dependency
+
+        runtime = runtime_for(self._scan_id)
+        if runtime is None or not runtime.available:
             return None
-        if isinstance(raw, (bytes, bytearray)):
-            return bytes(raw)
-        # The SDK returns a stream-like object in some backends.
-        reader = getattr(raw, "read", None)
-        if callable(reader):
-            chunk = reader()
-            if asyncio.iscoroutine(chunk):
-                chunk = await chunk
-            return bytes(chunk) if chunk else None
+        # Never queue behind an agent's browser action: skip the frame instead.
+        png = await runtime.screenshot(lock_timeout=0.5)
+        return _to_jpeg(png) if png else None
+
+
+def _to_jpeg(png: bytes) -> bytes | None:
+    try:
+        from PIL import Image  # noqa: PLC0415
+
+        with Image.open(io.BytesIO(png)) as image:
+            buffer = io.BytesIO()
+            image.convert("RGB").save(buffer, "JPEG", quality=70)
+            return buffer.getvalue()
+    except OSError:
         return None
 
 
@@ -165,10 +140,4 @@ def encode_frame(frame: Frame) -> dict[str, Any]:
         "image": base64.b64encode(frame.data).decode("ascii"),
         "mime": "image/jpeg",
         "age_ms": frame.age_ms,
-        "page_id": frame.page_id,
     }
-
-
-def available(binary: str = "/home/pentester/.npm-global/bin/chrome-devtools") -> bool:
-    """Whether the sandbox has the tool the grabber needs."""
-    return shutil.which(binary) is not None

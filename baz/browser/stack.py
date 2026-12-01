@@ -1,24 +1,37 @@
-"""Browser stack — Chrome DevTools MCP over a streamable-HTTP bridge.
+"""Browser stack — one Chromium, two MCP servers, started in the background.
 
-The sandbox has Chromium and `agent-browser`, which gives an agent *hands*. It
-does not give it *eyes on the inside*: the console, the network bodies, the
-DevTools trace, or two independent cookie jars in one process.
+Agents need *hands* on real websites (click the button, fill the form, follow
+the flow) and *eyes on the inside* (console, network bodies, JavaScript in the
+page origin). One tool is good at each:
 
-`chrome-devtools-mcp` (Google's Chrome DevTools team) supplies exactly that, but
-speaks only stdio, while the MCP client lives in the host process. So the
-sandbox runs a gateway that republishes the stdio server over streamable HTTP on
-a published port, and the host connects to it like any other MCP server.
+- **Playwright MCP** drives the page from its accessibility snapshot: every
+  element gets a stable ``ref`` the agent clicks, types into or selects. It is
+  exposed to agents directly as the ``browser_*`` tools.
+- **Chrome DevTools MCP** inspects: header injection, init scripts, console
+  stack traces, CSS, screencast video. Exposed as the single ``devtools`` tool.
 
-That is the same shape as the Caido proxy: a service inside the container,
-published on a loopback port, resolved from the host with
-``session.resolve_exposed_port``.
+Both attach over CDP to the **same** Chromium, so the page an agent logs into
+with Playwright is the page DevTools inspects, the page the live viewport shows,
+and the page the evidence capture photographs. Before this, DevTools launched
+its own private browser and the viewport a third one.
+
+The stack starts in the background: a slow or broken browser never holds up the
+scan. Browser tools wait for it on first use, bounded by a timeout.
+
+Traffic goes through Caido when Caido is up, and directly when it is not — a
+proxy-autoconfig script with a ``DIRECT`` fallback. A browser that fails every
+navigation with ``ERR_PROXY_CONNECTION_FAILED`` (what happened while the proxy
+was still being installed at container start) is worse than one whose traffic
+is briefly unrecorded.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from baz.tools.mcp.config import McpConnectionConfig
@@ -26,38 +39,53 @@ from baz.tools.mcp.config import McpConnectionConfig
 
 logger = logging.getLogger(__name__)
 
-
 CONNECTION_NAME = "browser"
-"""MCP connection id agents see in ``list_mcps``."""
+"""Playwright MCP — the interaction connection."""
+DEVTOOLS_CONNECTION_NAME = "devtools"
+"""Chrome DevTools MCP — the inspection connection."""
 
+CDP_PORT = 9222
+"""Chromium's remote-debugging port; loopback inside the container only."""
 CONTAINER_PORT = 48081
-"""Port the in-sandbox gateway listens on (Caido owns 48080)."""
-
-IN_CONTAINER_URL = f"http://127.0.0.1:{CONTAINER_PORT}/mcp"
+"""DevTools MCP gateway (Caido owns 48080)."""
+PLAYWRIGHT_PORT = 48082
+"""Playwright MCP's own HTTP server."""
+EXPOSED_PORTS = (CONTAINER_PORT, PLAYWRIGHT_PORT)
 
 CHROME_BINARY = "/usr/bin/chromium"
+NPM_BIN = "/home/pentester/.npm-global/bin"
+PROFILE_DIR = "/tmp/baz-chrome"  # noqa: S108 - inside the sandbox container
+WORKSPACE_ROOT = "/workspace"
+"""The directory the browser's file tools write into, and the evidence reads."""
+
+VIEWPORT = (1366, 900)
 
 # Chromium cannot apply its own sandbox inside this container (no user
-# namespaces), and it fails opaquely without being told: the launch dies with
-# "Protocol error (Target.setDiscoverTargets): Target closed" and nothing else.
-# Verified on Chromium 150 — see BROWSER-RESEARCH.md.
+# namespaces) and fails opaquely without being told. AutomationControlled is
+# the flag sites check to refuse headless automation.
 CHROME_ARGS = (
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-blink-features=AutomationControlled",
+    "--ignore-certificate-errors",
+    "--no-usage-statistics",
+    "--lang=en-US",
 )
 
-# Kept off deliberately. The first stops Google telemetry being collected
-# during a security assessment; the second stops the CrUX API receiving the
-# URLs under test. Neither is acceptable to leave on in this context.
-PRIVACY_ARGS = ("--no-usage-statistics", "--no-performance-crux")
+_PAC = (
+    "function FindProxyForURL(url, host) {"
+    ' if (isPlainHostName(host) || host == "localhost" || host == "127.0.0.1")'
+    ' return "DIRECT";'
+    ' return "PROXY 127.0.0.1:48080; DIRECT"; }'
+)
+PAC_URL = (
+    "data:application/x-ns-proxy-autoconfig;base64," + base64.b64encode(_PAC.encode()).decode()
+)
 
-# Trimmed to what a pentest actually uses. Excluded categories: performance
-# (traces are useful but the insight tools need the CrUX API), memory
-# (heap-snapshot forensics, ~14 tools of context cost), extensions, PWA,
-# WebMCP, third-party tool discovery. Every tool kept is a real capability;
-# every tool dropped is ~150 tokens of schema per turn.
-DISABLED_CATEGORIES = (
+DISABLED_DEVTOOLS_CATEGORIES = (
     "Performance",
     "Memory",
     "Extensions",
@@ -66,214 +94,173 @@ DISABLED_CATEGORIES = (
     "ExperimentalThirdParty",
 )
 
-TOOLS_WORTH_CALLING = (
-    "evaluate_script",
-    "list_console_messages",
-    "get_console_message",
-    "list_network_requests",
-    "get_network_request",
-    "take_screenshot",
-    "take_snapshot",
-    "new_page",
-    "navigate_page",
-    "list_pages",
-    "select_page",
-    "close_page",
-    "fill",
-    "fill_form",
-    "click",
-    "type_text",
-    "press_key",
-    "hover",
-    "upload_file",
-    "handle_dialog",
-    "wait_for",
-    "emulate",
-    "resize_page",
-    "screencast_start",
-    "screencast_stop",
-    "get_css_styles",
-)
-"""Ranked ahead of the rest in ``search_mcp_tools`` results."""
+READY_TIMEOUT_SECONDS = 120.0
 
 
 @dataclass(frozen=True, slots=True)
 class BrowserStack:
-    """One resolved browser MCP connection for a run."""
+    """Host-reachable endpoints of the two MCP servers."""
 
-    url: str
-    """Host-reachable streamable-HTTP endpoint of the gateway."""
+    playwright_url: str
+    devtools_url: str
 
-    allowed_tools: tuple[str, ...] | None = field(default=None)
-
-
-WORKSPACE_ROOT = "/workspace"
-"""The only directory the browser's file tools may touch.
-
-chrome-devtools-mcp refuses to read or write outside its configured roots, and
-defaults to the OS temp dir when the MCP client does not negotiate roots over
-the protocol. ``take_screenshot(filePath=...)`` into ``/workspace`` — where
-``view_image`` can see it and where the evidence bundle lives — therefore fails
-with "Access denied: path is not within any of the configured workspace roots"
-unless the root is passed explicitly.
-"""
+    @property
+    def url(self) -> str:  # kept for callers that logged the single URL
+        return self.playwright_url
 
 
-def _server_args() -> list[str]:
-    """Arguments for the ``chrome-devtools-mcp`` child of the gateway."""
-    args = [
-        "--headless",
-        "--isolated",
-        f"--executablePath={CHROME_BINARY}",
-        f"--filesystemRoot={WORKSPACE_ROOT}",
-    ]
-    args.extend(PRIVACY_ARGS)
-    args.extend(f"--chromeArg={arg}" for arg in CHROME_ARGS)
-    args.extend(f"--category{category}=false" for category in DISABLED_CATEGORIES)
-    return args
-
-
-def gateway_command() -> str:
-    """The shell command the sandbox runs to publish the browser MCP server.
-
-    Wrapped in ``supergateway`` because the server is stdio-only: the gateway
-    owns the TCP listener and pipes messages to the child over stdin/stdout.
-
-    The whole child argv is passed as one `--stdio` string, so it must stay
-    quote-balanced. Nothing here is user-controlled.
-    """
-    server = " ".join(["/home/pentester/.npm-global/bin/chrome-devtools-mcp", *_server_args()])
+def chrome_command() -> str:
+    args = " ".join(CHROME_ARGS)
     return (
-        "/home/pentester/.npm-global/bin/supergateway"
-        f' --stdio "{server}"'
-        " --outputTransport streamableHttp"
-        " --streamableHttpPath /mcp"
-        f" --port {CONTAINER_PORT}"
-        # All interfaces, not 127.0.0.1. A loopback-bound listener is not
-        # reachable through Docker's published-port proxy, so the host client
-        # gets a connection that opens and is then dropped with no response.
-        # The port is published to 127.0.0.1 on the host, so this stays off the
-        # network; Caido binds the same way inside this image.
-        " --host 0.0.0.0"
-        " --logLevel info"
-        # Without this the gateway serves every request through a fresh child
-        # process: a page opened by one call is gone by the next, and every
-        # follow-up fails with "No page found". Stateful keeps one child (and
-        # therefore one browser) alive per MCP session, which is the whole
-        # point of driving a browser over MCP.
-        " --stateful"
+        f'UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+        f'Chrome/$({CHROME_BINARY} --version | grep -oE "[0-9]+" | head -1).0.0.0 '
+        f'Safari/537.36"; '
+        f"{CHROME_BINARY} --headless=new --remote-debugging-port={CDP_PORT} "
+        f"--remote-debugging-address=127.0.0.1 --user-data-dir={PROFILE_DIR} "
+        f"--window-size={VIEWPORT[0]},{VIEWPORT[1]} {args} "
+        # PAC_URL is base64 (no quotes or spaces), so it sits unquoted inside
+        # the single-quoted ``bash -lc '...'`` that launches this command.
+        f'--proxy-pac-url={PAC_URL} --user-agent="$UA" about:blank'
     )
 
 
-async def start_in_sandbox(session: Any) -> None:
-    """Launch the gateway inside the sandbox, detached from the exec session.
-
-    ``setsid`` is required, not decorative. A plain ``nohup ... &`` inherits the
-    exec session's process group and is killed when that session's shell exits —
-    the gateway starts, then dies a second later, leaving no listener and often
-    no log. Detaching into its own session makes it outlive the call.
-
-    A previous gateway is released first so a restart picks up a changed
-    command rather than silently keeping the old one bound to the port. That is
-    done by killing whatever holds the port, not by matching the process name:
-    ``pkill -f 'supergateway.*48081'`` also matches the shell running this very
-    command, so it killed itself before the gateway ever started.
-    """
-    command = (
-        f"fuser -k {CONTAINER_PORT}/tcp 2>/dev/null; sleep 0.2; "
-        f"cd /workspace && setsid nohup bash -lc '{gateway_command()}' "
-        "> /workspace/.browser-gateway.log 2>&1 < /dev/null & disown; "
-        "echo started"
+def devtools_command() -> str:
+    server_args = [
+        f"--browserUrl=http://127.0.0.1:{CDP_PORT}",
+        f"--filesystemRoot={WORKSPACE_ROOT}",
+        "--no-usage-statistics",
+        "--no-performance-crux",
+        *(f"--category{c}=false" for c in DISABLED_DEVTOOLS_CATEGORIES),
+    ]
+    server = " ".join([f"{NPM_BIN}/chrome-devtools-mcp", *server_args])
+    # The gateway owns the TCP listener; --stateful keeps one child (and its
+    # page state) per MCP session; 0.0.0.0 because a loopback listener is not
+    # reachable through Docker's published-port proxy.
+    return (
+        f'{NPM_BIN}/supergateway --stdio "{server}" --outputTransport streamableHttp '
+        f"--streamableHttpPath /mcp --port {CONTAINER_PORT} --host 0.0.0.0 "
+        "--logLevel info --stateful"
     )
-    await session.exec(command)
 
 
-async def wait_ready(session: Any, *, attempts: int = 60, interval: float = 0.5) -> bool:
-    """Poll until the gateway answers a real MCP ``initialize``.
+def playwright_command() -> str:
+    # --allowed-hosts "*": requests arrive through Docker's port proxy with the
+    # host-side port in the Host header, which the default check rejects (403).
+    # The port is published on the host's loopback only.
+    return (
+        f"{NPM_BIN}/playwright-mcp --cdp-endpoint http://127.0.0.1:{CDP_PORT} "
+        f'--port {PLAYWRIGHT_PORT} --host 0.0.0.0 --allowed-hosts "*" '
+        f"--codegen none --caps vision --output-dir {WORKSPACE_ROOT}/.playwright"
+    )
 
-    The gateway's ``--healthEndpoint`` does not serve in the version we pin, so
-    readiness is established the honest way: a full JSON-RPC handshake against
-    ``/mcp``. That proves the gateway is listening *and* the stdio child is
-    alive and speaking MCP — which a bare TCP or health probe would not.
+
+def start_script() -> str:
+    """One idempotent shell script: Chromium if absent, then both servers.
+
+    Processes are released by port (``fuser -k``), never by name: ``pkill -f``
+    matches the shell running this very script and kills it first.
     """
+    return (
+        "set +e; mkdir -p /workspace/.playwright; cd /workspace; "
+        f"if ! curl -fsS -m 2 http://127.0.0.1:{CDP_PORT}/json/version >/dev/null 2>&1; then "
+        f"setsid nohup bash -lc '{chrome_command()}' > /workspace/.browser-chrome.log 2>&1 "
+        "< /dev/null & disown; fi; "
+        f"for i in $(seq 1 80); do curl -fsS -m 2 http://127.0.0.1:{CDP_PORT}/json/version "
+        ">/dev/null 2>&1 && break; sleep 0.25; done; "
+        f"fuser -k {CONTAINER_PORT}/tcp {PLAYWRIGHT_PORT}/tcp >/dev/null 2>&1; sleep 0.3; "
+        f"setsid nohup bash -lc '{devtools_command()}' > /workspace/.browser-devtools.log 2>&1 "
+        "< /dev/null & disown; "
+        f"setsid nohup bash -lc '{playwright_command()}' > /workspace/.browser-playwright.log "
+        "2>&1 < /dev/null & disown; echo started"
+    )
+
+
+def _probe(port: int) -> str:
     payload = (
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":'
         '{"protocolVersion":"2025-06-18","capabilities":{},'
         '"clientInfo":{"name":"baz-probe","version":"1"}}}'
     )
-    probe = (
-        f"curl -fsS -m 3 -X POST http://127.0.0.1:{CONTAINER_PORT}/mcp "
+    return (
+        f"curl -fsS -m 3 -X POST http://127.0.0.1:{port}/mcp "
         '-H "Content-Type: application/json" '
         '-H "Accept: application/json, text/event-stream" '
         f"-d '{payload}' 2>/dev/null"
     )
+
+
+async def start_in_sandbox(session: Any) -> None:
+    await session.exec("sh", "-c", start_script())
+
+
+async def wait_ready(session: Any, *, attempts: int = 120, interval: float = 0.5) -> bool:
+    """Poll until both servers answer a real MCP ``initialize``."""
+    pending = {CONTAINER_PORT, PLAYWRIGHT_PORT}
     for _ in range(attempts):
-        if "chrome_devtools" in _as_text(await session.exec(probe)):
+        for port in sorted(pending):
+            if "serverInfo" in _as_text(await session.exec("sh", "-c", _probe(port))):
+                pending.discard(port)
+        if not pending:
             return True
         await asyncio.sleep(interval)
+    logger.warning("browser servers not ready on port(s) %s", sorted(pending))
     return False
 
 
 def _as_text(result: Any) -> str:
-    """Decode an ``ExecResult`` (or a bare string) to text."""
     raw = getattr(result, "stdout", result)
     if isinstance(raw, bytes):
         return raw.decode("utf-8", "replace")
-    if isinstance(raw, str):
-        return raw
-    return ""
+    return raw if isinstance(raw, str) else ""
 
 
 async def connect(session: Any) -> BrowserStack | None:
-    """Bring the browser MCP server up and return its host-facing config.
-
-    Returns ``None`` when the gateway cannot be started or does not become
-    healthy. A broken browser must never break a scan: the agent still has
-    ``agent-browser`` over the shell, so this is a capability upgrade that
-    fails open, not a hard dependency.
-    """
+    """Bring the stack up and return host-facing endpoints, or None (fail open)."""
     try:
         await start_in_sandbox(session)
-    except Exception:
-        logger.exception("could not start browser MCP gateway")
-        return None
-
-    try:
         if not await wait_ready(session):
-            logger.warning("browser MCP gateway did not become healthy in time")
             return None
+        urls = []
+        for port in (PLAYWRIGHT_PORT, CONTAINER_PORT):
+            endpoint = await session.resolve_exposed_port(port)
+            scheme = "https" if getattr(endpoint, "tls", False) else "http"
+            urls.append(f"{scheme}://{endpoint.host}:{endpoint.port}/mcp")
     except Exception:
-        logger.exception("browser MCP gateway readiness check failed")
+        logger.exception("browser stack could not start")
         return None
+    stack = BrowserStack(playwright_url=urls[0], devtools_url=urls[1])
+    logger.info("browser online: playwright=%s devtools=%s", *urls)
+    return stack
 
-    try:
-        endpoint = await session.resolve_exposed_port(CONTAINER_PORT)
-    except Exception:
-        logger.exception("could not resolve browser gateway port")
-        return None
 
-    scheme = "https" if getattr(endpoint, "tls", False) else "http"
-    url = f"{scheme}://{endpoint.host}:{endpoint.port}/mcp"
-    logger.info("browser MCP gateway reachable at %s", url)
-    return BrowserStack(url=url)
+def connection_configs(stack: BrowserStack) -> list[McpConnectionConfig]:
+    return [
+        McpConnectionConfig(
+            name=CONNECTION_NAME,
+            transport="http",
+            url=stack.playwright_url,
+            notes="Playwright control of the shared sandbox browser (use the browser_* tools).",
+        ),
+        McpConnectionConfig(
+            name=DEVTOOLS_CONNECTION_NAME,
+            transport="http",
+            url=stack.devtools_url,
+            notes="Chrome DevTools inspection of the shared sandbox browser (use `devtools`).",
+        ),
+    ]
 
 
 def connection_config(stack: BrowserStack) -> McpConnectionConfig:
-    """Wrap a resolved stack as an MCP connection the registry can register."""
-    return McpConnectionConfig(
-        name=CONNECTION_NAME,
-        transport="http",
-        url=stack.url,
-        active_tools=list(TOOLS_WORTH_CALLING),
-        notes=(
-            "Chrome DevTools control of the sandbox browser. Use it for anything the "
-            "shell cannot see: console output from a payload, full request/response "
-            "bodies, and two independent cookie jars in one browser (new_page with "
-            "isolatedContext — authenticated-as-A alongside authenticated-as-B, the "
-            "IDOR/BOLA primitive). evaluate_script runs JavaScript in the real page "
-            "origin, which is how you prove a payload actually executed rather than "
-            "merely reflected. Take screenshots through here so the evidence bundle "
-            "gets them. The browser is headless and already behind the scan proxy; do "
-            "not add a proxy argument."
-        ),
-    )
+    """The interaction connection (kept for older callers)."""
+    return connection_configs(stack)[0]
+
+
+_SELECTED = re.compile(r"^\s*(\d+):.*\[selected\]", re.MULTILINE)
+
+
+def selected_page_id(list_pages_text: str) -> int | None:
+    match = _SELECTED.search(list_pages_text or "")
+    if match:
+        return int(match.group(1))
+    first = re.search(r"^\s*(\d+):", list_pages_text or "", re.MULTILINE)
+    return int(first.group(1)) if first else None

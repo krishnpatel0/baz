@@ -62,7 +62,7 @@ RUN apt-get update && \
     libcap2-bin \
     gdb \
     libnss3-tools \
-    chromium fonts-liberation \
+    chromium fonts-liberation fonts-noto-core fonts-noto-cjk \
     feroxbuster \
     gobuster \
     hydra \
@@ -130,6 +130,10 @@ RUN npm install -g retire@latest && \
     # baz/browser/stack.py is built against this exact argument surface.
     npm install -g chrome-devtools-mcp@1.12.0 && \
     npm install -g supergateway@4.2.1 && \
+    # Playwright MCP: the agents' hands on real pages (the browser_* tools). It
+    # attaches over CDP to the same Chromium the DevTools server inspects (see
+    # baz/browser/stack.py); pinned to the version playwright_tools.json mirrors.
+    npm install -g @playwright/mcp@0.0.85 && \
     npm cache clean --force && \
     # ast-grep ships two identical binaries (`ast-grep` and `sg`); dedupe (~52MB)
     ln -sf ast-grep /home/pentester/.npm-global/lib/node_modules/@ast-grep/cli/sg
