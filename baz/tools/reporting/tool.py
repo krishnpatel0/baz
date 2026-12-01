@@ -814,7 +814,12 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
     impact_samples: list[Any] | None = None,
     impact_total_seen: int | None = None,
     evidence_files: list[str] | None = None,
+    evidence_steps: Any = None,
+    browser_runtime: Any = None,
 ) -> dict[str, Any]:
+    from baz.evidence.capture import normalize_steps
+
+    steps, step_errors = normalize_steps(evidence_steps)
     errors: list[str] = _validate_required_text(
         {
             "title": title,
@@ -858,6 +863,7 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
         http_exchange_ids
     )
     errors.extend(http_exchange_errors)
+    errors.extend(step_errors)
 
     if errors:
         return {"success": False, "error": "Validation failed", "errors": errors}
@@ -867,12 +873,22 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
     except ValueError as exc:
         return {"success": False, "error": "Validation failed", "errors": [str(exc)]}
 
-    repro_result = await _gate_reproduction(
-        repro=repro,
-        replay_safe=replay_safe,
-        poc_script_code=poc_script_code,
-        sandbox_session=sandbox_session,
-    )
+    # The exact program the gate runs is the one the verifier must re-run and
+    # the one the finding folder keeps, so resolve it once here.
+    from baz.evidence.repro import clean_script
+
+    repro_script = clean_script((repro or "").strip() or (poc_script_code or "").strip()) or None
+    # Evidence steps *are* the reproduction: each is re-run below and the
+    # finding is refused unless one that proves it passes. Without steps the
+    # script gate runs, as before.
+    repro_result = None
+    if not steps:
+        repro_result = await _gate_reproduction(
+            repro=repro,
+            replay_safe=replay_safe,
+            poc_script_code=poc_script_code,
+            sandbox_session=sandbox_session,
+        )
     if repro_result is not None and repro_result.verdict.value in ("failed", "timeout", "unsafe"):
         return {
             "success": False,
@@ -958,6 +974,20 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
                 "reason": dedupe.get("reason", ""),
             }
 
+        pending_bundle = None
+        step_results: list[Any] = []
+        if steps:
+            pending_bundle, step_results, refusal = await _capture_pending_steps(
+                report_state,
+                title=title,
+                steps=steps,
+                sandbox_session=sandbox_session,
+                browser_runtime=browser_runtime,
+                agent_id=agent_id if isinstance(agent_id, str) else None,
+            )
+            if refusal is not None:
+                return refusal
+
         report_id = report_state.add_vulnerability_report(
             **report_fields,
             agent_id=agent_id if isinstance(agent_id, str) else None,
@@ -987,16 +1017,21 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
             "severity": severity,
             "cvss_score": cvss_score,
         }
-        bundle_dir = _open_evidence_bundle(report_state, report_id, title)
+        if pending_bundle is not None:
+            bundle_dir = _adopt_pending_bundle(pending_bundle, report_id, title)
+        else:
+            bundle_dir = _open_evidence_bundle(report_state, report_id, title)
         if bundle_dir is not None:
-            # One bundle object owns the whole finding: payloads, screenshots,
-            # required files, and finally the seal. Reopening it here rather than
-            # threading the instance through keeps `_open_evidence_bundle`'s
-            # by-directory contract for callers that only have a path.
+            # One bundle object owns the whole finding: steps, payloads, files,
+            # and finally the seal.
             from baz.evidence import open_bundle
             from baz.evidence.pipeline import attach_finding_evidence
 
-            bundle = open_bundle(bundle_dir.parent.parent, report_id, title)
+            bundle = (
+                pending_bundle
+                if pending_bundle is not None
+                else open_bundle(bundle_dir.parent.parent, report_id, title)
+            )
             # Gather the proof by default, without being asked: a finding whose
             # screenshots are still inside a container about to be destroyed is
             # not evidence. Best-effort by contract — the finding is already
@@ -1022,30 +1057,127 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
                     payloads=payloads,
                     impact_samples=impact_samples,
                     impact_total_seen=impact_total_seen,
+                    agent_id=agent_id if isinstance(agent_id, str) else None,
+                    repro_script=repro_script,
+                    repro_result=repro_result,
+                    step_results=step_results,
+                    browser_runtime=browser_runtime,
                 )
             except Exception:
                 logger.exception("evidence pipeline failed for %s", report_id)
                 artifacts, warnings = [], []
                 warnings.append(
-                    "Automatic evidence collection failed; attach evidence via "
-                    "evidence_files if a screenshot or file is required."
+                    "Automatic evidence collection failed; add proof with capture_evidence."
                 )
-            result["evidence_dir"] = str(bundle_dir)
-            result["evidence_hint"] = _EVIDENCE_HINT
             result["artifacts"] = artifacts
+            result["evidence_hint"] = _EVIDENCE_HINT
             if warnings:
                 result["warnings"] = warnings
         if repro_result is not None:
-            report_state.attach_reproduction(report_id, repro_result, replay_safe=replay_safe)
+            report_state.attach_reproduction(
+                report_id, repro_result, replay_safe=replay_safe, script=repro_script
+            )
             result["repro"] = repro_result.to_wire()
+        # The report was rendered before its evidence existed; render it again
+        # so it cites the screenshots, payloads and samples now beside it.
+        try:
+            report_state.refresh_vulnerability_report(report_id)
+        except Exception:  # noqa: BLE001 - the next save renders it anyway
+            logger.debug("could not re-render %s", report_id, exc_info=True)
         return result
 
 
+async def _capture_pending_steps(
+    report_state: Any,
+    *,
+    title: str,
+    steps: list[dict[str, Any]],
+    sandbox_session: Any,
+    browser_runtime: Any,
+    agent_id: str | None,
+) -> tuple[Any, list[Any], dict[str, Any] | None]:
+    """Run the evidence steps before the finding exists; refuse if none proves it.
+
+    Steps run into a pending folder so a finding whose proof does not
+    reproduce is never filed and never leaves a folder behind.
+    """
+    import shutil
+    import uuid
+
+    from baz.evidence import open_bundle
+    from baz.evidence.capture import capture_steps
+
+    pending = open_bundle(report_state.get_run_dir(), f"_pending-{uuid.uuid4().hex[:8]}", title)
+    results = await capture_steps(
+        pending,
+        steps,
+        sandbox_session=sandbox_session,
+        browser_runtime=browser_runtime,
+        agent_id=agent_id or "agent",
+    )
+    proving = [r for r in results if r.ok and not r.control]
+    if proving:
+        return pending, results, None
+    shutil.rmtree(pending.root, ignore_errors=True)
+    return (
+        None,
+        [],
+        {
+            "success": False,
+            "error": (
+                "None of the evidence steps that prove the finding reproduced, so it was "
+                "not filed. Each step was re-run; fix the failing ones (wrong URL, expired "
+                "session, `expect` text that does not appear) and file again."
+            ),
+            "steps": [
+                {
+                    "step": r.number,
+                    "title": r.title,
+                    "kind": r.kind,
+                    "control": r.control,
+                    "passed": r.ok,
+                    "expect": r.expect,
+                    "error": r.error,
+                    "observed": r.observed[-1500:],
+                }
+                for r in results
+            ],
+        },
+    )
+
+
+def _adopt_pending_bundle(bundle: Any, report_id: str, title: str) -> Any:
+    """Give the pending evidence folder the finding's id."""
+    import shutil
+
+    target = bundle.root.parent / report_id
+    try:
+        if target.exists():
+            # Filing already wrote the report into the finding folder; move the
+            # evidence in beside it rather than renaming over it (Windows refuses).
+            for item in bundle.root.iterdir():
+                destination = target / item.name
+                if destination.exists():
+                    destination.unlink()
+                shutil.move(str(item), str(destination))
+            shutil.rmtree(bundle.root, ignore_errors=True)
+        else:
+            bundle.root.replace(target)
+    except OSError:
+        logger.exception("could not adopt pending evidence for %s", report_id)
+        return None
+    bundle.root = target
+    bundle.finding_id = report_id
+    bundle.title = title
+    return target
+
+
 _EVIDENCE_HINT = (
-    "Screenshots, HTTP captures and console logs you take from here land in "
-    "this directory and ship with the report. Capture what proves the finding "
-    "before you finish — a finding with no artifacts is a finding the hunter "
-    "has to reproduce by hand."
+    "The artifacts above were copied out of the sandbox into this finding's own "
+    "folder on the host; you cannot write there directly. To add more proof — "
+    "another screenshot, a saved response, a data sample, a console log — call "
+    "attach_evidence with this report_id and the sandbox paths (any directory) "
+    "or the data itself."
 )
 
 
@@ -1163,7 +1295,7 @@ def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
     return agent_id, agent_name
 
 
-@function_tool(timeout=180, strict_mode=False)
+@function_tool(timeout=600, strict_mode=False)
 async def create_vulnerability_report(
     ctx: RunContextWrapper,
     title: str,
@@ -1196,6 +1328,7 @@ async def create_vulnerability_report(
     impact_samples: list[Any] | None = None,
     impact_total_seen: int | None = None,
     evidence_files: list[str] | None = None,
+    evidence_steps: list[dict[str, Any]] | None = None,
 ) -> str:
     """File a vulnerability report — one report per fully-verified finding.
 
@@ -1639,14 +1772,15 @@ async def create_vulnerability_report(
             Include the payload that worked, not a cleaned-up version of
             it. The value is that the triager sends exactly what you sent.
         impact_samples: Optional. The actual data the exploit returned,
-            for exposed-data findings — a handful of representative
-            records, values intact. A triager judges "sensitive data
-            exposed" by looking at what came back; a described record
-            proves nothing.
+            for exposed-data findings — 10 to 20 records belonging to
+            different users, values intact. A triager judges "sensitive
+            data exposed" by looking at what came back; a described record
+            proves nothing, and one record could be a test account.
 
-            Stored as found and bounded to a few records. Do not paste a
-            bulk dump: the point is to demonstrate the class of data,
-            not to copy the database.
+            Stored as found, up to 20 records, with a count of the
+            sensitive field types it contains (emails, phones, ids...).
+            Do not paste a bulk dump: the point is to demonstrate the
+            class and spread of data, not to copy the database.
         impact_total_seen: Optional count of how many records the exploit
             could reach in total, so the sample reads as a sample rather
             than as the whole of what was exposed. ``137`` with three
@@ -1664,6 +1798,38 @@ async def create_vulnerability_report(
             the finding instead of being stranded in the container. Cite it
             in the report the way the other artifacts are cited — by the name
             it lands under, which is the file's own name.
+
+        evidence_steps: **Strongly recommended.** The steps that prove the bug,
+            in order — what you would write under "Steps to Reproduce". The
+            harness re-runs each one *now*, once, and turns it into the
+            evidence a triager expects; the report's Steps to Reproduce and
+            its evidence table are built from them. Nothing you did while
+            exploring is captured — only these. If no non-control step
+            reproduces, the finding is **not filed** and you get each step's
+            output back to fix it.
+
+            Each step is an object with ``kind``, ``title`` (one line: what
+            this step shows), ``expect`` (text that must appear in the output
+            for the step to count — the proof, e.g. ``"200 OK"``,
+            ``"XSS_PROVEN"``, ``"@corp.com"``), optional ``shows`` (caption
+            for the screenshot) and optional ``control: true`` for a baseline
+            or negative control (the 403 before the bypass). Kinds:
+
+            - ``{"kind": "http", "request": "<raw HTTP request>"}`` — sent
+              through the proxy; rendered as a request/response screenshot,
+              plus ``.http`` files. A binary or large response body (an
+              ``.xlsx`` export, a PDF) is saved as the downloaded file.
+            - ``{"kind": "command", "command": "curl -i ..."}`` or
+              ``"python3 /workspace/poc.py"`` — run in the sandbox; rendered
+              as a terminal screenshot; a script it runs is attached.
+            - ``{"kind": "browser", "url": "...", "script": "() => ...",
+              "wait_for": "text"}`` — in your own browser tab (keeps your
+              login); rendered as the page with its address bar plus the
+              console result of ``script``.
+            - ``{"kind": "file", "path": "/tmp/export.csv"}`` — a file the
+              exploit produced, copied as-is with a row-count summary.
+
+            3-6 steps is typical: control, trigger, proof of impact, data.
     """
     (
         http_exchange_ids,
@@ -1719,6 +1885,10 @@ async def create_vulnerability_report(
         impact_samples=impact_samples,
         impact_total_seen=impact_total_seen,
         evidence_files=evidence_files,
+        evidence_steps=evidence_steps,
+        browser_runtime=(
+            ctx.context.get("browser_runtime") if isinstance(ctx.context, dict) else None
+        ),
     )
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
@@ -1890,6 +2060,129 @@ async def update_vulnerability_report(
         agent_name=agent_name,
     )
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
+
+
+@function_tool(timeout=600, strict_mode=False)
+async def capture_evidence(
+    ctx: RunContextWrapper,
+    report_id: str,
+    evidence_steps: list[dict[str, Any]] | None = None,
+    evidence_files: list[str] | None = None,
+    payloads: list[dict[str, Any]] | None = None,
+    impact_samples: list[Any] | None = None,
+    impact_total_seen: int | None = None,
+    http_exchange_ids: list[str] | None = None,
+    note: str | None = None,
+) -> str:
+    """Add proof to a finding you already filed: re-run steps, attach data.
+
+    Same ``evidence_steps`` format as ``create_vulnerability_report`` (http /
+    command / browser / file, each with ``title`` and ``expect``); they are run
+    once now and numbered after the finding's existing steps. Use it when the
+    filing warned that proof is missing, or when you reproduce the bug further
+    (the impact, a second user's data, the admin page reached). Capture only
+    what proves the bug and its impact — not exploration.
+
+    Typical proof by bug class:
+
+    - **Data exposure / PII / IDOR**: an ``http`` step for the leaking request,
+      a ``file`` step (or the http step's saved body) for the export, plus
+      ``impact_samples`` (10-20 real records) and ``impact_total_seen``.
+    - **XSS**: a ``browser`` step on the payload URL with ``script`` reading the
+      proof (``() => document.title``) and ``expect`` the marker.
+    - **Auth bypass / privilege escalation**: a control step as the legitimate
+      user (``control: true``), then the privileged request or page reached
+      without the privilege.
+    - **SSRF / RCE / injection**: the request and the response proving
+      execution (command output, internal data, OOB hit log via ``command``).
+
+    Args:
+        report_id: The id ``create_vulnerability_report`` returned.
+        evidence_steps: Steps to run now (see create_vulnerability_report).
+        evidence_files: Sandbox paths (any directory) of files that prove it.
+        payloads: Exact payloads/requests used, as ``{"content", "label"}``.
+        impact_samples: Records the exploit returned, values intact (max 20).
+        impact_total_seen: How many records the exploit could reach in total.
+        http_exchange_ids: Caido request ids to store as ``.http`` files.
+        note: One line for the finding's timeline.
+    """
+    from baz.evidence import reopen_bundle
+    from baz.evidence.capture import StepResult, normalize_steps
+    from baz.evidence.pipeline import attach_finding_evidence
+    from baz.report.state import get_global_report_state
+
+    report_state = get_global_report_state()
+    if report_state is None:
+        return json.dumps({"success": False, "error": "No active scan."})
+    report = next(
+        (r for r in report_state.get_existing_vulnerabilities() if r.get("id") == report_id),
+        None,
+    )
+    if report is None:
+        return json.dumps(
+            {"success": False, "error": f"Unknown report_id {report_id!r}. Use list_reports."}
+        )
+    steps, step_errors = normalize_steps(evidence_steps)
+    if step_errors:
+        return json.dumps({"success": False, "error": "Validation failed", "errors": step_errors})
+    agent_id, _agent_name = _caller_identity(ctx)
+    context = ctx.context if isinstance(ctx.context, dict) else {}
+    title = str(report.get("title") or report_id)
+    bundle = reopen_bundle(report_state.get_run_dir(), report_id, title)
+    before = {capture.path for capture in bundle.captures}
+    if note and note.strip():
+        bundle.record(note.strip()[:300])
+    existing: list[Any] = []
+    for record in report.get("evidence_steps") or []:
+        try:
+            existing.append(StepResult(**record))
+        except TypeError:
+            continue
+    first_new = len(existing)
+    try:
+        _artifacts, warnings = await attach_finding_evidence(
+            bundle,
+            bundle_dir=bundle.root,
+            report_state=report_state,
+            report_id=report_id,
+            title=title,
+            severity=str(report.get("severity") or ""),
+            cvss_score=float(report.get("cvss") or 0.0),
+            target=str(report.get("target") or ""),
+            endpoint=report.get("endpoint"),
+            method=report.get("method"),
+            cwe=report.get("cwe"),
+            cve=report.get("cve"),
+            impact=str(report.get("impact") or ""),
+            http_exchange_ids=http_exchange_ids,
+            evidence_files=evidence_files,
+            sandbox_session=context.get("sandbox_session"),
+            payloads=payloads,
+            impact_samples=impact_samples,
+            impact_total_seen=impact_total_seen,
+            agent_id=agent_id,
+            evidence_steps=steps,
+            step_results=existing,
+            browser_runtime=context.get("browser_runtime"),
+            gather_defaults=False,
+        )
+    except Exception as exc:
+        logger.exception("capture_evidence failed for %s", report_id)
+        return json.dumps({"success": False, "error": f"Could not capture evidence: {exc}"})
+    report_state.refresh_vulnerability_report(report_id)
+    new_steps = existing[first_new:]
+    result: dict[str, Any] = {
+        "success": True,
+        "report_id": report_id,
+        "steps": [
+            {"step": s.number, "title": s.title, "passed": s.ok, "error": s.error}
+            for s in new_steps
+        ],
+        "added": [c.path for c in bundle.captures if c.path not in before],
+    }
+    if warnings:
+        result["warnings"] = warnings
+    return json.dumps(result, ensure_ascii=False, default=str)
 
 
 @function_tool(timeout=60)

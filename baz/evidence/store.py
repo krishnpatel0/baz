@@ -64,7 +64,6 @@ read at a glance in a report; anything longer gets truncated in the image and
 kept in full in ``timeline.md``."""
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 _NUMBERED_ARTIFACT = re.compile(r"^\d{2}-")
 """A bundle artifact always carries its step as a leading ``NN-`` prefix, which
@@ -313,6 +312,42 @@ def open_bundle(run_dir: Path, finding_id: str, title: str) -> EvidenceBundle:
     return bundle
 
 
+def reopen_bundle(run_dir: Path, finding_id: str, title: str) -> EvidenceBundle:
+    """Open an existing finding folder to add evidence after filing.
+
+    Loads the sealed capture list so new artifacts continue the numbering
+    (``03-...png`` after ``02-...png``) instead of overwriting earlier files, and
+    so the re-sealed ``finding.json`` still lists everything.
+    """
+    bundle = open_bundle(run_dir, finding_id, title)
+    bundle.events.clear()
+    record_path = bundle.root / "finding.json"
+    try:
+        sealed = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sealed = {}
+    for raw in (sealed.get("bundle") or {}).get("captures") or []:
+        try:
+            bundle.captures.append(
+                Capture(
+                    path=str(raw["path"]),
+                    kind=str(raw["kind"]),
+                    label=str(raw.get("label") or ""),
+                    step=int(raw.get("step") or 1),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    timeline = bundle.root / "timeline.md"
+    if timeline.is_file():
+        for line in timeline.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = re.match(r"^- `([^`]+)` (.*)$", line)
+            if match:
+                bundle.events.append((match.group(1), match.group(2)))
+    bundle.record("evidence added after filing")
+    return bundle
+
+
 def _caption_png_bytes(
     data: bytes,
     destination: Path,
@@ -327,7 +362,9 @@ def _caption_png_bytes(
     readable image, so the caller can fall back to storing the raw frame rather
     than losing the screenshot.
     """
-    if not data or not data.startswith(_PNG_MAGIC):
+    # Any format Pillow reads (PNG, JPEG, WebP): DevTools screenshots default
+    # to PNG but the agent may ask for JPEG, and the bundle stores PNG either way.
+    if not data:
         return False
 
     try:

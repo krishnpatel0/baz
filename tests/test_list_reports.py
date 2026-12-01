@@ -61,8 +61,8 @@ def test_hydrate_from_run_dir_strips_control_chars_from_title(
         encoding="utf-8",
     )
 
-    md_path = report_state.get_run_dir() / "vulnerabilities" / "vuln-0001.md"
-    md_path.parent.mkdir(exist_ok=True)
+    md_path = report_state.get_run_dir() / "vulnerabilities" / "vuln-0001" / "vuln-0001.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text("# XSS in\r\n search\tform\n", encoding="utf-8")
 
     report_state.hydrate_from_run_dir()

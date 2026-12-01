@@ -168,6 +168,7 @@ _RECORDING_TOOLS = (
     "create_vulnerability_report",
     "create_dependency_report",
     "update_vulnerability_report",
+    "capture_evidence",
 )
 """The tools whose output outlives the transcript. A call to any of these after
 a tool result is evidence the agent extracted something durable from it."""

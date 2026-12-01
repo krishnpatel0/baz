@@ -71,13 +71,14 @@ def test_render_vulnerability_md_includes_core_sections() -> None:
         ),
     )
     assert "# SQL Injection" in md
-    assert "**Severity:** HIGH" in md
-    assert "## Description" in md
+    assert "**Severity:** High" in md
+    assert "## Summary" in md
     assert "## Impact" in md
     assert "## Technical Analysis" in md
     assert "## Proof of Concept" in md
     assert "## Remediation" in md
-    assert "**Endpoint:** /api/login" in md
+    assert "**Affected endpoint:**" in md
+    assert "/api/login" in md
 
 
 def test_render_vulnerability_md_includes_dependency_fields() -> None:
@@ -153,8 +154,8 @@ def test_write_vulnerabilities_creates_markdown_csv_and_json(tmp_path: Path) -> 
     new_count = write_vulnerabilities(tmp_path, reports, saved)
 
     assert new_count == 2
-    assert (tmp_path / "vulnerabilities" / "vuln-0001.md").exists()
-    assert (tmp_path / "vulnerabilities" / "vuln-0002.md").exists()
+    assert (tmp_path / "vulnerabilities" / "vuln-0001" / "vuln-0001.md").exists()
+    assert (tmp_path / "vulnerabilities" / "vuln-0002" / "vuln-0002.md").exists()
     assert json.loads((tmp_path / "vulnerabilities.json").read_text(encoding="utf-8")) == reports
 
     csv_rows = list(
@@ -229,7 +230,7 @@ def test_write_vulnerabilities_skips_already_saved_ids(tmp_path: Path) -> None:
     new_count = write_vulnerabilities(tmp_path, reports, saved)
 
     assert new_count == 0
-    assert not (tmp_path / "vulnerabilities" / "vuln-0001.md").exists()
+    assert not (tmp_path / "vulnerabilities" / "vuln-0001" / "vuln-0001.md").exists()
     assert (tmp_path / "vulnerabilities.csv").exists()
 
 

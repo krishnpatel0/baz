@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable
@@ -627,14 +628,67 @@ class ReportState:
                 raise ReportRollbackError(report_id, cause=exc) from rollback_exc
             raise
 
-        md_path = self.get_run_dir() / "vulnerabilities" / f"{report_id}.md"
-        try:
-            md_path.unlink(missing_ok=True)
-        except OSError:
-            logger.exception("could not remove %s", md_path)
+        self._retire_finding_files(report_id, entry)
 
         logger.info("Deleted vulnerability report %s - %s", report_id, report.get("title"))
         return report
+
+    def _retire_finding_files(self, report_id: str, entry: dict[str, Any]) -> None:
+        """Move a withdrawn finding's folder out of the active list.
+
+        Deleting it would destroy evidence the hunter may still want (a
+        withdrawal is the agent's judgment, not the hunter's); leaving it in
+        place shows a folder with no report beside the real findings. So it
+        moves to ``vulnerabilities/_withdrawn/<id>/`` with a note saying why.
+        """
+        vuln_dir = self.get_run_dir() / "vulnerabilities"
+        flat = vuln_dir / f"{report_id}.md"
+        try:
+            flat.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("could not remove %s", flat)
+        folder = vuln_dir / report_id
+        if not folder.is_dir():
+            return
+        retired = vuln_dir / "_withdrawn" / report_id
+        try:
+            retired.parent.mkdir(parents=True, exist_ok=True)
+            if retired.exists():
+                shutil.rmtree(retired)
+            shutil.move(str(folder), str(retired))
+            (retired / f"{report_id}.md").unlink(missing_ok=True)
+            (retired / "WITHDRAWN.md").write_text(
+                f"# Withdrawn: {entry.get('title') or report_id}\n\n"
+                f"- Withdrawn at: {entry.get('deleted_at')}\n"
+                f"- By: {entry.get('agent_name') or entry.get('agent_id') or 'agent'}\n\n"
+                f"## Reason\n\n{entry.get('reason') or '(none given)'}\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            logger.exception("could not move withdrawn finding %s aside", report_id)
+
+    def set_evidence_steps(self, report_id: str, steps: list[dict[str, Any]]) -> bool:
+        """Record the reproduction steps the harness re-ran and what each proved.
+
+        Harness-owned like ``reproduction``: the report's "Steps to Reproduce"
+        renders from these, so an agent cannot cite a screenshot that a step
+        did not actually produce.
+        """
+        for report in self.vulnerability_reports:
+            if report.get("id") == report_id:
+                report["evidence_steps"] = list(steps)
+                return True
+        return False
+
+    def refresh_vulnerability_report(self, report_id: str) -> None:
+        """Re-render one finding's report after evidence was attached to it.
+
+        The report is first written at filing time, before its evidence is
+        gathered; without this re-render it never cites the screenshots,
+        payloads and samples sitting next to it.
+        """
+        self._saved_vuln_ids.discard(report_id)
+        self.save_run_data()
 
     def attach_evidence_bundle(self, report_id: str, bundle_path: str) -> bool:
         """Record where a finding's evidence bundle lives on disk.

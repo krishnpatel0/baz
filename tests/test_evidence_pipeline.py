@@ -119,11 +119,10 @@ def test_report_cites_each_artifact_by_name_and_number(run_dir: Path) -> None:
     )
 
     assert "![Screenshot 1" in body
-    assert "**Payload 1**" in body
+    assert "## Evidence Attached" in body
+    assert "| [`02-exploit.py`](02-exploit.py) | exploit |" in body
     assert "01-request.http" not in body  # not filed for this finding
-    assert "02-exploit.py" in body
-    assert "03-dump.csv" in body
-    assert "**Artifact 1**" in body
+    assert "| [`03-dump.csv`](03-dump.csv) | dump.csv |" in body
 
     # Every link is a bare filename that exists beside the report.
     for target in [p for p in sealed.iterdir() if p.is_file()]:
@@ -230,7 +229,7 @@ def test_finding_without_bundle_still_renders_a_report(run_dir: Path) -> None:
         "impact": "i",
     }
     write_vulnerabilities(run_dir, [report], set())
-    assert (run_dir / "vulnerabilities" / "vuln-0008.md").is_file()
+    assert (run_dir / "vulnerabilities" / "vuln-0008" / "vuln-0008.md").is_file()
     assert "## Screenshots" not in render_vulnerability_md(report)
 
 
@@ -357,4 +356,4 @@ def test_bundle_path_outside_the_run_is_ignored(run_dir: Path) -> None:
         {"id": "vuln-0001", "title": "x", "evidence_bundle": str(outside)},
     )
     assert resolved.is_relative_to(run_dir)
-    assert resolved == run_dir / "vulnerabilities" / "vuln-0001.md"
+    assert resolved == run_dir / "vulnerabilities" / "vuln-0001" / "vuln-0001.md"

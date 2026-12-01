@@ -1778,7 +1778,7 @@ def test_update_drops_reasoning_left_behind_by_the_field_it_describes(
 
     run_dir = report_state._run_dir
     assert run_dir is not None
-    markdown = (run_dir / "vulnerabilities" / "vuln-0009.md").read_text(encoding="utf-8")
+    markdown = (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").read_text(encoding="utf-8")
     assert "version banner is the only signal" not in markdown
     assert "Dropped as superseded: confidence_rationale, cvss_breakdown" in markdown
 
@@ -1820,7 +1820,7 @@ def test_agent_revises_its_own_report_without_a_duplicate_verdict(
 
     run_dir = report_state._run_dir
     assert run_dir is not None
-    markdown = (run_dir / "vulnerabilities" / "vuln-0009.md").read_text(encoding="utf-8")
+    markdown = (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").read_text(encoding="utf-8")
     assert "PATCH /files/2f1c" in markdown
 
 
@@ -2150,7 +2150,7 @@ def _seed_saved_report(report_state: ReportState) -> Path:
     report_state.save_run_data()
     run_dir = report_state._run_dir
     assert run_dir is not None
-    md_path = run_dir / "vulnerabilities" / "vuln-0009.md"
+    md_path = run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md"
     assert md_path.exists()
     return run_dir
 
@@ -2175,7 +2175,7 @@ def test_delete_withdraws_a_disproved_report_and_its_artifacts(
     assert result["report_id"] == "vuln-0009"
     assert result["title"].startswith("Directus 11.5.1")
     assert report_state.vulnerability_reports == []
-    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert not (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").exists()
     assert json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8")) == []
     assert "vuln-0009" not in (run_dir / "vulnerabilities.csv").read_text(encoding="utf-8")
 
@@ -2214,7 +2214,7 @@ def _assert_report_still_filed(
     """The report is in memory and in every artifact exactly as it was filed."""
     assert report_state.vulnerability_reports == [original]
     assert "vuln-0009" in report_state._saved_vuln_ids
-    assert (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").exists()
     indexed = json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8"))
     assert [r["id"] for r in indexed] == ["vuln-0009"]
     assert "vuln-0009" in (run_dir / "vulnerabilities.csv").read_text(encoding="utf-8")
@@ -2241,7 +2241,7 @@ def test_any_agent_in_the_run_may_delete_a_report(report_state: ReportState) -> 
     assert result["success"] is True
     assert report_state.vulnerability_reports == []
     assert [c["id"] for c in calls] == ["vuln-0009"]
-    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert not (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").exists()
     (deletion,) = report_state.run_record["deleted_vulnerability_reports"]
     assert deletion["filed_by_agent_id"] == "aaaa1111"
     assert deletion["agent_id"] == "834f79fb"
@@ -2355,7 +2355,7 @@ def test_delete_can_be_retried_after_persistence_recovers(report_state: ReportSt
     assert first["success"] is False
     assert second["success"] is True
     assert report_state.vulnerability_reports == []
-    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert not (run_dir / "vulnerabilities" / "vuln-0009" / "vuln-0009.md").exists()
     assert json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8")) == []
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert [e["id"] for e in run["deleted_vulnerability_reports"]] == ["vuln-0009"]

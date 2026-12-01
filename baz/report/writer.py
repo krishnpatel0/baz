@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
 import logging
 import re
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -157,7 +159,15 @@ def write_vulnerabilities(
     new_reports = [r for r in vulnerability_reports if r["id"] not in saved_vuln_ids]
 
     for report in new_reports:
-        atomic_write_text(_report_path(run_dir, report), render_vulnerability_md(report))
+        # Anchor the bundle pointer to this run so the artifact sections render
+        # from any working directory (a resume, or the viewer).
+        bundle = _bundle_dir(run_dir, report)
+        if bundle is not None:
+            report["evidence_bundle"] = str(bundle)
+        path = _report_path(run_dir, report)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, render_vulnerability_md(report))
+        _remove_flat_copy(run_dir, report, path)
         saved_vuln_ids.add(report["id"])
 
     sorted_reports = sorted(
@@ -206,21 +216,26 @@ def _report_path(run_dir: Path, report: dict[str, Any]) -> Path:
     disabled) still gets a plain ``vulnerabilities/<id>.md`` so the report is
     never lost to a missing folder.
 
-    The location is derived from ``run_dir`` and the finding id, and the stored
-    ``evidence_bundle`` is treated as a hint that may be relative to wherever
-    the writing process happened to run. Deriving it means a persisted run
-    reopens correctly from any working directory, which is what a resume does.
+    The location is always derived from ``run_dir`` and the finding id —
+    ``vulnerabilities/<id>/<id>.md`` — whether or not the evidence folder exists
+    yet. The report used to be written at filing time, *before* the folder was
+    created, so it landed flat beside the folder and was never moved.
     """
     finding_id = str(report.get("id") or "")
-    if finding_id:
-        derived = run_dir / VULNERABILITIES_DIRNAME / finding_id
-        if derived.is_dir():
-            return derived / f"{finding_id}.md"
+    if not finding_id:
+        return run_dir / VULNERABILITIES_DIRNAME / "unnamed.md"
+    return run_dir / VULNERABILITIES_DIRNAME / finding_id / f"{finding_id}.md"
 
-    stored = _bundle_dir(run_dir, report)
-    if stored is not None:
-        return stored / f"{finding_id}.md"
-    return run_dir / VULNERABILITIES_DIRNAME / f"{finding_id}.md"
+
+def _remove_flat_copy(run_dir: Path, report: dict[str, Any], written: Path) -> None:
+    """Delete a stale ``vulnerabilities/<id>.md`` left by the old layout."""
+    finding_id = str(report.get("id") or "")
+    flat = run_dir / VULNERABILITIES_DIRNAME / f"{finding_id}.md"
+    if finding_id and flat != written and flat.is_file():
+        try:
+            flat.unlink()
+        except OSError:
+            logger.debug("could not remove stale report %s", flat, exc_info=True)
 
 
 def _bundle_dir(run_dir: Path, report: dict[str, Any]) -> Path | None:
@@ -286,98 +301,30 @@ def atomic_write_text(path: Path, payload: str) -> None:
     ) as tmp:
         tmp.write(payload)
         tmp_path = Path(tmp.name)
-    tmp_path.replace(path)
+    _replace_with_retry(tmp_path, path)
 
 
-def _render_bundle_artifacts(report: dict[str, Any]) -> list[str]:  # noqa: PLR0912
-    """Render a finding's evidence as sections, citing each file by name.
+def _replace_with_retry(source: Path, target: Path, attempts: int = 8) -> None:
+    """``os.replace`` that survives a reader briefly holding ``target`` open.
 
-    The bundle is the finding's own folder, so every reference is a bare
-    filename: the report and the evidence travel together, so a relative link
-    never goes stale and a zipped finding stays readable.
-
-    The sections are driven by ``finding.json`` — the sealed record of what
-    actually landed on disk — not by globbing the directory. That is what the
-    request asked for: a numbered artifact list in which ``Screenshot 1``,
-    ``Payload 2`` and ``Artifact 3`` are names a triager can match to the file
-    sitting beside the report, including whatever file type the agent attached
-    (``.csv``, ``.xlsx``, a capture) with no per-type special-casing.
-
-    A bundle that is missing — an older report, or one filed before bundles
-    existed — renders as nothing rather than as an empty section.
+    On Windows a rename onto a file another process has open (the run viewer
+    polling ``run.json``, an antivirus scan, an editor) fails with
+    ``PermissionError: [WinError 5]`` — seen 45 times in one live scan, each one
+    a lost save. The holder lets go within milliseconds, so back off and retry.
     """
-    bundle_path = report.get("evidence_bundle")
-    if not isinstance(bundle_path, str) or not bundle_path:
-        return []
-    root = Path(bundle_path)
-    if not root.is_dir():
-        return []
-
-    captures = _sealed_captures(root)
-    if captures is None:
-        # No sealed record: fall back to the folder itself so a bundle written
-        # by an older build still renders.
-        captures = _globbed_captures(root)
-    if not captures:
-        return []
-
-    def present(kind: str) -> list[dict[str, Any]]:
-        return [
-            c
-            for c in captures
-            if c.get("kind") == kind and (root / str(c.get("path", ""))).is_file()
-        ]
-
-    lines: list[str] = []
-
-    screenshots = sorted(present("screenshot"), key=_capture_order)
-    if screenshots:
-        lines.append("## Screenshots\n")
-        for idx, shot in enumerate(screenshots, start=1):
-            name = str(shot["path"])
-            # The caption stored at capture time is richer than the filename —
-            # it carries the URL the frame came from, which is what makes the
-            # screenshot verifiable. Fall back to the filename for a bundle an
-            # older build wrote without captions.
-            stored = str(shot.get("label") or "").strip()
-            caption = stored or _shot_caption(name)
-            lines.append(f"**Screenshot {idx} — {caption}**\n")
-            lines.append(f"![Screenshot {idx} — {caption}]({name})")
-            lines.append("")
-
-    payloads = sorted(present("payload"), key=_capture_order)
-    if payloads:
-        lines.append("## Payloads & Artifacts\n")
-        for idx, item in enumerate(payloads, start=1):
-            name = str(item["path"])
-            lines.append(f"- **Payload {idx}** — [`{name}`]({name}) — {_shot_caption(name)}")
-        lines.append("")
-
-    exchanges = sorted(present("http"), key=_capture_order)
-    if exchanges:
-        lines.append("## Captured Exchanges\n")
-        for idx, item in enumerate(exchanges, start=1):
-            name = str(item["path"])
-            lines.append(f"- **Exchange {idx}** — [`{name}`]({name}) — {_shot_caption(name)}")
-        lines.append("")
-
-    counter = 0
-    for kind, heading in (
-        ("impact", "## Impact Evidence\n"),
-        ("console", "## Console Output\n"),
-        ("har", "## HAR Capture\n"),
-        ("file", "## Attached Artifacts\n"),
-    ):
-        found = sorted(present(kind), key=_capture_order)
-        if not found:
-            continue
-        lines.append(heading)
-        for item in found:
-            counter += 1
-            name = str(item["path"])
-            lines.append(f"- **Artifact {counter}** — [`{name}`]({name}) — {_shot_caption(name)}")
-        lines.append("")
-    return lines
+    delay = 0.02
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+        except PermissionError:
+            if attempt == attempts - 1:
+                with contextlib.suppress(OSError):
+                    source.unlink()
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.5)
+        else:
+            return
 
 
 def _capture_order(capture: dict[str, Any]) -> tuple[int, str]:
@@ -438,148 +385,230 @@ def _shot_caption(filename: str) -> str:
     return words[:1].upper() + words[1:] if words else filename
 
 
-def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PLR0915
-    lines: list[str] = [
-        f"# {report.get('title', 'Untitled Vulnerability')}\n",
-        f"**ID:** {report.get('id', 'unknown')}",
-        f"**Severity:** {report.get('severity', 'unknown').upper()}",
-        f"**Found:** {report.get('timestamp', 'unknown')}",
-    ]
+def _cvss_vector(report: dict[str, Any]) -> str | None:
+    breakdown = report.get("cvss_breakdown")
+    keys = (
+        ("AV", "attack_vector"),
+        ("AC", "attack_complexity"),
+        ("PR", "privileges_required"),
+        ("UI", "user_interaction"),
+        ("S", "scope"),
+        ("C", "confidentiality"),
+        ("I", "integrity"),
+        ("A", "availability"),
+    )
+    if not isinstance(breakdown, dict) or not all(breakdown.get(k) for _, k in keys):
+        return None
+    return "CVSS:3.1/" + "/".join(f"{short}:{breakdown[k]}" for short, k in keys)
 
+
+def _fenced(code: str, language: str = "") -> list[str]:
+    fence = safe_fence(code)
+    return [f"{fence}{language}", code.rstrip("\n"), fence]
+
+
+def _step_lines(step: dict[str, Any]) -> list[str]:
+    """One "Steps to Reproduce" entry: action, observed result, cited evidence."""
+    heading = f"### {step.get('number')}. {step.get('title') or 'Step'}"
+    if step.get("control"):
+        heading += " (control)"
+    lines = [heading, ""]
+    kind = step.get("kind")
+    if kind == "http" and step.get("request"):
+        lines += ["Send the following request:", "", *_fenced(str(step["request"]), "http")]
+    elif kind == "command" and step.get("command"):
+        lines += ["Run:", "", *_fenced(str(step["command"]), "bash")]
+    elif kind == "browser":
+        if step.get("url"):
+            lines.append(f"Open `{step['url']}` in a browser.")
+        if step.get("script"):
+            lines += ["", "In the DevTools console of that page, run:", ""]
+            lines += _fenced(str(step["script"]), "javascript")
+    elif kind == "file" and step.get("path"):
+        lines.append(f"The exploit wrote `{step['path']}`.")
+    lines.append("")
+    observed = str(step.get("observed") or "").strip()
+    if observed:
+        lines += ["**Observed:**", "", *_fenced(observed, "http" if kind == "http" else "text"), ""]
+    if not step.get("ok"):
+        reason = step.get("error") or "the expected output did not appear"
+        lines += [f"> Not reproduced when the harness re-ran this step: {reason}.", ""]
+    artifacts = [a for a in step.get("artifacts") or [] if isinstance(a, dict) and a.get("file")]
+    if artifacts:
+        cited = "; ".join(
+            f"`{a['file']}` — {a['caption']}" if a.get("caption") else f"`{a['file']}`"
+            for a in artifacts
+        )
+        lines += [f"**Evidence:** {cited}", ""]
+    return lines
+
+
+def _evidence_table(report: dict[str, Any]) -> list[str]:
+    """Every file in the finding folder and what it shows — the triager's index."""
+    bundle_path = report.get("evidence_bundle")
+    root = Path(bundle_path) if isinstance(bundle_path, str) and bundle_path else None
+    captures: list[dict[str, Any]] = []
+    if root is not None and root.is_dir():
+        sealed = _sealed_captures(root)
+        # The sealed record is authoritative; a folder is only scanned when an
+        # older build left no record at all.
+        captures = sealed if sealed is not None else _globbed_captures(root)
+        captures = [c for c in captures if (root / str(c.get("path", ""))).is_file()]
+    if not captures:
+        return []
+    captures = sorted(captures, key=_capture_order)
+    lines = ["## Evidence Attached", "", "| File | What it shows |", "|---|---|"]
+    for capture in captures:
+        name = str(capture["path"])
+        label = str(capture.get("label") or _shot_caption(name)).replace("|", "\\|")
+        lines.append(f"| [`{name}`]({name}) | {label} |")
+    lines.append("")
+    screenshots = [c for c in captures if c.get("kind") == "screenshot"]
+    if screenshots:
+        lines += ["### Screenshots", ""]
+        for index, shot in enumerate(screenshots, start=1):
+            name = str(shot["path"])
+            label = str(shot.get("label") or _shot_caption(name))
+            lines += [
+                f"**Screenshot {index} — {label}**",
+                "",
+                f"![Screenshot {index} — {label}]({name})",
+                "",
+            ]
+    return lines
+
+
+def _header_lines(report: dict[str, Any]) -> list[str]:
+    severity = str(report.get("severity") or "unknown")
+    header: list[tuple[str, Any]] = [("Severity", severity.title())]
+    cvss = report.get("cvss")
+    vector = _cvss_vector(report)
+    if cvss is not None:
+        header.append(("CVSS v3.1", f"{cvss} (`{vector}`)" if vector else cvss))
     dep_meta = report.get("dependency_metadata") or {}
-    metadata: list[tuple[str, Any]] = [
-        ("Target", report.get("target")),
+    method = report.get("method")
+    endpoint = report.get("endpoint")
+    header += [
+        ("CWE", report.get("cwe")),
+        ("CVE", report.get("cve")),
+        ("Affected asset", f"`{report['target']}`" if report.get("target") else None),
+        (
+            "Affected endpoint",
+            f"`{(method + ' ') if method else ''}{endpoint}`" if endpoint else None,
+        ),
         ("Package", dep_meta.get("package_name")),
         ("Ecosystem", dep_meta.get("package_ecosystem")),
         ("Installed Version", dep_meta.get("installed_version")),
         ("Fixed Version", dep_meta.get("fixed_version")),
         ("Introduced By", dep_meta.get("introduced_by")),
         ("Dependency Chain", dep_meta.get("dependency_path")),
-        ("Endpoint", report.get("endpoint")),
-        ("Method", report.get("method")),
-        ("CVE", report.get("cve")),
-        ("CWE", report.get("cwe")),
     ]
-    cvss = report.get("cvss")
-    if cvss is not None:
-        metadata.append(("CVSS", cvss))
     advisory_cvss = dep_meta.get("advisory_cvss")
     if advisory_cvss is not None and advisory_cvss != cvss:
-        metadata.append(("Advisory CVSS", advisory_cvss))
+        header.append(("Advisory CVSS", advisory_cvss))
     if dep_meta.get("contextual_cvss_vector"):
-        metadata.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
+        header.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
     if report.get("confidence"):
-        metadata.append(("Confidence", str(report["confidence"]).title()))
+        header.append(("Confidence", str(report["confidence"]).title()))
     if report.get("fix_effort"):
-        metadata.append(("Fix Effort", str(report["fix_effort"]).title()))
-    for label, value in metadata:
-        if value:
-            lines.append(f"**{label}:** {value}")
+        header.append(("Fix Effort", str(report["fix_effort"]).title()))
+    found = str(report.get("timestamp") or "")[:10]
+    header.append(
+        ("Finding", str(report.get("id", "unknown")) + (f" · tested {found}" if found else ""))
+    )
+    return [f"**{label}:** {value}  " for label, value in header if value]
 
-    lines.append("")
-    lines.append("## Description\n")
-    lines.append(report.get("description") or "No description provided.")
-    lines.append("")
 
-    if report.get("evidence"):
-        lines.append("## Evidence\n")
-        lines.append(str(report["evidence"]))
+def _code_location_lines(locations: list[dict[str, Any]]) -> list[str]:
+    lines = ["## Code Analysis", ""]
+    for i, loc in enumerate(locations):
+        file_ref = loc.get("file", "unknown")
+        line_ref = ""
+        if loc.get("start_line") is not None:
+            if loc.get("end_line") and loc["end_line"] != loc["start_line"]:
+                line_ref = f" (lines {loc['start_line']}-{loc['end_line']})"
+            else:
+                line_ref = f" (line {loc['start_line']})"
+        lines.append(f"**Location {i + 1}:** `{file_ref}`{line_ref}")
+        if loc.get("label"):
+            lines.append(f"  {loc['label']}")
+        if loc.get("snippet"):
+            snippet = str(loc["snippet"])
+            fence = safe_fence(snippet)
+            lines.append(f"  {fence}")
+            lines.extend(f"  {ln}" for ln in snippet.splitlines())
+            lines.append(f"  {fence}")
+        if loc.get("fix_before") or loc.get("fix_after"):
+            lines.append("\n  **Suggested Fix:**")
+            lines.append("```diff")
+            if loc.get("fix_before"):
+                lines.extend(f"- {ln}" for ln in str(loc["fix_before"]).splitlines())
+            if loc.get("fix_after"):
+                lines.extend(f"+ {ln}" for ln in str(loc["fix_after"]).splitlines())
+            lines.append("```")
         lines.append("")
+    return lines
 
-    artifacts = _render_bundle_artifacts(report)
-    if artifacts:
-        lines.extend(artifacts)
 
-    if report.get("impact"):
-        lines.append("## Impact\n")
-        lines.append(str(report["impact"]))
-        lines.append("")
+def render_vulnerability_md(report: dict[str, Any]) -> str:
+    """Render a finding the way hunters submit it.
 
-    if report.get("counterevidence"):
-        lines.append("## Counterevidence\n")
-        lines.append(str(report["counterevidence"]))
-        lines.append("")
+    Header block, Summary, Steps to Reproduce (each step: the exact request or
+    command, the observed result, and the evidence file that shows it), Proof
+    of Concept, Impact, Remediation, Testing Boundary, and an index of every
+    attached file. Internal reasoning (confidence, what would change the
+    severity) goes last under Analyst Notes, to strip before submitting.
+    """
+    lines: list[str] = [f"# {report.get('title', 'Untitled Vulnerability')}", ""]
+    lines += [*_header_lines(report), ""]
 
-    if report.get("confidence_rationale"):
-        lines.append("## Confidence Rationale\n")
-        lines.append(str(report["confidence_rationale"]))
-        lines.append("")
+    def section(title: str, body: Any) -> None:
+        if body:
+            lines.extend([f"## {title}", "", str(body), ""])
 
-    if report.get("severity_change_conditions"):
-        lines.append("## What Would Change This Severity\n")
-        lines.append(str(report["severity_change_conditions"]))
-        lines.append("")
-
-    if report.get("technical_analysis"):
-        lines.append("## Technical Analysis\n")
-        lines.append(str(report["technical_analysis"]))
-        lines.append("")
-
-    if dep_meta.get("contextual_cvss_reasoning"):
-        lines.append("## Contextual CVSS\n")
-        lines.append(str(dep_meta["contextual_cvss_reasoning"]))
-        lines.append("")
-
+    section("Summary", report.get("description") or "No description provided.")
+    steps = [s for s in report.get("evidence_steps") or [] if isinstance(s, dict)]
+    if steps:
+        lines += ["## Steps to Reproduce", ""]
+        for step in steps:
+            lines += _step_lines(step)
     if report.get("poc_description") or report.get("poc_script_code"):
-        lines.append("## Proof of Concept\n")
+        lines += ["## Proof of Concept", ""]
         if report.get("poc_description"):
-            lines.append(str(report["poc_description"]))
-            lines.append("")
+            lines += [str(report["poc_description"]), ""]
         if report.get("poc_script_code"):
             language, code = parse_fenced_code(str(report["poc_script_code"]))
             fence_lang = language or guess_language_name(code)
             fence = safe_fence(code)
-            lines.append(f"{fence}{fence_lang}")
-            lines.append(code)
-            lines.append(fence)
-            lines.append("")
-
+            lines += [f"{fence}{fence_lang}", code, fence, ""]
+    section("Evidence", report.get("evidence"))
+    section("Impact", report.get("impact"))
+    section("Technical Analysis", report.get("technical_analysis"))
     if report.get("code_locations"):
-        lines.append("## Code Analysis\n")
-        for i, loc in enumerate(report["code_locations"]):
-            file_ref = loc.get("file", "unknown")
-            line_ref = ""
-            if loc.get("start_line") is not None:
-                if loc.get("end_line") and loc["end_line"] != loc["start_line"]:
-                    line_ref = f" (lines {loc['start_line']}-{loc['end_line']})"
-                else:
-                    line_ref = f" (line {loc['start_line']})"
-            lines.append(f"**Location {i + 1}:** `{file_ref}`{line_ref}")
-            if loc.get("label"):
-                lines.append(f"  {loc['label']}")
-            if loc.get("snippet"):
-                snippet = str(loc["snippet"])
-                fence = safe_fence(snippet)
-                lines.append(f"  {fence}")
-                lines.extend(f"  {ln}" for ln in snippet.splitlines())
-                lines.append(f"  {fence}")
-            if loc.get("fix_before") or loc.get("fix_after"):
-                lines.append("\n  **Suggested Fix:**")
-                lines.append("```diff")
-                if loc.get("fix_before"):
-                    lines.extend(f"- {ln}" for ln in str(loc["fix_before"]).splitlines())
-                if loc.get("fix_after"):
-                    lines.extend(f"+ {ln}" for ln in str(loc["fix_after"]).splitlines())
-                lines.append("```")
-            lines.append("")
+        lines += _code_location_lines(report["code_locations"])
+    section("Remediation", report.get("remediation_steps"))
+    if report.get("counterevidence") or report.get("assumptions"):
+        lines += ["## Testing Boundary", ""]
+        if report.get("assumptions"):
+            lines += ["### Assumptions", "", str(report["assumptions"]), ""]
+        if report.get("counterevidence"):
+            lines += ["### Counterevidence", "", str(report["counterevidence"]), ""]
+    lines += _evidence_table(report)
 
-    if report.get("remediation_steps"):
-        lines.append("## Remediation\n")
-        lines.append(str(report["remediation_steps"]))
-        lines.append("")
-
-    if report.get("fix_verification"):
-        lines.append("## Fix Verification\n")
-        lines.append(str(report["fix_verification"]))
-        lines.append("")
-
-    if report.get("assumptions"):
-        lines.append("## Assumptions\n")
-        lines.append(str(report["assumptions"]))
-        lines.append("")
+    dep_meta = report.get("dependency_metadata") or {}
+    notes: list[tuple[str, Any]] = [
+        ("Confidence Rationale", report.get("confidence_rationale")),
+        ("What Would Change This Severity", report.get("severity_change_conditions")),
+        ("Contextual CVSS", dep_meta.get("contextual_cvss_reasoning")),
+        ("Fix Verification", report.get("fix_verification")),
+    ]
+    if any(value for _, value in notes):
+        lines += ["## Analyst Notes", "", "_Internal — remove before submitting._", ""]
+        for label, value in notes:
+            if value:
+                lines += [f"### {label}", "", str(value), ""]
 
     lines.extend(render_update_history(report.get("update_history")))
-
     return "\n".join(lines)
 
 

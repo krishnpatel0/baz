@@ -1,0 +1,617 @@
+"""Evidence capture at confirmation time, the shared browser, and the report format.
+
+Pins the 2026-12-01 redesign:
+
+- evidence is captured once, when a confirmed finding is filed, by re-running
+  the agent's ``evidence_steps`` — never collected while exploring;
+- each step renders the picture a triager expects (terminal, request/response,
+  browser page with address bar) from the real output, and a step whose
+  ``expect`` text is absent is not cited as proof;
+- the report reads like a submission: header, Summary, Steps to Reproduce with
+  an ``**Evidence:**`` line per step, and an evidence table;
+- files leave the sandbox from any directory; the report ``.md`` lives inside
+  its finding folder; withdrawn findings move aside;
+- the browser keeps each agent in its own tab.
+"""
+
+from __future__ import annotations
+
+# ruff: noqa: S108, ARG002 - sandbox paths, not host temp files; stubs mirror real signatures
+import asyncio
+import base64
+import io
+import json
+import shlex
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+from PIL import Image
+
+from baz.browser.runtime import BrowserRuntime, parse_tabs
+from baz.browser.stack import PAC_URL, selected_page_id, start_script
+from baz.evidence import open_bundle, reopen_bundle
+from baz.evidence.artifacts import MAX_IMPACT_BYTES, capture_impact, sensitive_field_summary
+from baz.evidence.capture import (
+    capture_steps,
+    excerpt,
+    normalize_steps,
+    parse_raw_request,
+    summarize_file,
+)
+from baz.evidence.gather import exchange_filter, read_any_from_sandbox
+from baz.evidence.pipeline import attach_finding_evidence
+from baz.evidence.render import render_browser, render_http_pair, render_terminal, window
+from baz.evidence.repro import ReproRequest, clean_script
+from baz.report.writer import render_vulnerability_md, write_vulnerabilities
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), (200, 10, 10)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _is_png(data: bytes) -> bool:
+    return data.startswith(b"\x89PNG")
+
+
+class SandboxStub:
+    """``read`` reaches /workspace only (like the SDK); ``exec`` runs canned shells."""
+
+    def __init__(
+        self, files: dict[str, bytes] | None = None, outputs: dict[str, str] | None = None
+    ):
+        self.files = dict(files or {})
+        self.outputs = outputs or {}
+        self.commands: list[str] = []
+
+    async def read(self, path: Any, **_: Any) -> io.BytesIO:
+        key = str(path)
+        if not key.startswith("/workspace/"):
+            raise ValueError(f"manifest path must be relative: {key}")
+        if key not in self.files:
+            raise FileNotFoundError(key)
+        return io.BytesIO(self.files[key])
+
+    async def exec(self, *args: str, **_: Any) -> SimpleNamespace:
+        command = args[-1]
+        self.commands.append(command)
+        if "base64 -w0" in command:
+            path = shlex.split(command.rsplit("-- ", 1)[1])[0]
+            if path in self.files:
+                return SimpleNamespace(exit_code=0, stdout=base64.b64encode(self.files[path]))
+            return SimpleNamespace(exit_code=1, stdout=b"")
+        for needle, output in self.outputs.items():
+            if needle in command:
+                return SimpleNamespace(exit_code=0, stdout=output.encode())
+        return SimpleNamespace(exit_code=0, stdout=b"")
+
+
+# -- step validation ------------------------------------------------------------------
+
+
+def test_steps_are_validated_per_kind() -> None:
+    steps, errors = normalize_steps(
+        [
+            {"kind": "http", "request": "GET / HTTP/1.1\nHost: a"},
+            {"kind": "command"},
+            {"kind": "teleport"},
+            {"kind": "browser"},
+            "nope",
+        ]
+    )
+    assert len(steps) == 1
+    assert any("'command' is required" in e for e in errors)
+    assert any("kind must be one of" in e for e in errors)
+    assert any("give 'url', 'script', or both" in e for e in errors)
+    assert any("must be an object" in e for e in errors)
+
+
+def test_raw_request_parsing_builds_the_url_from_host() -> None:
+    parsed = parse_raw_request('POST /api/x?y=1 HTTP/2\nHost: t.example\nX-A: 1\n\n{"a":1}')
+    assert parsed["url"] == "https://t.example/api/x?y=1"
+    assert parsed["method"] == "POST"
+    assert parsed["body"] == '{"a":1}'
+
+
+# -- step capture ---------------------------------------------------------------------
+
+
+def test_command_step_renders_a_terminal_and_attaches_the_poc_script(tmp_path: Path) -> None:
+    session = SandboxStub(
+        files={"/workspace/poc.py": b"print('leaked: a@corp.io')\n"},
+        outputs={"poc.py": "[*] export 200\nleaked: a@corp.io\n"},
+    )
+    bundle = open_bundle(tmp_path, "vuln-0001", "PII")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [
+                {
+                    "kind": "command",
+                    "title": "PoC dumps emails",
+                    "command": "python3 /workspace/poc.py",
+                    "expect": "@corp.io",
+                }
+            ],
+            sandbox_session=session,
+        )
+    )
+    assert result.ok
+    files = [a["file"] for a in result.artifacts]
+    assert files[0] == "01-poc-dumps-emails.png"
+    assert _is_png((bundle.root / files[0]).read_bytes())
+    assert "poc.py" in files
+    assert "leaked: a@corp.io" in result.observed
+
+
+def test_step_without_its_expected_text_fails(tmp_path: Path) -> None:
+    session = SandboxStub(outputs={"curl": "HTTP/1.1 403 Forbidden\n"})
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [
+                {
+                    "kind": "command",
+                    "title": "t",
+                    "command": "curl -i https://t/",
+                    "expect": "200 OK",
+                }
+            ],
+            sandbox_session=session,
+        )
+    )
+    assert not result.ok
+
+
+def test_http_step_saves_a_binary_body_as_the_downloaded_file(tmp_path: Path) -> None:
+    workbook = b"PK\x03\x04\x00\x00binary-xlsx-bytes"
+    headers = (
+        b"HTTP/2 200\r\ncontent-type: application/vnd.openxmlformats-officedocument."
+        b"spreadsheetml.sheet\r\ncontent-disposition: attachment; filename=export.xlsx\r\n\r\n"
+    )
+    session = SandboxStub(
+        files={
+            "/tmp/baz-ev-1/headers": headers,
+            "/tmp/baz-ev-1/body": workbook,
+            "/tmp/baz-ev-1/err": b"",
+        },
+    )
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [
+                {
+                    "kind": "http",
+                    "title": "Unauthenticated export",
+                    "request": "POST /api/export HTTP/1.1\nHost: t.example\n\n{}",
+                    "expect": "filename=export.xlsx",
+                }
+            ],
+            sandbox_session=session,
+        )
+    )
+    assert result.ok
+    files = {a["file"] for a in result.artifacts}
+    assert {
+        "01-unauthenticated-export.png",
+        "01-unauthenticated-export-request.http",
+        "01-unauthenticated-export-response.http",
+        "export.xlsx",
+    } <= files
+    assert (bundle.root / "export.xlsx").read_bytes() == workbook
+    assert "saved as a file" in (bundle.root / "01-unauthenticated-export-response.http").read_text(
+        encoding="utf-8"
+    )
+
+
+class BrowserStub:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def navigate(self, agent_id: str, url: str) -> str:
+        self.calls.append(("navigate", url))
+        return ""
+
+    async def wait_for_text(self, agent_id: str, text: str, seconds: float = 10) -> bool:
+        return True
+
+    async def evaluate(self, agent_id: str, function: str) -> str:
+        self.calls.append(("evaluate", function))
+        return '"XSS_PROVEN_BY_RESEARCHER"' if "title" in function else "page text"
+
+    async def screenshot(self, agent_id: str | None = None, **_: Any) -> bytes:
+        return _png()
+
+    async def current_url(self, agent_id: str) -> str:
+        return "https://bin.example/raw/1"
+
+
+def test_browser_step_runs_in_the_agents_tab_and_renders_the_console(tmp_path: Path) -> None:
+    runtime = BrowserStub()
+    bundle = open_bundle(tmp_path, "vuln-0001", "XSS")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [
+                {
+                    "kind": "browser",
+                    "title": "Payload executes",
+                    "url": "https://bin.example/raw/1",
+                    "script": "() => document.title",
+                    "expect": "XSS_PROVEN",
+                }
+            ],
+            sandbox_session=None,
+            browser_runtime=runtime,
+            agent_id="a1",
+        )
+    )
+    assert result.ok
+    assert runtime.calls[0] == ("navigate", "https://bin.example/raw/1")
+    assert _is_png((bundle.root / result.artifacts[0]["file"]).read_bytes())
+
+
+def test_file_step_copies_from_tmp_with_a_summary(tmp_path: Path) -> None:
+    session = SandboxStub(files={"/tmp/users.csv": b"id,email\n1,a@b.c\n2,d@e.f\n"})
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [{"kind": "file", "title": "export", "path": "/tmp/users.csv"}],
+            sandbox_session=session,
+        )
+    )
+    assert result.ok
+    assert (bundle.root / "users.csv").is_file()
+    assert "2 data rows" in result.observed
+
+
+def test_one_broken_step_does_not_lose_the_others(tmp_path: Path) -> None:
+    session = SandboxStub(outputs={"curl": "HTTP/1.1 200 OK\n"})
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    results = asyncio.run(
+        capture_steps(
+            bundle,
+            [
+                {"kind": "browser", "title": "needs a browser", "url": "https://t/"},
+                {
+                    "kind": "command",
+                    "title": "curl",
+                    "command": "curl -i https://t/",
+                    "expect": "200",
+                },
+            ],
+            sandbox_session=session,
+        )
+    )
+    assert [r.ok for r in results] == [False, True]
+    assert results[0].error == "no browser in this run"
+
+
+# -- pipeline ----------------------------------------------------------------------------
+
+
+def test_without_steps_the_gate_run_becomes_step_one(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    result = SimpleNamespace(
+        verdict="reproduced", exit_code=0, stdout="HTTP/1.1 200\nsecret=1", stderr=""
+    )
+    steps: list[Any] = []
+    artifacts, _ = asyncio.run(
+        attach_finding_evidence(
+            bundle,
+            bundle_dir=bundle.root,
+            report_state=None,
+            report_id="vuln-0001",
+            title="x",
+            severity="low",
+            cvss_score=3.0,
+            target="t",
+            endpoint=None,
+            method=None,
+            cwe=None,
+            cve=None,
+            impact="i",
+            http_exchange_ids=None,
+            evidence_files=None,
+            sandbox_session=None,
+            repro_script="```\ncurl -i https://t/\n```",
+            repro_result=result,
+            step_results=steps,
+        )
+    )
+    assert "01-reproduction.png" in artifacts
+    assert (bundle.root / "poc.sh").read_text(encoding="utf-8").strip() == "curl -i https://t/"
+    assert steps[0].ok and steps[0].kind == "command"
+    sealed = json.loads((bundle.root / "finding.json").read_text(encoding="utf-8"))
+    assert sealed["evidence_steps"][0]["title"] == "Reproduction script run by the harness"
+
+
+def test_data_exposure_without_a_sample_warns(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    _, warnings = asyncio.run(
+        attach_finding_evidence(
+            bundle,
+            bundle_dir=bundle.root,
+            report_state=None,
+            report_id="vuln-0001",
+            title="x",
+            severity="high",
+            cvss_score=7.5,
+            target="t",
+            endpoint=None,
+            method=None,
+            cwe=None,
+            cve=None,
+            impact="Leaks PII of every customer",
+            http_exchange_ids=None,
+            evidence_files=None,
+            sandbox_session=None,
+        )
+    )
+    assert any("data sample" in w for w in warnings)
+    assert any("high/critical" in w for w in warnings)
+
+
+# -- rendering ----------------------------------------------------------------------------
+
+
+def test_renderers_produce_pngs() -> None:
+    assert _is_png(
+        render_terminal("curl -i x", "HTTP/1.1 200 OK\nsecret", title="t", expect="secret")
+    )
+    assert _is_png(
+        render_http_pair("GET / HTTP/1.1\nHost: a", "HTTP/1.1 200 OK\n\nbody", title="t")
+    )
+    assert _is_png(
+        render_browser(
+            _png(), url="https://a/", title="t", console_code="() => 1", console_result="1"
+        )
+    )
+    assert _is_png(render_browser(None, url="https://a/", title="t"))
+
+
+def test_long_output_is_windowed_around_the_proof() -> None:
+    lines = [f"line {i}" for i in range(500)]
+    lines[400] = "the SECRET is here"
+    kept = window(lines, "secret", limit=40)
+    assert len(kept) <= 40
+    assert "the SECRET is here" in kept
+    assert kept[0].startswith("… ") and "omitted" in kept[0]
+    assert "the SECRET is here" in excerpt("\n".join(lines), "secret")
+
+
+# -- report format -------------------------------------------------------------------------
+
+
+def test_report_reads_like_a_submission(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path, "vuln-0001", "Unauthenticated PII export")
+    shot = bundle.root / "01-export.png"
+    shot.write_bytes(_png())
+    bundle.register(shot, kind="screenshot", label="request and response", step=1)
+    bundle.seal({"id": "vuln-0001"})
+    md = render_vulnerability_md(
+        {
+            "id": "vuln-0001",
+            "title": "Unauthenticated PII export",
+            "severity": "medium",
+            "cvss": 5.3,
+            "cvss_breakdown": {
+                "attack_vector": "N",
+                "attack_complexity": "L",
+                "privileges_required": "N",
+                "user_interaction": "N",
+                "scope": "U",
+                "confidentiality": "L",
+                "integrity": "N",
+                "availability": "N",
+            },
+            "cwe": "CWE-862",
+            "target": "https://gsa.example.com",
+            "endpoint": "/api/export",
+            "method": "POST",
+            "timestamp": "2026-12-01T00:00:00Z",
+            "description": "The export needs no authentication.",
+            "impact": "Names and emails of 1,664 participants.",
+            "counterevidence": "No account takeover was demonstrated.",
+            "evidence_bundle": str(bundle.root),
+            "evidence_steps": [
+                {
+                    "number": 1,
+                    "title": "Unauthenticated export returns the workbook",
+                    "kind": "http",
+                    "ok": True,
+                    "request": "POST /api/export HTTP/1.1\nHost: gsa.example.com",
+                    "observed": "HTTP/1.1 200 OK",
+                    "artifacts": [{"file": "01-export.png", "caption": "request and response"}],
+                },
+                {
+                    "number": 2,
+                    "title": "Same request with a session",
+                    "kind": "http",
+                    "control": True,
+                    "ok": True,
+                    "request": "POST /api/export HTTP/1.1",
+                },
+            ],
+        }
+    )
+    assert "**Severity:** Medium" in md
+    assert "**CVSS v3.1:** 5.3 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N`)" in md
+    assert "**Affected endpoint:** `POST /api/export`" in md
+    assert md.index("## Summary") < md.index("## Steps to Reproduce") < md.index("## Impact")
+    assert "### 1. Unauthenticated export returns the workbook" in md
+    assert "**Evidence:** `01-export.png` — request and response" in md
+    assert "### 2. Same request with a session (control)" in md
+    assert "## Testing Boundary" in md
+    assert "| [`01-export.png`](01-export.png) | request and response |" in md
+
+
+# -- browser runtime -------------------------------------------------------------------------
+
+
+def test_tab_listing_and_devtools_page_parsing() -> None:
+    tabs = parse_tabs(
+        "### Result\n- 0: [Example](https://a/)\n- 1: (current) [Login [beta]](https://b/x)\n"
+    )
+    assert [(t.index, t.current, t.url) for t in tabs] == [
+        (0, False, "https://a/"),
+        (1, True, "https://b/x"),
+    ]
+    assert selected_page_id("## Pages\n1: A (https://a/)\n2: B (https://b/) [selected]") == 2
+
+
+class RegistryStub:
+    """Fake Playwright server: a list of tabs and one global "current"."""
+
+    def __init__(self) -> None:
+        self.tabs: list[str] = ["about:blank"]
+        self.current = 0
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def get(self, name: str) -> Any:
+        return self
+
+    async def ensure_connected(self) -> Any:
+        return self
+
+    def _listing(self) -> dict[str, Any]:
+        lines = [
+            f"- {i}: {'(current) ' if i == self.current else ''}[t]({url})"
+            for i, url in enumerate(self.tabs)
+        ]
+        return {"content": [{"type": "text", "text": "### Result\n" + "\n".join(lines)}]}
+
+    async def dispatch(self, tool: str, arguments: dict[str, Any], **kwargs: Any) -> Any:
+        self.calls.append((tool, arguments))
+        if tool == "browser_tabs":
+            action = arguments["action"]
+            if action == "new":
+                self.tabs.append("about:blank")
+                self.current = len(self.tabs) - 1
+            elif action == "select":
+                self.current = int(arguments["index"])
+            result = self._listing()
+        elif tool == "browser_navigate":
+            self.tabs[self.current] = arguments["url"]
+            result = {"content": [{"type": "text", "text": "ok"}]}
+        else:
+            result = {"content": [{"type": "text", "text": f"on {self.tabs[self.current]}"}]}
+        transform = kwargs.get("result_transform")
+        return transform("x", result) if transform else result
+
+
+def test_each_agent_works_in_its_own_tab() -> None:
+    registry = RegistryStub()
+    runtime = BrowserRuntime(session=None, registry=registry)
+
+    async def scenario() -> list[Any]:
+        loop = asyncio.get_running_loop()
+        runtime._task = loop.create_future()  # browser already up
+        runtime._task.set_result(SimpleNamespace())
+        await runtime.call("alice", "browser_navigate", {"url": "https://a/"})
+        await runtime.call("bob", "browser_navigate", {"url": "https://b/"})
+        first = await runtime.call("alice", "browser_snapshot", {})
+        second = await runtime.call("bob", "browser_snapshot", {})
+        return [first, second]
+
+    alice_view, bob_view = asyncio.run(scenario())
+    assert "https://a/" in json.dumps(alice_view)
+    assert "https://b/" in json.dumps(bob_view)
+    assert registry.tabs.count("https://a/") == 1 and registry.tabs.count("https://b/") == 1
+
+
+def test_browser_start_script_is_safe_and_falls_back_to_direct() -> None:
+    script = start_script()
+    assert "pkill" not in script  # pkill -f kills the shell running it
+    assert "fuser -k" in script
+    decoded = base64.b64decode(PAC_URL.split(",", 1)[1]).decode()
+    assert "PROXY 127.0.0.1:48080; DIRECT" in decoded
+
+
+# -- kept from the first pass --------------------------------------------------------------
+
+
+def test_files_outside_the_workspace_are_read_through_exec() -> None:
+    session = SandboxStub(files={"/tmp/users.csv": b"id,email\n"})
+    assert asyncio.run(read_any_from_sandbox(session, "/tmp/users.csv")) == b"id,email\n"
+    assert asyncio.run(read_any_from_sandbox(session, "/tmp/missing")) is None
+
+
+def test_exchange_filter_targets_the_finding_endpoint() -> None:
+    assert exchange_filter("https://app.example.com", "/admin") == (
+        'req.host.eq:"app.example.com" AND req.path.cont:"/admin"'
+    )
+    assert exchange_filter('evil" OR 1', None) is None
+
+
+def test_impact_sample_keeps_twenty_records_and_counts_sensitive_fields(tmp_path: Path) -> None:
+    records = [{"id": i, "full_name": f"U{i}", "email": f"u{i}@corp.example"} for i in range(50)]
+    evidence = capture_impact(tmp_path, records, total_seen=5000)
+    assert evidence is not None
+    body = json.loads((tmp_path / evidence.note).read_text(encoding="utf-8"))
+    assert len(body["records"]) == 20
+    assert body["_sensitive_fields"]["email"] == 20
+
+
+def test_oversized_impact_sample_stays_valid_json(tmp_path: Path) -> None:
+    evidence = capture_impact(tmp_path, [{"blob": "x" * 40_000} for _ in range(20)])
+    assert evidence is not None
+    raw = (tmp_path / evidence.note).read_text(encoding="utf-8")
+    assert len(raw) <= MAX_IMPACT_BYTES + 1
+    assert json.loads(raw)["records"]
+
+
+def test_sensitive_field_summary_by_key_and_value() -> None:
+    assert sensitive_field_summary([{"aadhaar": "1234", "contact": "x@y.io"}]) == {
+        "email": 1,
+        "government_id": 1,
+    }
+
+
+def test_markdown_fences_are_stripped_from_repro_scripts() -> None:
+    fenced = "```bash\ncurl -s https://t/ | grep secret\n```"
+    assert clean_script(fenced) == "curl -s https://t/ | grep secret"
+    assert ReproRequest(script=fenced).script == "curl -s https://t/ | grep secret"
+
+
+def test_file_summaries() -> None:
+    assert "JSON array of 2 records" in summarize_file("a.json", b"[1,2]")
+    assert "CSV, 1 data rows" in summarize_file("a.csv", b"h\n1\n")
+
+
+def test_report_is_written_inside_its_folder(tmp_path: Path) -> None:
+    flat = tmp_path / "vulnerabilities" / "vuln-0001.md"
+    flat.parent.mkdir(parents=True)
+    flat.write_text("old", encoding="utf-8")
+    write_vulnerabilities(
+        tmp_path,
+        [
+            {
+                "id": "vuln-0001",
+                "title": "t",
+                "severity": "low",
+                "timestamp": "2026-12-01",
+                "description": "d",
+                "impact": "i",
+            }
+        ],
+        set(),
+    )
+    assert (tmp_path / "vulnerabilities" / "vuln-0001" / "vuln-0001.md").is_file()
+    assert not flat.exists()
+
+
+def test_reopened_bundle_continues_numbering(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path, "vuln-0001", "x")
+    bundle.capture_screenshot(_png(), label="before")
+    bundle.seal({"id": "vuln-0001"})
+    again = reopen_bundle(tmp_path, "vuln-0001", "x")
+    assert again.capture_screenshot(_png(), label="after").startswith("02-")

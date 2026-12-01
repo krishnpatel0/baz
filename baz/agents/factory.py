@@ -28,6 +28,7 @@ from baz.tools.agents_graph.tools import (
     view_agent_graph,
     wait_for_agents,
 )
+from baz.tools.browser import browser_tools
 from baz.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from baz.tools.finish.tool import finish_scan
 from baz.tools.load_skill.tool import load_skill
@@ -58,6 +59,7 @@ from baz.tools.proxy.tools import (
 from baz.tools.recon import cve_queue, dork_search, dork_stats, tech_detect
 from baz.tools.reduce import reduce_output
 from baz.tools.reporting.tool import (
+    capture_evidence,
     create_dependency_report,
     create_vulnerability_report,
     delete_vulnerability_report,
@@ -681,6 +683,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     create_vulnerability_report,
     create_dependency_report,
     update_vulnerability_report,
+    capture_evidence,
     delete_vulnerability_report,
     list_reports,
     get_report,
@@ -699,6 +702,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     get_mcp_tool_schema,
     describe_mcp,
     call_mcp,
+    *browser_tools(),
     view_agent_graph,
     send_message_to_agent,
     wait_for_agents,

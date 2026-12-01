@@ -96,6 +96,27 @@ class ReproRequest:
     reproduced. Lets a PoC be strict about *what* it proved, not just that it
     exited 0."""
 
+    def __post_init__(self) -> None:
+        self.script = clean_script(self.script)
+
+
+_FENCE = re.compile(r"^\s*```[\w+-]*\s*$")
+
+
+def clean_script(script: str) -> str:
+    """Strip Markdown code fences an agent wrapped around its script.
+
+    Models paste ``poc_script_code`` as a fenced block. Run as-is, the fence
+    lines are shell commands: bash tries to execute ```` ``` ```` and a script
+    ending in ``|| true`` still exits 0 — so a repro that never ran "passed".
+    """
+    lines = (script or "").strip().splitlines()
+    if lines and _FENCE.match(lines[0]):
+        lines = lines[1:]
+    if lines and _FENCE.match(lines[-1]):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
 
 @dataclass(slots=True)
 class ReproResult:

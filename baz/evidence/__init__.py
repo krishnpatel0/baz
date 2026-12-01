@@ -25,6 +25,7 @@ from baz.evidence.store import (
     Capture,
     EvidenceBundle,
     open_bundle,
+    reopen_bundle,
 )
 
 
@@ -51,5 +52,6 @@ __all__ = [
     "redact_record",
     "render_hackerone",
     "render_immunefi",
+    "reopen_bundle",
     "run_repro",
 ]

@@ -59,11 +59,62 @@ IMPACT_DIRNAME = ""
 from them, and a single empty prefix keeps those call sites identical to the
 directory-per-kind layout they replaced."""
 
-MAX_IMPACT_RECORDS = 5
-"""Records kept as impact proof. Enough to show it is systematic and not a
-one-off page, few enough that the artifact is not itself a data breach."""
+MAX_IMPACT_RECORDS = 20
+"""Records kept as impact proof. Enough to show the exposure is systematic —
+many distinct users, not one test account — while staying a sample rather than
+a copy of the breach. Pair it with ``total_seen`` for the scale."""
 
-MAX_IMPACT_BYTES = 64 * 1024
+MAX_IMPACT_BYTES = 256 * 1024
+
+_PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("phone", re.compile(r"(?<!\d)\+?\d[\d\s().-]{8,}\d(?!\d)")),
+    ("card_number", re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")),
+    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")),
+    ("ip_address", re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")),
+)
+_PII_KEYS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("name", re.compile(r"(^|_)(first|last|full)?_?name$", re.I)),
+    ("address", re.compile(r"address|street|city|zip|postal", re.I)),
+    ("date_of_birth", re.compile(r"dob|birth", re.I)),
+    ("government_id", re.compile(r"ssn|aadhaar|pan(_|$)|passport|national_id|tax_id", re.I)),
+    ("credential", re.compile(r"pass(word)?|secret|token|api_?key|session", re.I)),
+)
+
+
+def sensitive_field_summary(records: list[Any]) -> dict[str, int]:
+    """Count which kinds of sensitive data the sample actually contains.
+
+    Lets a triager see "37 emails, 37 phone numbers, 12 addresses" at a glance,
+    which is the sentence severity for a data-exposure finding hangs on.
+    """
+    counts: dict[str, int] = {}
+
+    def visit(value: Any, key: str = "") -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                visit(v, str(k))
+            return
+        if isinstance(value, list):
+            for v in value:
+                visit(v, key)
+            return
+        if value is None or value == "":
+            return
+        for kind, pattern in _PII_KEYS:
+            if key and pattern.search(key):
+                counts[kind] = counts.get(kind, 0) + 1
+                return
+        if isinstance(value, str):
+            for kind, pattern in _PII_PATTERNS:
+                if pattern.search(value):
+                    counts[kind] = counts.get(kind, 0) + 1
+                    return
+
+    for record in records:
+        visit(record)
+    return dict(sorted(counts.items()))
+
 
 # What a payload artifact actually is, by how it is written.
 _LANGUAGE_BY_SIGNAL: tuple[tuple[str, str, str], ...] = (
@@ -277,23 +328,31 @@ def capture_impact(
     if not records:
         return None
 
-    kept = records[:MAX_IMPACT_RECORDS]
+    kept = list(records[:MAX_IMPACT_RECORDS])
+    observed = max(total_seen or 0, len(records))
 
-    body = json.dumps(
-        {
-            "_note": (
-                f"Sample of {len(kept)} record(s) returned by the exploit"
-                + (f" out of {total_seen} observed" if total_seen else "")
-            ),
-            "_truncated": (total_seen or len(records)) > len(kept),
-            "records": kept,
-        },
-        indent=2,
-        ensure_ascii=False,
-        default=str,
-    )
-    if len(body) > MAX_IMPACT_BYTES:
-        body = body[:MAX_IMPACT_BYTES] + "\n... truncated\n"
+    def render(sample: list[Any]) -> str:
+        return json.dumps(
+            {
+                "_note": (
+                    f"Sample of {len(sample)} record(s) returned by the exploit"
+                    + (f" out of {observed} observed" if observed > len(sample) else "")
+                ),
+                "_truncated": observed > len(sample),
+                "_sensitive_fields": sensitive_field_summary(sample),
+                "records": sample,
+            },
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+
+    # Shrink the sample rather than cutting the text: a byte-truncated JSON file
+    # is not valid JSON, and a triager's tooling will refuse to open it.
+    body = render(kept)
+    while len(body) > MAX_IMPACT_BYTES and len(kept) > 1:
+        kept = kept[: max(1, len(kept) // 2)]
+        body = render(kept)
 
     # Flat: the sample sits in the finding folder itself, numbered like every
     # other artifact so the report can cite it by name and it sorts in step order.
