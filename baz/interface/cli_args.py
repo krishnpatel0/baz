@@ -105,13 +105,6 @@ Examples:
   # Extra files placed in the sandbox workspace
   baz --target ./my-project --workspace-file ./wordlist.txt
   baz --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
-
-Baz Cloud:
-  baz cloud login
-  baz cloud scans start --source . --yes --wait
-  baz cloud                      # list every cloud resource
-
-  `baz cloud` needs BAZ_APP_URL set to a platform you operate.
         """,
     )
 

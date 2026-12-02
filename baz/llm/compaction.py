@@ -9,7 +9,9 @@ pairing so the trimmed history is still valid provider input.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import random
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +23,7 @@ from baz.config import load_settings
 from baz.config.models import BazProvider
 from baz.core.inputs import make_model_settings
 from baz.core.sessions import replace_session_items, session_write_lock
-from baz.llm.context_budget import context_window, count_tokens, output_limit
+from baz.llm.context_budget import context_window, count_tokens, output_limit, working_window
 
 
 if TYPE_CHECKING:
@@ -299,6 +301,29 @@ def _extract_text(response: ModelResponse) -> str:
     return "".join(parts)
 
 
+_TRANSIENT_MARKERS = (
+    "rate limit",
+    "ratelimit",
+    "too many requests",
+    "429",
+    "overloaded",
+    "service unavailable",
+    "503",
+    "502",
+    "timed out",
+    "timeout",
+    "temporarily",
+)
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Rate-limit, overload or timeout errors worth retrying (never an overflow)."""
+    if is_context_overflow(exc):
+        return False
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(marker in text for marker in _TRANSIENT_MARKERS)
+
+
 async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
     llm = load_settings().llm
     model_settings = make_model_settings(
@@ -310,26 +335,45 @@ async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
         extra_body=llm.extra_body,
         has_tools=False,
     ).resolve(ModelSettings(max_tokens=max_tokens))
-    try:
-        response = (
-            await BazProvider()
-            .get_model(model)
-            .get_response(
-                system_instructions=None,
-                input=prompt,
-                model_settings=model_settings,
-                tools=[],
-                output_schema=None,
-                handoffs=[],
-                tracing=ModelTracing.DISABLED,
-                previous_response_id=None,
-                conversation_id=None,
-                prompt=None,
+    retries = load_settings().context.summary_retries
+    attempt = 0
+    while True:
+        try:
+            response = (
+                await BazProvider()
+                .get_model(model)
+                .get_response(
+                    system_instructions=None,
+                    input=prompt,
+                    model_settings=model_settings,
+                    tools=[],
+                    output_schema=None,
+                    handoffs=[],
+                    tracing=ModelTracing.DISABLED,
+                    previous_response_id=None,
+                    conversation_id=None,
+                    prompt=None,
+                )
             )
-        )
-    except Exception:
-        logger.exception("compaction summary call failed for model %s", model)
-        return None
+            break
+        except Exception as exc:
+            # Baz: a throttled summary call used to abandon compaction, and the
+            # next turn then overflowed. Rate limits and transient 5xx are retried.
+            if attempt < retries and _is_transient(exc):
+                attempt += 1
+                delay = min(60.0, 4.0 * 2 ** (attempt - 1)) + random.uniform(0, 2)  # noqa: S311
+                logger.warning(
+                    "compaction summary for %s throttled (%s); retry %d/%d in %.0fs",
+                    model,
+                    type(exc).__name__,
+                    attempt,
+                    retries,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            logger.exception("compaction summary call failed for model %s", model)
+            return None
     content = _extract_text(response).strip()
     if not content:
         logger.warning("compaction summary returned no content")
@@ -359,14 +403,19 @@ async def maybe_compact(
     if len(items) < _MIN_ITEMS_TO_COMPACT:
         return False
 
-    window = context_window(model)
+    # Baz: plan against the capped working window; on windows above the 200k
+    # default the kept recent tail grows in proportion (8k -> ~13k at the 320k cap).
+    window = working_window(model)
+    keep_tokens = context.keep_tokens
+    if window > context.fallback_context_tokens:
+        keep_tokens = keep_tokens * window // context.fallback_context_tokens
     reserve = max(context.compact_buffer_tokens, output_limit(model))
-    budget = max(context.keep_tokens, window - reserve)
+    budget = max(keep_tokens, window - reserve)
     used = count_tokens(model, "\n".join((instructions, tools_text, _serialize_items(items))))
     if not force and used <= budget:
         return False
 
-    split = _select_split(model, items, context.keep_tokens)
+    split = _select_split(model, items, keep_tokens)
     head, recent = items[:split], items[split:]
     previous = _previous_summary(head)
     input_budget = _summary_input_budget(model, previous)

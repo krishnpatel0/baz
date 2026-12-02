@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from baz.core.sessions import session_write_lock
@@ -15,6 +13,7 @@ from baz.core.sessions import session_write_lock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from agents.items import TResponseInputItem
     from agents.memory import Session
@@ -688,18 +687,11 @@ class AgentCoordinator:
         try:
             data = await self.snapshot()
             payload = json.dumps(data, ensure_ascii=False, default=str)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=str(path.parent),
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp:
-                tmp.write(payload)
-                tmp_path = Path(tmp.name)
-            tmp_path.replace(path)
+            # Baz: shared writer retries a rename a reader holds open (Windows)
+            # and removes its temp file when it gives up, instead of leaking it.
+            from baz.report.writer import atomic_write_text  # noqa: PLC0415 - import cycle
+
+            atomic_write_text(path, payload)
         except Exception:
             logger.exception("coordinator snapshot to %s failed", path)
 

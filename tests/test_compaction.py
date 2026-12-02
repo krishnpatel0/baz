@@ -139,6 +139,7 @@ def test_select_split_handles_parallel_calls(monkeypatch: pytest.MonkeyPatch) ->
 def _patch_budget(monkeypatch: pytest.MonkeyPatch, *, keep_tokens: int, window: int) -> None:
     monkeypatch.setattr(compaction, "count_tokens", lambda _m, t: len(t))
     monkeypatch.setattr(compaction, "context_window", lambda _m: window)
+    monkeypatch.setattr(compaction, "working_window", lambda _m: window)
     monkeypatch.setattr(compaction, "output_limit", lambda _m: 0)
     context = ContextSettings()
     context.keep_tokens = keep_tokens
@@ -229,13 +230,14 @@ async def test_summarize_routes_through_provider_with_settings(
         compaction,
         "load_settings",
         lambda: SimpleNamespace(
+            context=ContextSettings(),
             llm=SimpleNamespace(
                 api_key=None,
                 api_base=None,
                 timeout=1,
                 extra_headers={"X-Feature-Key": "svc"},
                 extra_body={"service_tier": "flex"},
-            )
+            ),
         ),
     )
     captured: dict[str, Any] = {}
@@ -338,3 +340,47 @@ async def test_maybe_compact_skips_when_no_room_to_summarise(
     assert await compaction.maybe_compact(session, model="m", force=True) is False
     assert not captured
     assert await session.get_items() == before
+
+
+@pytest.mark.asyncio
+async def test_summary_retries_rate_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    calls = {"n": 0}
+
+    class _Model:
+        async def get_response(self, **_kwargs: Any) -> Any:
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise RuntimeError("Error code: 429 - Too Many Requests")
+            return _model_response("OK")
+
+    class _Provider:
+        def get_model(self, _name: str) -> Any:
+            return _Model()
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(compaction, "BazProvider", _Provider)
+    monkeypatch.setattr(compaction.asyncio, "sleep", _no_sleep)
+    assert await compaction._summarize("m", "p", 64) == "OK"
+    assert calls["n"] == 3
+
+
+@pytest.mark.asyncio
+async def test_summary_does_not_retry_real_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    calls = {"n": 0}
+
+    class _Model:
+        async def get_response(self, **_kwargs: Any) -> Any:
+            calls["n"] += 1
+            raise ValueError("invalid api key")
+
+    class _Provider:
+        def get_model(self, _name: str) -> Any:
+            return _Model()
+
+    monkeypatch.setattr(compaction, "BazProvider", _Provider)
+    assert await compaction._summarize("m", "p", 64) is None
+    assert calls["n"] == 1

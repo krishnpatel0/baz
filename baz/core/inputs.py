@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 from agents.model_settings import ModelSettings
@@ -339,6 +338,64 @@ def _prompt_cache_extra_args(model_name: str) -> dict[str, Any] | None:
     }
 
 
+_CHECKPOINT_MAX_CHARS = 24_000
+
+
+def condense_parent_history(parent_history: list[Any], max_tokens: int | None = None) -> str:
+    """Baz: the slice of a parent's history a child actually needs.
+
+    Upstream Strix pasted the parent's entire input history into every child as
+    JSON — up to the parent's whole context window, before the child's own task.
+    A child gets the parent's latest compaction checkpoint (its distilled
+    state) plus the most recent turns as plain text, within ``max_tokens``
+    (``BAZ_CHILD_CONTEXT_TOKENS``, ~4 chars per token). Shared notes, coverage
+    and the threat model are read with their tools instead.
+    """
+    from baz.config import load_settings  # noqa: PLC0415
+    from baz.llm.compaction import (  # noqa: PLC0415 - compaction imports this module
+        _CHECKPOINT_TAG,
+        _content_text,
+        _serialize_item,
+    )
+
+    if max_tokens is None:
+        max_tokens = load_settings().context.child_context_tokens
+    if max_tokens <= 0:
+        return ""
+    budget = max_tokens * 4
+    items = scrub_images_from_items(parent_history)
+
+    checkpoint = ""
+    start = 0
+    for index in range(len(items) - 1, -1, -1):
+        item = items[index]
+        if isinstance(item, dict) and item.get("role") == "user":
+            text = _content_text(item.get("content"))
+            if text.startswith(_CHECKPOINT_TAG):
+                checkpoint = text[:_CHECKPOINT_MAX_CHARS]
+                start = index + 1
+                break
+    budget -= len(checkpoint)
+
+    tail: list[str] = []
+    for item in reversed(items[start:]):
+        line = _serialize_item(item)
+        if not line:
+            continue
+        if len(line) > budget:
+            if not tail and budget > 0:
+                tail.append(line[-budget:])
+            break
+        tail.append(line)
+        budget -= len(line) + 1
+    omitted = len(items) - start - len(tail)
+    sections = [checkpoint] if checkpoint else []
+    if omitted > 0:
+        sections.append(f"[... {omitted} older items of the parent's history omitted ...]")
+    sections.append("\n".join(reversed(tail)))
+    return "\n\n".join(s for s in sections if s)
+
+
 def child_initial_input(
     *,
     name: str,
@@ -356,18 +413,16 @@ def child_initial_input(
     user messages.
     """
     parts: list[str] = []
-    if parent_history:
-        rendered = json.dumps(
-            scrub_images_from_items(parent_history),
-            ensure_ascii=False,
-            default=str,
-        )
+    rendered = condense_parent_history(parent_history) if parent_history else ""
+    if rendered:
         parts.append(
             "== Inherited context from parent (background only) ==\n"
             f"{rendered}\n"
             "== End of inherited context ==\n"
             "Use the above as background only; do not continue the "
-            "parent's work. Your task follows.",
+            "parent's work. The scan's shared state is not repeated here: read it "
+            "with `get_threat_model`, `list_notes` and `list_coverage` before you "
+            "start. Your task follows.",
         )
     parts.append(
         f"You are agent {name} ({child_id}); your parent is {parent_id}. "

@@ -61,7 +61,6 @@ logger = logging.getLogger(__name__)
 
 _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
-  baz cloud ...          Use the managed Baz platform
   baz auth ...           Manage model-subscription sign-in
   baz view [RUN]         View a completed or running scan
   baz knowledge ...      Build or inspect the disclosed-report/payload library
@@ -459,13 +458,6 @@ def main() -> None:
         from baz.knowledge.cli import run_knowledge
 
         sys.exit(run_knowledge(sys.argv[2:]))
-
-    # `baz cloud …` drives the managed platform (app.baz.ai) and exits;
-    # it needs no target, Docker, or scan setup.
-    if len(sys.argv) > 1 and sys.argv[1] == "cloud":
-        from baz.interface.cloud import run_cloud
-
-        sys.exit(run_cloud(sys.argv[2:]))
 
     start_import_warmup()
 

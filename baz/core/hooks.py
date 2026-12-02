@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents.lifecycle import RunHooks
 
+from baz.config import load_settings
 from baz.core.agents import BudgetPolicy, coordinator_from_context
 from baz.report.state import get_global_report_state, record_tool_call
 
@@ -174,6 +175,20 @@ def _urgency(stage: int) -> str:
     return _STAGE_LABELS[stage]
 
 
+_LAST_NOTE_TURN_KEY = "baz_last_note_turn"
+_NOTE_TOOLS = frozenset({"create_note", "update_note"})
+_NOTE_NUDGE = (
+    "[NOTE CHECKPOINT] {turns} turns since you last wrote a shared note. Older turns of "
+    "this conversation will be compacted away; notes are what you, your children and "
+    "every later agent keep. If you learned something nobody should have to rediscover "
+    "- working credentials or sessions, how auth/roles work, an endpoint or parameter "
+    "inventory, a WAF or rate-limit quirk, what you ruled out and why, the leads still "
+    "open - write it now in ONE short factual note (`update_note` your existing note "
+    "rather than adding another; `list_notes` first if unsure). Record finished surfaces "
+    "with `record_coverage`. If nothing is new, ignore this and continue your task."
+)
+
+
 class ReportUsageHooks(RunHooks[dict[str, Any]]):
     """Persist SDK-native usage and warn/stop as turn and cost budgets are consumed."""
 
@@ -234,8 +249,31 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             self._maybe_warn_turns(context, input_items)
             self._maybe_warn_soft_turn_limit(context, input_items)
             self._maybe_warn_budget(context, input_items)
+            self._maybe_nudge_notes(context, input_items)
         except Exception:
             logger.exception("budget/turn warning injection failed")
+
+    def _maybe_nudge_notes(
+        self,
+        context: RunContextWrapper[dict[str, Any]],
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        """Baz: every ``BAZ_NOTE_INTERVAL_TURNS`` turns without a note, ask for one.
+
+        Notes are the scan's shared memory: children and later agents read them
+        instead of inheriting transcripts, and they survive compaction verbatim.
+        The nudge is skipped while the agent keeps its notes current on its own.
+        """
+        interval = load_settings().context.note_interval_turns
+        if interval <= 0:
+            return
+        ctx = context.context
+        turn = int(ctx.get(LLM_TURN_KEY, 0))
+        last = int(ctx.get(_LAST_NOTE_TURN_KEY, 0))
+        if turn - last < interval:
+            return
+        ctx[_LAST_NOTE_TURN_KEY] = turn
+        input_items.append({"role": "user", "content": _NOTE_NUDGE.format(turns=turn - last)})
 
     def _pause_if_operator_paused(self, context: RunContextWrapper[dict[str, Any]]) -> None:
         coordinator = coordinator_from_context(context.context)
@@ -393,6 +431,8 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         tool: Tool,
         result: object,  # noqa: ARG002
     ) -> None:
+        if tool.name in _NOTE_TOOLS and isinstance(context.context, dict):
+            context.context[_LAST_NOTE_TURN_KEY] = int(context.context.get(LLM_TURN_KEY, 0))
         call_id = getattr(context, "tool_call_id", None)
         start = self._tool_starts.pop(call_id, None) if isinstance(call_id, str) else None
         if start is None:

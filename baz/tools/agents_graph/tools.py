@@ -537,9 +537,11 @@ async def create_agent(
             state it should build on rather than rediscover — what
             recon already mapped, which surfaces are already covered.
             A child that is not told what is already known repeats it.
-        inherit_context: Default ``True``. The child receives the
-            parent's input history as background; only set ``False``
-            when starting a clean-slate task.
+        inherit_context: Default ``True``. The child receives a condensed
+            slice of your history as background (your latest checkpoint
+            summary and recent turns, not the whole transcript); only set
+            ``False`` when starting a clean-slate task. Anything the child
+            must know goes in ``task`` or a shared note.
         skills: List of skill names (e.g. ``["xss", "sql_injection"]``).
             Max 5; prefer 1-3.
     """

@@ -22,8 +22,7 @@ from openai import (
     APITimeoutError,
 )
 
-from baz.config import codex, load_settings
-from baz.core.eviction import retain_evicted_text
+from baz.config import codex
 from baz.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
@@ -44,6 +43,8 @@ from baz.core.sessions import (
 )
 from baz.llm import request_log
 from baz.llm.compaction import is_context_overflow, maybe_compact
+from baz.llm.context_budget import forget as forget_model_limits
+from baz.llm.model_limits import learn_from_overflow
 from baz.skills import skill_turn_limit
 
 
@@ -128,33 +129,6 @@ def _agent_tools_text(agent: Any) -> str:
     return "\n".join(parts)
 
 
-async def _evict_session(session: Session, run_config: RunConfig) -> None:
-    """Replace aged tool results with compact stand-ins before compaction.
-
-    Reads the session, applies eviction when the size warrants it, and writes
-    back only if something changed. A no-op on small sessions, which is the
-    common case early in a run.
-    """
-    from baz.core.context_management import manage
-
-    items = list(await session.get_items())
-    if not items:
-        return
-
-    context_tokens = getattr(run_config, "context_tokens", None) or 0
-    if not context_tokens:
-        context_tokens = load_settings().context.fallback_context_tokens
-
-    rewritten, plan = manage(items, context_tokens=context_tokens)
-    if not plan.evicted:
-        return
-    rewritten = await retain_evicted_text(items, rewritten, plan.indices)
-
-    # Under the session write lock, in one transaction, and only if no turn was
-    # appended while eviction was computing (a concurrent message would be lost).
-    await replace_session_items(session, rewritten, expected_len=len(items))
-
-
 async def _compact_session(
     agent: Any, session: Session, run_config: RunConfig, *, force: bool
 ) -> bool:
@@ -170,7 +144,20 @@ async def _compact_session(
     )
 
 
-_TEXT_ONLY_IMAGE_TEXT = "[error: this model cannot view images; use `snapshot -i` instead]"
+def _learn_window(run_config: RunConfig, exc: BaseException) -> None:
+    """Baz: remember the window a provider stated in an overflow error, so the
+    forced compaction below (and every later run) plans against the real size."""
+    model = _run_config_model(run_config)
+    if model is None:
+        return
+    try:
+        if learn_from_overflow(model, str(exc)) is not None:
+            forget_model_limits()
+    except Exception:  # noqa: BLE001 - learning is best-effort
+        logger.debug("could not learn context window from overflow", exc_info=True)
+
+
+_TEXT_ONLY_IMAGE_TEXT = "[error:this model cannot view images; use `snapshot -i` instead]"
 
 
 def _with_image_scrub(run_config: RunConfig, context: dict[str, Any]) -> RunConfig:
@@ -818,15 +805,6 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                         await enforce_image_budget(session, max_images)
                     except Exception:
                         logger.exception("image-budget enforcement failed for %s", agent_id)
-                # Cheapest context work first: reduction already ran when each
-                # tool result entered (agents/factory._bound_result), so this is
-                # eviction — replacing aged results the agent has already
-                # reasoned about. It runs *before* compaction because eviction
-                # is reversible (the text is on disk) and compaction is not.
-                try:
-                    await _evict_session(session, run_config)
-                except Exception:
-                    logger.exception("context eviction failed for %s", agent_id)
                 try:
                     await _compact_session(agent, session, run_config, force=False)
                 except Exception:
@@ -914,6 +892,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 and session is not None
                 and is_context_overflow(exc)
             ):
+                _learn_window(run_config, exc)
                 try:
                     compacted = await _compact_session(agent, session, run_config, force=True)
                 except Exception:

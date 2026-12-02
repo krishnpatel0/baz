@@ -27,6 +27,25 @@ def _isolate_mcp_config(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_model_limits(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep model-window discovery off the network and out of ``~/.baz``.
+
+    ``baz.llm.model_limits`` asks the configured provider's ``/models`` API and
+    remembers answers in ``~/.baz/models.json``. Tests must do neither.
+    """
+    from baz.llm import context_budget, model_limits  # noqa: PLC0415 - keep import lazy
+
+    store = tmp_path_factory.mktemp("model-limits") / "models.json"
+    monkeypatch.setenv("BAZ_MODELS_FILE", str(store))
+    monkeypatch.setenv("BAZ_MODEL_DISCOVERY", "off")
+    monkeypatch.delenv("BAZ_MODEL_LIMITS", raising=False)
+    model_limits.resolve.cache_clear()
+    context_budget.forget()
+
+
+@pytest.fixture(autouse=True)
 def _plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Rich output identical on every developer's machine.
 

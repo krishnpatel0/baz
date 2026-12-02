@@ -45,6 +45,12 @@ def _safe_get_model_info(model: str) -> dict[str, Any] | None:
 
 @lru_cache(maxsize=128)
 def _model_info(model: str) -> dict[str, int]:
+    # Baz: configured / learned / provider-reported limits come first; see model_limits.
+    from baz.llm.model_limits import resolve
+
+    found = resolve(model)
+    if found is not None:
+        return {"max_input_tokens": found.context, "max_output_tokens": found.output}
     lookup_key = _lookup_key(model)
     # Provider-qualified ChatGPT lookups may start a synchronous device-login
     # poll. LiteLLM keys the metadata by the underlying model slug.
@@ -66,6 +72,23 @@ def context_window(model: str) -> int:
     """Input token capacity for ``model`` (configured fallback when unmapped)."""
     resolved = _model_info(model)["max_input_tokens"]
     return resolved or load_settings().context.fallback_context_tokens
+
+
+def working_window(model: str) -> int:
+    """The window compaction plans against: the real window, capped.
+
+    Baz: on 1M-token models the full window makes every call slow and costly
+    (each call resends the whole history), so the budget is capped at
+    ``BAZ_CONTEXT_MAX_WORKING_TOKENS``. 0 disables the cap.
+    """
+    window = context_window(model)
+    cap = load_settings().context.max_working_tokens
+    return min(window, cap) if cap > 0 else window
+
+
+def forget() -> None:
+    """Drop cached limits after a provider told us the real window."""
+    _model_info.cache_clear()
 
 
 def output_limit(model: str) -> int:

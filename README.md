@@ -30,9 +30,7 @@ Baz are autonomous AI penetration testing agents that act just like real hackers
 
 
 <div align="center">
-  <a href="https://baz.ai">
-    <img src=".github/screenshot.png" alt="Baz Demo" width="1000" style="border-radius: 16px;">
-  </a>
+  <img src=".github/screenshot.png" alt="Baz Demo" width="1000" style="border-radius: 16px;">
 </div>
 
 
@@ -47,7 +45,7 @@ Baz are autonomous AI penetration testing agents that act just like real hackers
 
 **Prerequisites:**
 - Docker (running)
-- An LLM API key from any [supported provider](https://docs.baz.ai/llm-providers/overview) (OpenAI, Anthropic, Google, etc.)
+- An LLM API key from any [LiteLLM-supported provider](https://docs.litellm.ai/docs/providers) (OpenAI, Anthropic, Google, etc.)
 
 ### Installation & First Scan
 
@@ -82,9 +80,7 @@ A standalone binary build updates itself with `baz --update`, from this reposito
 
 ## Ways to Run Baz
 
-- **Self-hosted** — run Baz locally with Docker and your own LLM key. [Quick Start](#-quick-start)
-- **Hosted** — a managed deployment, for teams that would rather not run the
-  sandbox themselves.
+Baz runs locally with Docker and your own LLM key. See the [Quick Start](#-quick-start).
 
 ---
 
@@ -110,9 +106,9 @@ Baz is agent-ready. Give Claude Code, Cursor, Codex, or any [SKILL.md-compatible
 npx skills add krishnpatel0/baz
 ```
 
-This installs nine skills for running pentests, fixing findings, and CI scanning, against code, web apps, APIs, and the OWASP Top 10. Agents can use the local CLI or the managed cloud with the same engine.
+This installs nine skills for running pentests, fixing findings, and CI scanning, against code, web apps, APIs, and the OWASP Top 10.
 
-See [`AGENTS.md`](AGENTS.md) for the quick reference, [docs.baz.ai/llms.txt](https://docs.baz.ai/llms.txt) for the CLI, and [docs.app.baz.ai](https://docs.app.baz.ai) for the API.
+See [`AGENTS.md`](AGENTS.md) for the quick reference.
 
 ---
 
@@ -170,7 +166,7 @@ baz view --host 0.0.0.0 --port 8080 --no-open
 
 The dashboard shows the findings, a live map of the agent team, and past runs. Nothing leaves your machine, and the UI ships prebuilt. `baz view` binds to `127.0.0.1` and prints a tokened link that grants access to the run, so share it carefully.
 
-See the [viewer documentation](https://docs.baz.ai/usage/viewer) for the options and for reaching the viewer from another machine.
+Run `baz view --help` for the options.
 
 ---
 
@@ -215,7 +211,7 @@ baz -t https://github.com/org/app -t https://your-app.com
 baz --target-list ./targets.txt
 ```
 
-See the [CLI reference](https://docs.baz.ai/usage/cli) for every option, including scan modes, diff scope, instruction files, and budgets.
+Run `baz --help` for every option, including scan modes, diff scope, instruction files, and budgets.
 
 ### Headless Mode
 
@@ -258,8 +254,7 @@ jobs:
 
 > [!TIP]
 > In CI pull request runs, Baz automatically scopes quick reviews to changed files, which is why the
-> checkout above fetches full history. See the
-> [CI/CD documentation](https://docs.baz.ai/integrations/github-actions) for the details.
+> checkout above fetches full history.
 
 ### Configuration
 
@@ -274,7 +269,6 @@ export LLM_API_BASE="your-api-base-url"  # if using a local model, e.g. Ollama, 
 
 > [!NOTE]
 > Baz automatically saves your configuration to `~/.baz/cli-config.json`, so you don't have to re-enter it on every run.
-> See the [configuration reference](https://docs.baz.ai/advanced/configuration) for every environment variable.
 
 #### Sign in with a ChatGPT subscription
 
@@ -285,21 +279,6 @@ baz auth login chatgpt             # sign in with your ChatGPT account
 export BAZ_LLM="chatgpt/gpt-5.4"   # chatgpt/<model> runs on the subscription
 baz auth status                    # show the active sign-in, or logout to forget it
 ```
-
-#### Use the managed platform: `baz cloud`
-
-Run scans on [app.baz.ai](https://app.baz.ai) from the terminal, without Docker or an LLM key:
-
-```bash
-baz cloud login                                  # browser sign-in, one credential per install
-baz cloud scans start --source . --yes --wait    # scan local code, approving the upload
-baz cloud scans start --engagement-type live_test --domain-ids <uuid> --wait
-baz cloud vulns list --severity critical
-```
-
-Every [REST API](https://docs.app.baz.ai) operation has a matching `baz cloud <resource> <verb>` command. Run `baz cloud` to list the resources, and add `help` to a resource to list its verbs. Output is JSON when stdout is not a terminal or when you pass `--json`. Binary downloads are the exception: redirect the raw bytes, or combine `--output FILE --json` for download metadata.
-
-See the [cloud CLI documentation](https://docs.baz.ai/cloud/cli) for scopes, workspaces, billing, and source-upload options.
 
 #### Connect your own MCP servers
 
@@ -317,7 +296,7 @@ Baz can connect to Model Context Protocol (MCP) servers you list and expose thei
 ]
 ```
 
-Each server's tools are namespaced by `name`, for example `github_list_issues`. See the [MCP documentation](https://docs.baz.ai/integrations/mcp) for the full schema, tool filtering, and `stdio` servers.
+Each server's tools are namespaced by `name`, for example `github_list_issues`.
 
 **Recommended models for best results:**
 
@@ -330,7 +309,7 @@ Each server's tools are namespaced by `name`, for example `github_list_issues`. 
 - [DeepSeek V4 Pro](https://platform.deepseek.com) - `deepseek/deepseek-v4-pro`
 - [Moonshot Kimi K3.1 Pro](https://platform.kimi.ai) - `moonshot/kimi-k3.1-pro`
 
-See the [LLM Providers documentation](https://docs.baz.ai/llm-providers/overview) for all supported providers including Vertex AI, Bedrock, Azure, and local models.
+Any [LiteLLM provider](https://docs.litellm.ai/docs/providers) works, including Vertex AI, Bedrock, Azure, NVIDIA NIM, OpenRouter, and local models.
 
 ## Documentation
 

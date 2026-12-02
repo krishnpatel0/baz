@@ -149,6 +149,13 @@ class ContextSettings(BaseSettings):
     compact_buffer_tokens: int = Field(default=20_000, gt=0, alias="BAZ_CONTEXT_BUFFER_TOKENS")
     keep_tokens: int = Field(default=8_000, gt=0, alias="BAZ_CONTEXT_KEEP_TOKENS")
     fallback_context_tokens: int = Field(default=200_000, gt=0, alias="BAZ_CONTEXT_FALLBACK_TOKENS")
+    # Baz: cap on the window compaction plans against (1M models compact here, not at ~1M).
+    max_working_tokens: int = Field(default=320_000, ge=0, alias="BAZ_CONTEXT_MAX_WORKING_TOKENS")
+    summary_retries: int = Field(default=4, ge=0, le=10, alias="BAZ_CONTEXT_SUMMARY_RETRIES")
+    # Baz: how much of the parent's history a child inherits (checkpoint + recent tail).
+    child_context_tokens: int = Field(default=12_000, ge=0, alias="BAZ_CHILD_CONTEXT_TOKENS")
+    # Baz: nudge agents to write a shared note every N model turns (0 = off).
+    note_interval_turns: int = Field(default=40, ge=0, alias="BAZ_NOTE_INTERVAL_TURNS")
     summary_max_tokens: int = Field(default=4_096, gt=0, alias="BAZ_CONTEXT_SUMMARY_TOKENS")
     tool_output_max_tokens: int = Field(default=8_000, gt=0, alias="BAZ_TOOL_OUTPUT_MAX_TOKENS")
     tool_output_max_lines: int = Field(default=2_000, gt=0, alias="BAZ_TOOL_OUTPUT_MAX_LINES")
@@ -228,10 +235,8 @@ class ViewerSettings(BaseSettings):
     # Base URL of the Baz relay the local viewer proxies to for email
     # verification and encrypted report delivery. The browser never talks to
     # the relay directly; the local server is the only caller.
-    # No default. The renamed upstream default (app.baz.ai) is a subdomain of
-    # someone else's live domain; email verification, report delivery and
-    # `baz cloud` would send findings and source there. Set BAZ_APP_URL to a
-    # platform you operate to enable them.
+    # No default: the upstream relay belongs to someone else. Set BAZ_APP_URL
+    # to a relay you operate to enable email verification and report delivery.
     app_url: str = Field(default="", alias="BAZ_APP_URL")
 
 
