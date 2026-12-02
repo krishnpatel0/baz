@@ -21,6 +21,7 @@ from baz.agents import toolsets
 from baz.agents.prompt import render_system_prompt
 from baz.config import load_settings
 from baz.config.tool_call_arguments import describe_malformed_arguments
+from baz.core import activity
 from baz.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -489,6 +490,16 @@ def _annotate_running_non_tty(parsed: dict[str, Any], result: Any) -> Any:
     return f"{result[: header.end()]}{notice}\n{result[header.end() :]}"
 
 
+def _log_shell_command(ctx: Any, parsed: dict[str, Any]) -> None:
+    """Put every sandbox command in baz.log: the shell is where most testing happens."""
+    inner = getattr(ctx, "context", None)
+    agent = inner.get("agent_id") if isinstance(inner, dict) else None
+    command = " ".join(str(parsed.get("cmd") or parsed.get("command") or "").split())
+    if len(command) > 400:
+        command = command[:400] + "..."
+    logger.info("exec_command agent=%s: %s", agent or "-", command)
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
     invoke_tool = tool.on_invoke_tool
     tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
@@ -503,6 +514,8 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 parsed["shell"] = "bash"
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
+            _log_shell_command(ctx, parsed)
+        activity.record_tool("exec_command")
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:

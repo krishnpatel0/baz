@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from agents.lifecycle import RunHooks
 
 from baz.config import load_settings
+from baz.core import activity
 from baz.core.agents import BudgetPolicy, coordinator_from_context
 from baz.report.state import get_global_report_state, record_tool_call
 
@@ -176,6 +177,8 @@ def _urgency(stage: int) -> str:
 
 
 _LAST_NOTE_TURN_KEY = "baz_last_note_turn"
+# Recorded by the shell wrapper in baz.agents.factory, which sees every call.
+_SHELL_TOOLS = frozenset({"exec_command", "write_stdin"})
 _NOTE_TOOLS = frozenset({"create_note", "update_note"})
 _NOTE_NUDGE = (
     "[NOTE CHECKPOINT] {turns} turns since you last wrote a shared note. Older turns of "
@@ -431,6 +434,8 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         tool: Tool,
         result: object,  # noqa: ARG002
     ) -> None:
+        if tool.name not in _SHELL_TOOLS:
+            activity.record_tool(tool.name)
         if tool.name in _NOTE_TOOLS and isinstance(context.context, dict):
             context.context[_LAST_NOTE_TURN_KEY] = int(context.context.get(LLM_TURN_KEY, 0))
         call_id = getattr(context, "tool_call_id", None)

@@ -7,6 +7,7 @@ readable and so this can be tested without standing up a whole scan.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -64,12 +65,18 @@ async def run_verification_pass(
         logger.exception("verification pass failed; findings keep their filing-time verdict")
         return []
     finally:
-        try:
-            await session_manager.cleanup(f"{scan_id}-verify")
-        except (OSError, RuntimeError):
-            # Teardown of the throwaway verifier container; Docker's own reaping
-            # catches a stranded one, so this must not surface as a scan failure.
-            logger.debug("verification sandbox cleanup failed", exc_info=True)
+        # Shielded: a cancellation (the user quitting) must not stop the removal
+        # halfway. A container cancelled while starting is never cached, so it
+        # is also removed by label.
+        cleanup = asyncio.ensure_future(_remove_verifier(scan_id))
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
 
     counts = apply_outcomes(reports, results)
     for verification in results:
@@ -82,6 +89,16 @@ async def run_verification_pass(
         counts.get("skipped", 0),
     )
     return results
+
+
+async def _remove_verifier(scan_id: str) -> None:
+    verify_id = f"{scan_id}-verify"
+    try:
+        await session_manager.cleanup(verify_id)
+        await asyncio.to_thread(session_manager.reap_stale_containers, verify_id)
+    except (OSError, RuntimeError):
+        # Docker's own reaping catches a stranded one; never a scan failure.
+        logger.debug("verification sandbox cleanup failed", exc_info=True)
 
 
 def write_submission_export(reports: Any, run_dir: Any) -> dict[str, Any]:

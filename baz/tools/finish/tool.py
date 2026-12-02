@@ -347,6 +347,18 @@ async def finish_scan(
             default=str,
         )
 
+    if parent_id is None:
+        from baz.tools.coverage.tools import get_coverage_entries
+        from baz.tools.finish.depth import depth_gaps, gate
+
+        refusal = gate(inner, get_coverage_entries())
+        if refusal is not None:
+            logger.info("finish_scan refused: %d depth gap(s)", len(refusal["depth_gaps"]))
+            return json.dumps(refusal, ensure_ascii=False, default=str)
+        remaining_gaps = depth_gaps(inner, get_coverage_entries())
+    else:
+        remaining_gaps = []
+
     result = await asyncio.to_thread(
         _do_finish,
         parent_id=parent_id,
@@ -356,6 +368,8 @@ async def finish_scan(
         recommendations=recommendations,
         agent_graph=await coordinator.snapshot() if coordinator is not None else {},
     )
+    if remaining_gaps and result.get("success"):
+        result["depth_gaps_unresolved"] = remaining_gaps
     if (
         result.get("success")
         and result.get("scan_completed")

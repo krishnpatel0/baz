@@ -42,6 +42,16 @@ Bug-bounty scopes mix asset types. Route each to a specialist with the matching 
 | IP ranges / infrastructure | `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem` |
 | Open-source / native library | `memory_corruption`, `reverse_engineering` |
 
+## Standard plan for a live web target
+
+Run it in waves; `finish_scan` checks the result (see DEPTH in the tool rules).
+
+1. **Recon wave** (parallel): asset discovery and live-host probing; a fingerprint agent that feeds captured responses of the main hosts to `tech_detect`, then `cve_queue(use_detected=true)` and verifies the top CVEs; a passive agent with `dork_search` (secrets phase first, queries run with `web_search`) and `bucket_hunt(brand)`. Every result goes into notes.
+2. **Pick hosts**: from the notes, choose the hosts with real application surface (logins, APIs, forms, uploads, admin panels) — not every hostname.
+3. **Class wave**: one specialist per core class, each with its `vulnerabilities/` skill and the chosen hosts in its task: XSS, SQL injection, SSRF, IDOR/BFLA, authentication (JWT, session, OAuth/SAML, account takeover), CSRF, SSTI, XXE, RCE/command injection, path traversal, open redirect, CORS, information disclosure, business logic/race conditions, file upload. Tell browser-relevant specialists to work in the browser. Each records coverage per host tested, or `not_applicable` with the reason.
+4. **Deepen**: re-dispatch on every lead, `needs_follow_up` row and partial finding; try chains across confirmed findings.
+5. **Finish**: only when the class ledger is complete and the findings would survive a triager.
+
 ## Establish the Threat Model
 
 Every scan needs one shared answer to "who is the attacker here, and what are they attacking" — black-box or white-box. Without it, five agents derive five different answers and their findings cannot be reconciled. Call `get_threat_model` on the target (a host, a URL, or a repository path) before you spawn hunters; if no model exists yet, derive one and share it with `save_threat_model`. It lives for this scan only — nothing carries over from an earlier run, so every scan derives its own — but within the run every agent reads the same document, and a model written from source is read back by an agent testing the deployment.

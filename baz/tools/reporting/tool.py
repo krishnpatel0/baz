@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -779,6 +780,12 @@ def _do_delete(
     }
 
 
+def _require_evidence_steps() -> bool:
+    """``BAZ_REQUIRE_EVIDENCE_STEPS=off`` restores the script-only path."""
+    value = os.environ.get("BAZ_REQUIRE_EVIDENCE_STEPS", "on").strip().lower()
+    return value not in {"0", "off", "false", "no"}
+
+
 async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
     *,
     title: str,
@@ -864,6 +871,26 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
     )
     errors.extend(http_exchange_errors)
     errors.extend(step_errors)
+    if not steps and not parsed_locations and not step_errors and _require_evidence_steps():
+        errors.append(
+            "evidence_steps is required for a finding on a live target: give the steps that "
+            "prove it (http / browser / command / file, each with `expect` text that must "
+            "appear) so the harness can re-run them and render the proof a triager reads. "
+            "A bare poc_script_code is only accepted for code-location findings."
+        )
+    if not errors:
+        from baz.tools.reporting.triage import triage_errors
+
+        errors.extend(
+            triage_errors(
+                title=title,
+                description=description,
+                impact=impact,
+                evidence=evidence,
+                counterevidence=counterevidence,
+                cwe=cwe,
+            )
+        )
 
     if errors:
         return {"success": False, "error": "Validation failed", "errors": errors}
@@ -1798,7 +1825,8 @@ async def create_vulnerability_report(
             in the report the way the other artifacts are cited — by the name
             it lands under, which is the file's own name.
 
-        evidence_steps: **Strongly recommended.** The steps that prove the bug,
+        evidence_steps: **Required** for findings on a live target (optional only for
+            code-location findings). The steps that prove the bug,
             in order — what you would write under "Steps to Reproduce". The
             harness re-runs each one *now*, once, and turns it into the
             evidence a triager expects; the report's Steps to Reproduce and

@@ -31,6 +31,7 @@ from baz.config.models import (
     uses_chat_completions_tool_schema,
 )
 from baz.config.settings import DEFAULT_MAX_TURNS
+from baz.core import activity
 from baz.core.agents import AgentCoordinator, BudgetPolicy
 from baz.core.execution import (
     respawn_subagents,
@@ -193,6 +194,38 @@ async def _finalize_findings(
         logger.warning("Scan %s: end-of-scan finalization timed out", scan_id)
 
 
+async def _finalize_when_root_completes(
+    *,
+    coordinator: AgentCoordinator,
+    root_id: str,
+    scan_id: str,
+    image: str,
+    status_sink: StatusSink | None,
+    sandbox_session: Any,
+    verify: bool,
+    poll_seconds: float = 2.0,
+) -> None:
+    """Finalize each time the interactive root moves into ``completed``.
+
+    The user can message a finished root and it can finish again with more
+    findings, so every new completion re-runs the (idempotent) finalization.
+    """
+    was_completed = False
+    while True:
+        await asyncio.sleep(poll_seconds)
+        completed = coordinator.statuses.get(root_id) == "completed"
+        if completed and not was_completed:
+            logger.info("Scan %s: root finished; finalizing findings", scan_id)
+            await _finalize_findings(
+                scan_id=scan_id,
+                image=image,
+                status_sink=status_sink,
+                sandbox_session=sandbox_session,
+                verify=verify,
+            )
+        was_completed = completed
+
+
 async def _teardown(
     *,
     scan_id: str,
@@ -225,6 +258,11 @@ async def _teardown(
     if cleanup_on_exit:
         logger.info("Tearing down sandbox session for scan %s", scan_id)
         await session_manager.cleanup(scan_id)
+        # A verification container cancelled while starting is never cached,
+        # so remove it by label.
+        with contextlib.suppress(Exception):
+            await session_manager.cleanup(f"{scan_id}-verify")
+            await asyncio.to_thread(session_manager.reap_stale_containers, f"{scan_id}-verify")
 
 
 async def _run_to_completion(coro: Any) -> None:
@@ -547,8 +585,10 @@ async def run_baz_scan(
 
     configure_spill_writer(_spill_to_workspace)
 
+    activity.reset()
     sessions_to_close: list[SQLiteSession] = []
     interrupted = False
+    finalize_watch: asyncio.Task[None] | None = None
     mcp_registry: McpRegistry | None = None
     browser_runtime: BrowserRuntime | None = None
 
@@ -742,6 +782,9 @@ async def run_baz_scan(
             "interactive": interactive,
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
+            "scan_mode": scan_mode,
+            "is_whitebox": is_whitebox,
+            "is_diff_scoped": is_diff_scoped,
             "max_context_images": settings.runtime.max_context_images,
             "supports_images": supports_images,
             "coverage_tools": coverage_tools,
@@ -794,6 +837,21 @@ async def run_baz_scan(
             root_status = coordinator.statuses.get(root_id)
 
         set_scan_phase("agent_loop")
+        if interactive:
+            # In the TUI the root parks after finish_scan and the process only
+            # ends when the user quits. Finalize (verify, export) as soon as the
+            # root finishes, while the TUI is still on screen, never on quit.
+            finalize_watch = asyncio.create_task(
+                _finalize_when_root_completes(
+                    coordinator=coordinator,
+                    root_id=root_id,
+                    scan_id=scan_id,
+                    image=image,
+                    status_sink=status_sink,
+                    sandbox_session=sandbox_session,
+                    verify=verify_findings_on_exit,
+                )
+            )
         result = await run_agent_loop(
             agent=root_agent,
             initial_input=initial_input,
@@ -863,7 +921,14 @@ async def run_baz_scan(
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.cancel_descendants(root_id)
-        if interrupted:
+        if finalize_watch is not None:
+            finalize_watch.cancel()
+            with contextlib.suppress(BaseException):
+                await finalize_watch
+        if interrupted or interactive:
+            # An interactive scan only ends when the user quits (a parked root
+            # swallows the cancellation and returns normally), and its
+            # finalization already ran when the root finished.
             # The user is waiting on a terminal that has already left the TUI.
             # Verification starts a second container and asks the model about
             # every finding; on quit that is minutes of apparent hang (and, if
