@@ -12,6 +12,7 @@ from agents.tool_context import ToolContext
 from baz.knowledge import store
 from baz.knowledge.builder import build, select_for_writeups, split_sections
 from baz.knowledge.classes import classify_report, payload_dirs, report_patterns
+from baz.knowledge.redact import redact
 from baz.tools.knowledge import (
     get_disclosed_report,
     search_disclosed_reports,
@@ -160,3 +161,31 @@ def test_tools_explain_when_library_missing(
     assert _invoke(search_disclosed_reports, {"query": "xss"}) == store.NOT_BUILT
     assert _invoke(search_payload_reference, {"query": "xss"}) == store.NOT_BUILT
     assert not (tmp_path / "missing").exists()
+
+
+def test_bundled_library_used_when_none_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BAZ_KNOWLEDGE_DIR", raising=False)
+    monkeypatch.setattr(store.Path, "home", lambda: tmp_path)
+    assert store.db_path() == store.BUNDLED_DB
+    built = tmp_path / ".baz" / "knowledge" / "knowledge.db"
+    built.parent.mkdir(parents=True)
+    built.write_bytes(b"")
+    assert store.db_path() == built
+
+
+def test_redact_removes_credentials_but_keeps_prose() -> None:
+    text = (
+        "Found " + "waka" + "_00000000-1111-2222-3333-444444444444 and AKIAIOSFODNN7EXAMPLE; "
+        "sent Authorization: Bearer abcdefghijklmnopqrstuvwxyz123 with "
+        "curl -u admin:hunter22 and token ca84774a88598f639b174d498c219163e04adbb2. "
+        "The password reset endpoint /api/v1/password_reset_confirmation was vulnerable."
+    )
+    out, count = redact(text)
+    assert count == 5
+    for secret in ("waka_", "AKIA", "abcdefghijklmnop", "hunter22", "ca84774a"):
+        assert secret not in out
+    assert "/api/v1/password_reset_confirmation" in out
+    example_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk"
+    assert redact(example_jwt, generic=False) == (example_jwt, 0)

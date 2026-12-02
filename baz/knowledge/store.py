@@ -52,8 +52,23 @@ def library_dir() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / ".baz" / "knowledge"
 
 
-def db_path() -> Path:
+BUNDLED_DB = Path(__file__).resolve().parent / "data" / "knowledge.db"
+
+
+def built_db_path() -> Path:
+    """Where ``baz knowledge build`` writes the library."""
     return library_dir() / "knowledge.db"
+
+
+def db_path() -> Path:
+    """The library searches read: a locally built one, else the bundled copy.
+
+    An explicit ``BAZ_KNOWLEDGE_DIR`` is honoured exactly, with no fallback.
+    """
+    built = built_db_path()
+    if built.is_file() or os.environ.get("BAZ_KNOWLEDGE_DIR"):
+        return built
+    return BUNDLED_DB
 
 
 def connect(path: Path | None = None, *, create: bool = False) -> sqlite3.Connection | None:

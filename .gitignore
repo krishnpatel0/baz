@@ -82,6 +82,7 @@ agent_runs/
 *.log
 *.sqlite
 *.db
+!baz/knowledge/data/knowledge.db
 .directory
 *.bak
 *.tmp

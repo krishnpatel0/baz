@@ -28,7 +28,8 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from baz.knowledge.classes import classify_payload_dir, classify_report
-from baz.knowledge.store import connect, db_path, library_dir
+from baz.knowledge.redact import redact
+from baz.knowledge.store import built_db_path, connect, library_dir
 
 
 if TYPE_CHECKING:
@@ -281,21 +282,25 @@ def build(
 
     payload_root = payloads_dir or sync_payloads(log)
 
-    target = db_path()
+    target = built_db_path()
     staging = target.with_suffix(".building")
     staging.unlink(missing_ok=True)
     conn = connect(staging, create=True)
     assert conn is not None
+    redacted = 0
     with conn:
         for row in rows:
             extra = writeups.get(row["id"], {})
+            title, n_title = redact(extra.get("title") or row["title"])
+            writeup, n_writeup = redact(extra.get("writeup") or "")
+            redacted += n_title + n_writeup
             conn.execute(
                 "INSERT OR REPLACE INTO reports (id, title, program, vuln_type, baz_class, "
                 "severity, upvotes, bounty, asset, url, disclosed_at, writeup) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     row["id"],
-                    extra.get("title") or row["title"],
+                    title,
                     row["program"],
                     row["vuln_type"],
                     classify_report(row["vuln_type"], row["title"]),
@@ -305,12 +310,15 @@ def build(
                     extra.get("asset") or "",
                     f"https://hackerone.com/reports/{row['id']}",
                     extra.get("disclosed_at") or "",
-                    extra.get("writeup") or "",
+                    writeup,
                 ),
             )
         conn.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')")
         sections = 0
-        for topic, baz_class, file, heading, body in payload_sections(payload_root):
+        for topic, baz_class, file, heading, raw_body in payload_sections(payload_root):
+            # Payload examples keep illustrative tokens; real provider formats go.
+            body, n_body = redact(raw_body, generic=False)
+            redacted += n_body
             conn.execute(
                 "INSERT INTO payload_sections (topic, baz_class, file, heading, body) "
                 "VALUES (?,?,?,?,?)",
@@ -324,6 +332,11 @@ def build(
         )
     conn.close()
     staging.replace(target)
-    result = {"reports": len(rows), "writeups": len(writeups), "payload_sections": sections}
+    result = {
+        "reports": len(rows),
+        "writeups": len(writeups),
+        "payload_sections": sections,
+        "redacted_secrets": redacted,
+    }
     log(f"built {target}: {result}")
     return result
