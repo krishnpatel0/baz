@@ -462,9 +462,22 @@ CODE ANALYSIS:
 - trivy fs - Filesystem vulnerability/misconfiguration/license/secret scanning
 
 SPECIALIZED TOOLS:
-- jwt_tool - JWT token manipulation
-- wafw00f - WAF detection
-- interactsh-client - OOB interaction testing
+- jwt_tool - JWT token manipulation; john - offline cracking (JWT HS256, hashes)
+- wafw00f - WAF detection; interactsh-client - OOB interaction testing
+- dalfox (XSS), commix (command injection), smuggler (request smuggling), ysoserial / phpggc (deserialization), grpcurl (gRPC), dnsx (DNS), gau / waybackurls (archives), feroxbuster / gobuster, nikto, whatweb, sslyze, hydra
+
+MOBILE / REVERSING / FIRMWARE / NATIVE:
+- apktool, jadx, adb, frida, objection, apkleaks (mobile; dynamic work needs an operator-provided device/emulator)
+- radare2, gdb, strace, ltrace, binwalk, upx, qemu-user-static, afl++, clang (reversing, firmware, fuzzing)
+
+WEB3:
+- forge, cast, anvil, chisel (Foundry mainnet-fork PoCs), slither, solc-select
+
+INFRASTRUCTURE / POST-EXPLOITATION:
+- redis-cli, smbclient, nxc (netexec), impacket, snmpwalk, showmount, rsync, mosquitto_sub, swaks, mysql, psql, ldapsearch, socat, tcpdump, proxychains4
+- /opt/privesc: linpeas.sh, pspy64, deepce.sh, cdk, winPEAS, PrivescCheck.ps1 — for uploading to targets only where the program allows privilege escalation
+
+Full map of tools by task: load_skill `sandbox_toolbox`.
 
 PROXY & INTERCEPTION:
 - Caido CLI - Modern web proxy (already running). Use the proxy tools
@@ -495,7 +508,8 @@ PROGRAMMING:
 Directories:
 - /workspace - where you should work.
 - /home/pentester/tools - Additional tool scripts
-- /home/pentester/tools/wordlists - Currently empty, but you should download wordlists here when you need.
+- /opt/wordlists - task-named lists: discovery/{short,medium,files,words,large,common,quickhits,api,api-endpoints,graphql,backup,spring-boot,wp-plugins,extensions}.txt, params/all.txt, dns/{small,medium,large}.txt, passwords/{top1000,top10k,jwt-secrets}.txt, usernames/top100.txt, fuzz/ (all SecLists fuzzing lists)
+- /usr/share/seclists - curated SecLists subset at the usual paths (README-baz.txt says how to fetch the rest)
 
 Default user: pentester (sudo available)
 </environment>

@@ -53,11 +53,7 @@ from baz.core.inputs import (
 )
 from baz.core.paths import run_dir_for, runtime_state_dir
 from baz.core.sessions import open_agent_session
-from baz.evidence.run_verify import (
-    adjudicate_severities,
-    run_verification_pass,
-    write_submission_export,
-)
+from baz.evidence.run_verify import run_verification_pass, write_submission_export
 from baz.report.state import get_global_report_state
 from baz.runtime import session_manager
 from baz.telemetry import set_scan_phase
@@ -140,7 +136,7 @@ def _record_mcp_connections(connection_names: list[str]) -> None:
 
 
 FINALIZE_TIMEOUT_SECONDS = 600.0
-"""Upper bound on end-of-scan verification, backfill and severity adjudication."""
+"""Upper bound on end-of-scan verification, backfill and submission export."""
 
 
 async def _finalize_findings(
@@ -151,7 +147,7 @@ async def _finalize_findings(
     sandbox_session: Any,
     verify: bool,
 ) -> None:
-    """Re-prove, backfill and re-rate findings once a scan has finished.
+    """Re-prove, backfill and export findings once a scan has finished.
 
     Bounded by :data:`FINALIZE_TIMEOUT_SECONDS` so a hung verifier container or
     model call cannot hold the scan open indefinitely.
@@ -184,14 +180,12 @@ async def _finalize_findings(
                 if enriched:
                     logger.info("Backfilled evidence for %d finding(s)", enriched)
                     write_vulnerabilities(state.get_run_dir(), reports, set())
-        # Severity after verification and before export, so both carry the
-        # rating the program will see.
+        # Platform-shaped submission export, written after verification so it
+        # carries the verified findings.
         with contextlib.suppress(Exception):
             state = get_global_report_state()
             if state is not None:
-                reports = state.get_existing_vulnerabilities()
-                await adjudicate_severities(reports)
-                write_submission_export(reports, state.get_run_dir())
+                write_submission_export(state.get_existing_vulnerabilities(), state.get_run_dir())
 
     try:
         await asyncio.wait_for(finalize(), FINALIZE_TIMEOUT_SECONDS)

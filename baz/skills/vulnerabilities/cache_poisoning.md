@@ -124,7 +124,7 @@ curl -s https://target/page | grep -c evil.tld     # >0 on a second fetch = cach
 - Prefer a poison payload that is obviously yours (`BAZ-<token>` in a comment)
   so operators can identify and purge.
 - Cache deception reads *other users'* data. Save the smallest sample and treat
-  it as sensitive data exposure — the adjudicator rates it accordingly.
+  it as sensitive data exposure, and rate it as such.
 - Never poison with content that would harm users (malware, defacement). Proof
   is a benign marker.
 

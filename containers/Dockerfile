@@ -22,6 +22,14 @@ RUN mkdir -p /out/bin && \
     go install -v github.com/jaeles-project/gospider@latest && \
     go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest && \
     go install -v golang.org/x/vuln/cmd/govulncheck@latest
+# DNS resolution at scale (recon), gRPC client (protocols/grpc).
+RUN go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest && \
+    go install -v github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
+# pspy is uploaded to targets during privilege-escalation work, never run here;
+# built static so it runs on any Linux target.
+RUN mkdir -p /out/privesc && \
+    git clone --depth 1 https://github.com/DominicBreuker/pspy.git /tmp/pspy && \
+    cd /tmp/pspy && go build -o /out/privesc/pspy64 . || echo "WARNING: pspy not built"
 
 RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
     cd /tmp/katana && \
@@ -32,16 +40,121 @@ RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/kata
 RUN GOBIN=/out/gitleaks go install -v -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
 
 # ---------------------------------------------------------------------------
+# Wordlist stage: full SecLists is 1.85 GB; ship a curated subset at the SAME
+# paths under /usr/share/seclists (agents and models type those paths from
+# habit), never the whole package. Missing files fail the build loudly: the
+# previous curated copy used `|| true` and silently shipped empty folders.
+# ---------------------------------------------------------------------------
+FROM kalilinux/kali-rolling:latest AS wordlists
+RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
+    apt-get install -y --no-install-recommends seclists
+RUN set -eu; \
+    S=/usr/share/seclists; O=/out/seclists; mkdir -p "$O"; cd "$S"; \
+    keep() { for p in "$@"; do \
+        if [ -e "$p" ]; then cp -a --parents "$p" "$O/"; else echo "$p" >> /out/MISSING; fi; \
+    done; }; \
+    keep Discovery/Web-Content/raft-small-directories.txt Discovery/Web-Content/raft-small-files.txt \
+         Discovery/Web-Content/raft-small-words.txt Discovery/Web-Content/raft-medium-directories.txt \
+         Discovery/Web-Content/raft-medium-directories-lowercase.txt Discovery/Web-Content/raft-medium-files.txt \
+         Discovery/Web-Content/raft-medium-words.txt Discovery/Web-Content/raft-medium-extensions.txt \
+         Discovery/Web-Content/common.txt Discovery/Web-Content/quickhits.txt Discovery/Web-Content/big.txt \
+         Discovery/Web-Content/DirBuster-2007_directory-list-2.3-medium.txt Discovery/Web-Content/combined_directories.txt \
+         Discovery/Web-Content/burp-parameter-names.txt Discovery/Web-Content/BurpSuite-ParamMiner \
+         Discovery/Web-Content/graphql.txt Discovery/Web-Content/api Discovery/Web-Content/common-api-endpoints-mazen160.txt \
+         Discovery/Web-Content/Common-DB-Backups.txt Discovery/Web-Content/web-extensions.txt \
+         Discovery/Web-Content/Web-Servers Discovery/Web-Content/Programming-Language-Specific \
+         Discovery/Web-Content/hashicorp-consul-api.txt Discovery/Web-Content/hashicorp-vault.txt \
+         Discovery/Web-Content/mcp-server.txt Discovery/Web-Content/oauth-oidc-scopes.txt \
+         Discovery/Web-Content/LinuxFileList.txt Discovery/Web-Content/UnixDotfiles.fuzz.txt \
+         Discovery/Web-Content/JavaScript-Miners.txt Discovery/Web-Content/Logins.fuzz.txt \
+         Discovery/Web-Content/default-web-root-directory-linux.txt Discovery/Web-Content/default-web-root-directory-windows.txt \
+         Discovery/DNS/subdomains-top1million-5000.txt Discovery/DNS/subdomains-top1million-20000.txt \
+         Discovery/DNS/subdomains-top1million-110000.txt Discovery/DNS/bitquark-subdomains-top100000.txt \
+         Discovery/DNS/namelist.txt Discovery/DNS/deepmagic.com-prefixes-top500.txt Discovery/DNS/tlds.txt \
+         Discovery/DNS/services-names.txt Discovery/Infrastructure Discovery/SNMP Discovery/Variables \
+         Passwords/Common-Credentials/Pwdb_top-1000.txt Passwords/Common-Credentials/Pwdb_top-10000.txt \
+         Passwords/Common-Credentials/10k-most-common.txt Passwords/Common-Credentials/darkweb2017_top-10000.txt \
+         Passwords/Default-Credentials Passwords/scraped-JWT-secrets.txt \
+         Usernames/top-usernames-shortlist.txt Usernames/cirt-default-usernames.txt Usernames/Names \
+         Payloads/File-Names Payloads/Zip-Traversal Payloads/Images Payloads/Anti-Virus \
+         Web-Shells Pattern-Matching README.md; \
+    # every CMS list under 2 MB (wp-plugins, wp-themes, drupal, joomla, ...)
+    find Discovery/Web-Content/CMS -maxdepth 1 -type f -size -2M -exec cp -a --parents {} "$O/" \; ; \
+    # all fuzzing lists except the 363 MB User-Agents corpus
+    find Fuzzing -path Fuzzing/User-Agents -prune -o -type f -print | while read -r f; do cp -a --parents "$f" "$O/"; done; \
+    printf '%s\n' "Curated SecLists subset shipped by the Baz sandbox (full set: 1.85 GB)." \
+        "Need something missing? git clone --depth 1 https://github.com/danielmiessler/SecLists /tmp/SecLists" \
+        > "$O/README-baz.txt"; \
+    if [ -s /out/MISSING ]; then echo "SecLists paths moved upstream; update the Dockerfile:"; cat /out/MISSING; exit 1; fi; \
+    du -sh "$O"
+
+# ---------------------------------------------------------------------------
+# Caido stage: install the PINNED Caido CLI (containers/caido.version), verified
+# against Caido's published SHA-512. The binary comes from containers/vendor/,
+# filled on the host by `bash scripts/fetch-caido.sh`, because the build network
+# often cannot reach caido.download. If it is absent the stage tries the pinned
+# URL once more; if that fails too the build stops: an image without Caido
+# captures no traffic, so it must never ship silently.
+# A separate stage, so the 43 MB archive never lands in a runtime layer.
+# ---------------------------------------------------------------------------
+FROM kalilinux/kali-rolling:latest AS caido
+RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl openssl && \
+    rm -rf /var/lib/apt/lists/*
+COPY containers/caido.version /tmp/caido.version
+COPY containers/vendor/ /tmp/vendor/
+RUN set -eu; . /tmp/caido.version; \
+    case "$(uname -m)" in \
+        x86_64) arch=x86_64; expected="$CAIDO_SHA512_X86_64" ;; \
+        aarch64|arm64) arch=aarch64; expected="$CAIDO_SHA512_AARCH64" ;; \
+        *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    name="caido-cli-v${CAIDO_VERSION}-linux-${arch}.tar.gz"; \
+    src="/tmp/vendor/$name"; \
+    if [ ! -s "$src" ]; then \
+        echo "containers/vendor/$name not found; trying caido.download"; \
+        curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$src" \
+            "https://caido.download/releases/v${CAIDO_VERSION}/$name" || rm -f "$src"; \
+    fi; \
+    if [ ! -s "$src" ]; then \
+        echo "ERROR: Caido CLI v${CAIDO_VERSION} is not available to the build." >&2; \
+        echo "       Run on the host, from the repo root:  bash scripts/fetch-caido.sh" >&2; \
+        exit 1; \
+    fi; \
+    actual=$(openssl dgst -sha512 -binary "$src" | base64 -w0); \
+    if [ "$actual" != "$expected" ]; then \
+        echo "ERROR: SHA-512 mismatch for $name (got $actual)" >&2; exit 1; \
+    fi; \
+    mkdir -p /out && tar -xzf "$src" -C /out && chmod 0755 /out/caido-cli; \
+    /out/caido-cli --version | grep -F "$CAIDO_VERSION"
+
+# ---------------------------------------------------------------------------
 # Runtime stage
 # ---------------------------------------------------------------------------
 FROM kalilinux/kali-rolling:latest
 
 LABEL description="AI Agent Penetration Testing Environment with Comprehensive Automated Tools"
 
+# Never write docs, man pages or non-English locales. Deleting them in a later
+# layer (as this file used to) does not shrink the image — the bytes stay in
+# the layer that installed them. Excluding them at install time does.
+# man1 must still exist as a directory: JRE postinst creates alternatives there.
+RUN printf '%s\n' \
+        'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*/copyright' \
+        'path-exclude=/usr/share/man/*' 'path-exclude=/usr/share/info/*' \
+        'path-exclude=/usr/share/locale/*' 'path-include=/usr/share/locale/en*' \
+        'path-include=/usr/share/locale/locale.alias' \
+        > /etc/dpkg/dpkg.cfg.d/01-baz-nodoc && \
+    mkdir -p /usr/share/man/man1
+
+# pip/uv/pipx caches were baked into layers (387 MB of ~/.cache/uv); never keep them.
+ENV PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+
 RUN apt-get update && \
     apt-get install -y kali-archive-keyring sudo && \
     apt-get update && \
-    apt-get upgrade -y
+    apt-get upgrade -y && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -s /bin/bash pentester && \
     usermod -aG sudo pentester && \
@@ -58,6 +171,8 @@ RUN apt-get update && \
     software-properties-common \
     gcc libc6-dev \
     python3 python3-pip python3-venv python3-setuptools \
+    # headers: badsecrets pulls yara-python, a C extension built at install
+    python3-dev \
     net-tools dnsutils whois \
     file xxd \
     jq parallel ripgrep grep psmisc \
@@ -68,19 +183,26 @@ RUN apt-get update && \
     nodejs npm pipx \
     golang-go \
     libcap2-bin \
-    gdb \
+    gdb strace ltrace \
     libnss3-tools \
     chromium fonts-liberation fonts-noto-core fonts-noto-cjk \
     feroxbuster \
     gobuster \
     hydra \
-    hashcat \
+    john \
     whatweb \
     nikto \
     sslyze \
     nbtscan \
     massdns \
-    seclists
+    wapiti \
+    # runtime for phpggc (it shipped without php and could not run)
+    php-cli \
+    # network plumbing for proofs and tunnels
+    socat tcpdump proxychains4 p7zip-full \
+    # database and directory clients for proving reach (post_exploitation)
+    default-mysql-client postgresql-client ldap-utils \
+    && rm -rf /var/lib/apt/lists/*
 
 
 RUN setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip $(which nmap)
@@ -120,7 +242,8 @@ RUN nuclei -update-templates
 RUN pipx install arjun && \
     pipx install dirsearch && \
     pipx inject dirsearch 'setuptools<81' && \
-    pipx install wafw00f
+    pipx install wafw00f && \
+    rm -rf /home/pentester/.cache
 
 ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global
 RUN mkdir -p /home/pentester/.npm-global
@@ -230,8 +353,6 @@ RUN set -eux; \
     rm -f /tmp/trivy /tmp/trivy.tgz; \
     trivy --version
 
-RUN apt-get install -y wapiti
-
 # CVE-2026-111497: out-of-bounds write in the brotli decoder, fixed in brotli
 # 1.2.1 / Debian 1.2.0-4.1. kali-rolling still ships 1.2.0-4, and node, curl and
 # python3 in this image all load the shared libbrotlidec, so every HTTP client here
@@ -285,27 +406,18 @@ RUN chmod -R a+rX /opt/opengrep-rules/baz
 
 USER pentester
 
-RUN pipx install bandit
+RUN pipx install bandit && rm -rf /home/pentester/.cache
 
-RUN npm install -g jshint
+RUN npm install -g jshint && npm cache clean --force
 
 USER root
+# opengrep is the maintained semgrep fork with the same CLI; one engine, two names
+# (semgrep itself used to be installed too: 373 MB for a duplicate).
+RUN ln -sf /usr/local/bin/opengrep /usr/local/bin/semgrep
 
-RUN apt-get autoremove -y && \
-    apt-get autoclean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* && \
-    # Purge non-English locales (~160MB)
-    find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
-        ! -name 'en' ! -name 'en_US' ! -name 'C' -exec rm -rf {} + && \
-    # Remove package documentation and man pages not needed at runtime (~95MB).
-    # Keep the man1 DIRECTORY itself: deleting it makes every later package
-    # whose maintainer script creates a man-page alternative fail in
-    # update-alternatives with "cannot create symbolic link
-    # /usr/share/man/man1/<name>.1.gz.dpkg-tmp: No such file or directory".
-    # That is exactly how the ysoserial JRE install died. Empty directories
-    # cost nothing; a missing one breaks dpkg.
-    rm -rf /usr/share/doc/* /usr/share/doc-base/* /usr/share/man/* && \
-    mkdir -p /usr/share/man/man1
+# Docs, man pages and locales are excluded at install time (dpkg.cfg.d above),
+# so there is nothing to purge here; deleting files in a later layer never
+# shrank the image anyway.
 
 ENV PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
@@ -398,38 +510,62 @@ RUN set -eux; \
             > /usr/local/bin/commix; \
         chmod +x /usr/local/bin/commix; \
     fi; \
-    # JWT key confusion: jwt_tool is already present; this adds the
-    # key-confusion path it does not cover
-    pipx install jwtxploiter 2>/dev/null || echo "jwtxploiter unavailable, skipping"
+    # x8: hidden-parameter discovery (reconnaissance/parameter_discovery);
+    # Rust release binary, so fetched rather than built.
+    if curl -fsSL --retry 3 -o /tmp/x8.tgz \
+         "https://github.com/Sh1Yo/x8/releases/latest/download/x86_64-linux-x8.gz"; then \
+        gunzip -c /tmp/x8.tgz > /usr/local/bin/x8 2>/dev/null || tar -xzf /tmp/x8.tgz -C /usr/local/bin x8; \
+        chmod +x /usr/local/bin/x8; rm -f /tmp/x8.tgz; x8 --version || echo "WARNING: x8 not runnable"; \
+    else echo "WARNING: x8 not downloaded"; fi; \
+    rm -rf /var/lib/apt/lists/* /root/.cache
 ENV PATH="/root/go/bin:/opt/phpggc:$PATH"
 USER pentester
 
 # --- wordlists --------------------------------------------------------------
-# ffuf is close to useless without a list, and every scan that needed one was
-# downloading it first. Curated subsets, not full SecLists (1.5 GB).
+# Curated SecLists subset (built in the `wordlists` stage) at its normal path,
+# plus short task-named links under /opt/wordlists that skills reference.
+# Every link is verified: a dangling one fails the build.
 USER root
-RUN set -eux; \
-    mkdir -p /opt/wordlists/discovery /opt/wordlists/params \
-             /opt/wordlists/fuzz /opt/wordlists/passwords /opt/wordlists/usernames; \
-    SECLISTS=/usr/share/seclists; \
-    [ -d "$SECLISTS" ] || SECLISTS=/usr/share/seclists-main; \
-    [ -d "$SECLISTS" ] || SECLISTS=/opt/seclists; \
-    cp "$SECLISTS/Discovery/Web-Content/raft-medium-directories.txt" /opt/wordlists/discovery/medium.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Discovery/Web-Content/raft-small-directories.txt" /opt/wordlists/discovery/short.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Discovery/Web-Content/common.txt" /opt/wordlists/discovery/common.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Discovery/Web-Content/api/objects.txt" /opt/wordlists/discovery/api.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Discovery/Web-Content/backup-files.txt" /opt/wordlists/discovery/backup.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Discovery/Web-Content/quickhits.txt" /opt/wordlists/discovery/quickhits.txt 2>/dev/null || true; \
-    find "$SECLISTS/Fuzzing" -maxdepth 1 -name '*.txt' -exec cp {} /opt/wordlists/fuzz/ \; 2>/dev/null || true; \
-    cp "$SECLISTS/Passwords/Common-Credentials/10-million-password-list-top-1000.txt" /opt/wordlists/passwords/top1000.txt 2>/dev/null || true; \
-    cp "$SECLISTS/Usernames/top-usernames-shortlist.txt" /opt/wordlists/usernames/top100.txt 2>/dev/null || true; \
-    # ffuf/dirsearch/gobuster all default to looking here
+COPY --from=wordlists /out/seclists/ /usr/share/seclists/
+RUN set -eu; \
+    S=/usr/share/seclists; W=/opt/wordlists; \
+    mkdir -p $W/discovery $W/params $W/dns $W/passwords $W/usernames; \
+    link() { ln -sfn "$S/$1" "$W/$2"; }; \
+    link Discovery/Web-Content/raft-small-directories.txt   discovery/short.txt; \
+    link Discovery/Web-Content/raft-medium-directories.txt  discovery/medium.txt; \
+    link Discovery/Web-Content/raft-medium-files.txt        discovery/files.txt; \
+    link Discovery/Web-Content/raft-medium-words.txt        discovery/words.txt; \
+    link Discovery/Web-Content/DirBuster-2007_directory-list-2.3-medium.txt discovery/large.txt; \
+    link Discovery/Web-Content/common.txt                   discovery/common.txt; \
+    link Discovery/Web-Content/quickhits.txt                discovery/quickhits.txt; \
+    link Discovery/Web-Content/api/objects.txt              discovery/api.txt; \
+    link Discovery/Web-Content/common-api-endpoints-mazen160.txt discovery/api-endpoints.txt; \
+    link Discovery/Web-Content/graphql.txt                  discovery/graphql.txt; \
+    link Discovery/Web-Content/Common-DB-Backups.txt        discovery/backup.txt; \
+    link Discovery/Web-Content/Programming-Language-Specific/Java-Spring-Boot.txt discovery/spring-boot.txt; \
+    link Discovery/Web-Content/CMS/wp-plugins.fuzz.txt      discovery/wp-plugins.txt; \
+    link Discovery/Web-Content/CMS/wp-themes.fuzz.txt       discovery/wp-themes.txt; \
+    link Discovery/Web-Content/web-extensions.txt           discovery/extensions.txt; \
+    link Discovery/Web-Content/burp-parameter-names.txt     params/all.txt; \
+    link Fuzzing/LDAP-active-directory-attributes.txt       params/ldap.txt; \
+    link Discovery/DNS/subdomains-top1million-5000.txt      dns/small.txt; \
+    link Discovery/DNS/subdomains-top1million-20000.txt     dns/medium.txt; \
+    link Discovery/DNS/subdomains-top1million-110000.txt    dns/large.txt; \
+    link Passwords/Common-Credentials/Pwdb_top-1000.txt     passwords/top1000.txt; \
+    link Passwords/Common-Credentials/Pwdb_top-10000.txt    passwords/top10k.txt; \
+    link Passwords/Default-Credentials                      passwords/default-credentials; \
+    link Passwords/scraped-JWT-secrets.txt                  passwords/jwt-secrets.txt; \
+    link Usernames/top-usernames-shortlist.txt              usernames/top100.txt; \
+    link Fuzzing                                            fuzz; \
+    # ffuf/dirsearch/gobuster defaults
     mkdir -p /home/pentester/tools/wordlists; \
-    ln -sfn /opt/wordlists/discovery/medium.txt /home/pentester/tools/wordlists/dirs.txt; \
-    ln -sfn /opt/wordlists/discovery/common.txt /home/pentester/tools/wordlists/common.txt; \
-    ln -sfn /opt/wordlists/fuzz /home/pentester/tools/wordlists/fuzz; \
-    chown -R pentester:pentester /opt/wordlists /home/pentester/tools/wordlists; \
-    du -sh /opt/wordlists
+    ln -sfn $W/discovery/medium.txt /home/pentester/tools/wordlists/dirs.txt; \
+    ln -sfn $W/discovery/common.txt /home/pentester/tools/wordlists/common.txt; \
+    ln -sfn $W/fuzz /home/pentester/tools/wordlists/fuzz; \
+    bad=$(find -L $W /home/pentester/tools/wordlists -type l); \
+    if [ -n "$bad" ]; then echo "dangling wordlist links:"; echo "$bad"; exit 1; fi; \
+    chown -R pentester:pentester $W /home/pentester/tools/wordlists; \
+    du -shL $W /usr/share/seclists
 USER pentester
 
 RUN echo 'export WORDLISTS=/opt/wordlists' >> /home/pentester/.bashrc && \
@@ -437,46 +573,10 @@ RUN echo 'export WORDLISTS=/opt/wordlists' >> /home/pentester/.bashrc && \
 
 WORKDIR /app
 
-ARG CAIDO_VERSION=
-
-# Resolve the Caido CLI version from their API rather than pinning one.
-#
-# A pinned version goes stale: 0.56.0 was delisted and every build failed with a
-# 404 that looked like a network fault. The API is authoritative and current, so
-# the build tracks upstream instead of breaking on their release cadence. Pin by
-# passing --build-arg CAIDO_VERSION=x.y.z when reproducibility matters.
-RUN set -eux; \
-    ARCH=$(uname -m); \
-    if [ "$ARCH" = "x86_64" ]; then CAIDO_ARCH="x86_64"; \
-    elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then CAIDO_ARCH="aarch64"; \
-    else echo "Unsupported architecture: $ARCH" && exit 1; fi; \
-    version="${CAIDO_VERSION}"; \
-    if [ -z "$version" ]; then \
-        version=$(curl -fsSL --retry 3 --connect-timeout 20 https://api.caido.io/releases/latest \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])'); \
-    fi; \
-    echo "installing caido-cli v${version} for ${CAIDO_ARCH}"; \
-    url="https://caido.download/releases/v${version}/caido-cli-v${version}-linux-${CAIDO_ARCH}.tar.gz"; \
-    for attempt in 1 2 3 4 5; do \
-        if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 -o caido-cli.tar.gz "$url"; then break; fi; \
-        echo "attempt $attempt failed"; sleep 5; \
-    done; \
-    # Non-fatal on purpose. caido.download is unreachable from this build
-    # network on some hosts (curl: client returned ERROR on write, at the
-    # header stage, immediately) while downloading fine from a running
-    # container. The proxy is only needed at scan time, and the entrypoint
-    # installs the CLI on first use when it is missing — so a build network
-    # that cannot reach the CDN must not block the rest of the image.
-    if [ -s caido-cli.tar.gz ]; then \
-        tar -xzf caido-cli.tar.gz && \
-        chmod +x caido-cli && \
-        rm caido-cli.tar.gz && \
-        mv caido-cli /usr/local/bin/ && \
-        echo "caido-cli installed to /usr/local/bin/caido-cli"; \
-    else \
-        echo "WARNING: caido-cli not installed (caido.download unreachable from the build network);"; \
-        echo "         the entrypoint will install it on first use"; \
-    fi
+# Caido CLI: pinned version, installed from the verified copy built in the
+# `caido` stage. See containers/caido.version and scripts/fetch-caido.sh.
+COPY --from=caido /out/caido-cli /usr/local/bin/caido-cli
+COPY containers/caido.version /opt/baz/caido.version
 
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
@@ -492,6 +592,15 @@ RUN python3 -m venv /app/.venv && \
     /app/.venv/bin/pip install --no-cache-dir caido-sdk-client && \
     /app/.venv/bin/pip install --no-cache-dir \
         requests httpx beautifulsoup4 lxml pyjwt cryptography && \
+    # libraries the skills' PoC snippets import: websockets (protocols/websocket),
+    # pycryptodome (frameworks/laravel cookie decrypt), mmh3 (favicon hash,
+    # origin discovery), signxml (protocols/saml), blackboxprotobuf (protocols/grpc),
+    # badsecrets (frameworks/aspnet), h2 (HTTP/2 races), dnspython
+    # Installed one by one and non-fatally: one package needing a C build
+    # (yara-python, pulled by a dependency) must not take the image down.
+    for mod in websockets pycryptodome mmh3 signxml blackboxprotobuf badsecrets h2 dnspython; do \
+        /app/.venv/bin/pip install --no-cache-dir "$mod" || echo "WARNING: $mod not installed"; \
+    done && \
     /app/.venv/bin/pip install --no-cache-dir -r /home/pentester/tools/jwt_tool/requirements.txt && \
     printf '%s\n' \
         '#!/bin/bash' \
@@ -509,6 +618,52 @@ ENV PYTHONPATH=/opt/baz-python
 # Caido SDK) instead of the externally-managed system interpreter.
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.profile
+
+# --- non-web surfaces ---------------------------------------------------------
+# Tools the mobile/, host/, web3/, exploitation/ and technologies/ skills name.
+# Each install is non-fatal and reports itself: a missing package must never
+# break the image, and must never be silently absent either.
+USER root
+RUN set -eux; \
+    apt-get update; \
+    for pkg in \
+        apktool jadx adb \
+        radare2 binwalk upx-ucl squashfs-tools qemu-user-static \
+        afl++ clang lld \
+        redis-tools smbclient snmp nfs-common rsync mosquitto-clients swaks \
+        netexec python3-impacket; do \
+        apt-get install -y --no-install-recommends "$pkg" || echo "WARNING: $pkg not installed"; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+
+# Privilege-escalation helpers are uploaded to targets (host/* skills), never run
+# here. Kept in one place so agents find them: /opt/privesc.
+COPY --from=gobuilder /out/privesc/ /opt/privesc/
+RUN set -eu; cd /opt/privesc; \
+    get() { curl -fsSL --retry 3 -o "$1" "$2" && echo "ok $1" || { rm -f "$1"; echo "WARNING: $1 not downloaded"; }; }; \
+    get linpeas.sh       https://github.com/peass-ng/PEASS-ng/releases/latest/download/linpeas.sh; \
+    get winPEASx64.exe   https://github.com/peass-ng/PEASS-ng/releases/latest/download/winPEASx64.exe; \
+    get winPEAS.bat      https://github.com/peass-ng/PEASS-ng/releases/latest/download/winPEAS.bat; \
+    get deepce.sh        https://raw.githubusercontent.com/stealthcopter/deepce/main/deepce.sh; \
+    get cdk              https://github.com/cdk-team/CDK/releases/latest/download/cdk_linux_amd64; \
+    get PrivescCheck.ps1 https://github.com/itm4n/PrivescCheck/releases/latest/download/PrivescCheck.ps1; \
+    chmod -R a+rX /opt/privesc; chmod a+x /opt/privesc/*.sh /opt/privesc/cdk /opt/privesc/pspy64 2>/dev/null || true; \
+    ls -la /opt/privesc
+
+USER pentester
+# mobile (frida/objection/apkleaks), web3 static analysis (slither, solc-select)
+# jwtxploiter used to be pipx-installed as root (/root/.local), off the agent's PATH.
+RUN for tool in frida-tools objection apkleaks slither-analyzer solc-select jwtxploiter; do \
+        pipx install "$tool" || echo "WARNING: $tool not installed"; \
+    done; \
+    rm -rf /home/pentester/.cache
+# web3 PoCs: Foundry (forge, cast, anvil, chisel) for mainnet-fork tests
+RUN (curl -fsSL https://foundry.paradigm.xyz | bash && /home/pentester/.foundry/bin/foundryup) \
+        || echo "WARNING: foundry not installed"; \
+    rm -rf /home/pentester/.foundry/cache /home/pentester/.cache
+ENV PATH="/home/pentester/.foundry/bin:$PATH"
+RUN echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.bashrc && \
+    echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.profile
 
 USER root
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

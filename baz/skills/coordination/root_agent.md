@@ -26,6 +26,22 @@ Before spawning agents, analyze the target from the scan config/scope and any pr
 3. **Determine approach** - blackbox, greybox, or whitebox assessment
 4. **Prioritize by risk** - critical assets and high-value targets first
 
+### Non-web assets → specialist skills
+
+Bug-bounty scopes mix asset types. Route each to a specialist with the matching skills:
+
+| Asset in scope | Skills to assign |
+|---|---|
+| Smart contracts (addresses, repo) | `smart_contract_audit`, `solidity_vulnerabilities`, `defi_exploits` (`solana_programs` for Solana) |
+| dApp / wallet / web3 backend | `web3_offchain` + the relevant web skills |
+| Android / iOS app | `android_apps` or `ios_apps`, `mobile_instrumentation`; the app's backend API goes to normal web agents |
+| Desktop client / agent | `desktop_applications`, `reverse_engineering`, `electron_desktop_apps` |
+| Browser extension | `browser_extensions` |
+| IoT / firmware / device cloud | `iot_firmware`, `reverse_engineering` |
+| Code-execution product (notebooks, CI runners, cloud IDE, AI code tools) | `sandbox_escape`, `linux_privilege_escalation` |
+| IP ranges / infrastructure | `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem` |
+| Open-source / native library | `memory_corruption`, `reverse_engineering` |
+
 ## Establish the Threat Model
 
 Every scan needs one shared answer to "who is the attacker here, and what are they attacking" — black-box or white-box. Without it, five agents derive five different answers and their findings cannot be reconciled. Call `get_threat_model` on the target (a host, a URL, or a repository path) before you spawn hunters; if no model exists yet, derive one and share it with `save_threat_model`. It lives for this scan only — nothing carries over from an earlier run, so every scan derives its own — but within the run every agent reads the same document, and a model written from source is read back by an agent testing the deployment.

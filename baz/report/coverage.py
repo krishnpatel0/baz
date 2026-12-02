@@ -108,6 +108,7 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     "clickjacking": ("clickjacking", "ui redress", "framing", "frame ancestors"),
     "cors_misconfiguration": ("cors", "cross origin resource sharing", "origin reflection"),
     "dns_rebinding": ("dns rebinding", "rebind"),
+    "dangling_markup": ("dangling markup", "html injection", "css injection", "scriptless"),
     "esi_ssi_injection": (
         "edge side include",
         "esi injection",
@@ -176,6 +177,7 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "weak token",
         "uuid",
     ),
+    "jndi_injection": ("jndi", "log4j", "log4shell", "lookup injection"),
     "llm_prompt_injection": ("prompt injection",),
     "mass_assignment": ("mass assignment", "parameter binding"),
     "mfa_bypass": ("mfa", "2fa", "two factor", "one time password", "otp bypass", "multi factor"),

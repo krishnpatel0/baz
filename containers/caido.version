@@ -1,0 +1,6 @@
+# Pinned Caido CLI release for the sandbox image. Hashes are Caido's own
+# (base64 SHA-512 from https://api.caido.io/releases/latest at the time of pinning).
+# To upgrade: change all three values, then run `bash scripts/fetch-caido.sh`.
+CAIDO_VERSION=0.60.0
+CAIDO_SHA512_X86_64=5EQZboz7RPdjqluIrBrkSroliurvceDod9r5/EigHUQHDYj5pqBEVyAvBa+r3CDeEJ0zRfOonj1rAKvim00lCQ==
+CAIDO_SHA512_AARCH64=DGwNCj52961bZ2EafCsd0Q6aLS7+3bYsR+uO9VJQqTMDeouNFItXCoqowOpv99+eZdWAtk0BA8p8+InoZWIQDw==

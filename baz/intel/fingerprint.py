@@ -3,7 +3,7 @@
 A CVE without a version is a hypothesis. This module turns fingerprint signals
 into a version claim with a *source*, because the source changes how much the
 claim is worth: a version read from a lockfile on the origin beats one scraped
-from a `?ver=` query string, and the adjudicator treats them differently.
+from a `?ver=` query string, and a report should say which one it rests on.
 
 The failure mode this exists for is cached truth: the CDN is still serving
 `jquery-3.4.1.min.js` weeks after the origin was patched. Every source here is

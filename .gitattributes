@@ -21,6 +21,9 @@
 Dockerfile        text eol=lf
 *.dockerfile      text eol=lf
 docker-entrypoint.sh text eol=lf
+# Sourced by shell in the image build and the entrypoint; a CR would break
+# every Caido hash check.
+containers/caido.version text eol=lf
 
 *.py              text eol=lf
 *.jinja           text eol=lf

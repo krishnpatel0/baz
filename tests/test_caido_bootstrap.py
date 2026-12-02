@@ -19,17 +19,19 @@ from baz.runtime.caido_bootstrap import bootstrap_caido
 
 class _FakeExecResult:
     stderr = b""
-    exit_code = 0
 
-    def __init__(self, stdout: str) -> None:
+    def __init__(self, stdout: str, *, exit_code: int = 0) -> None:
         self.stdout = stdout
+        self.exit_code = exit_code
 
     def ok(self) -> bool:
-        return True
+        return self.exit_code == 0
 
 
 class _FakeSession:
-    async def exec(self, *_args: Any, **_kwargs: Any) -> _FakeExecResult:
+    async def exec(self, *args: Any, **_kwargs: Any) -> _FakeExecResult:
+        if args and args[0] == "test":  # no pass-through fallback marker
+            return _FakeExecResult("", exit_code=1)
         return _FakeExecResult('{"data":{"loginAsGuest":{"token":{"accessToken":"t"}}}}')
 
 

@@ -116,6 +116,12 @@ async def bootstrap_caido(
     # imported here rather than at module scope.
     from caido_sdk_client import Client, TokenAuthOptions
 
+    # The entrypoint already replaced an unusable Caido with the pass-through
+    # proxy: fail now instead of retrying guest login for a minute.
+    marker = await session.exec("test", "-e", FALLBACK_MARKER, timeout=10)
+    if marker.ok():
+        raise RuntimeError("Caido is unavailable in this sandbox; the pass-through proxy is in use")
+
     logger.info("Bootstrapping Caido client (host=%s, container=%s)", host_url, container_url)
 
     access_token = await _login_as_guest(session, container_url=container_url)
@@ -136,3 +142,40 @@ async def bootstrap_caido(
         raise
     logger.info("Caido project selected: %s", project.id)
     return client
+
+
+# Path inside the sandbox container, written by the entrypoint or the fallback.
+FALLBACK_MARKER = "/tmp/baz-pass-through"  # noqa: S108
+
+# Mirrors start_pass_through() in containers/docker-entrypoint.sh. Kept as a
+# script so the swap happens inside the container in one exec.
+_FALLBACK_SCRIPT = """
+port_open() {{ (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null; }}
+[ -e {marker} ] && exit 0
+# Marker first: the entrypoint's watchdog must not restart Caido onto this port.
+touch {marker}
+sudo pkill -x caido-cli 2>/dev/null || true
+for _ in $(seq 40); do port_open || break; sleep 0.25; done
+if command -v mitmdump >/dev/null 2>&1; then
+  set -- mitmdump -q --listen-host 127.0.0.1 -p {port} --ignore-hosts '.*'
+else
+  set -- ncat -l 127.0.0.1 {port} -k --proxy-type http --allow 127.0.0.1
+fi
+setsid nohup "$@" >/tmp/pass_through.log 2>&1 </dev/null &
+for _ in $(seq 80); do port_open && exit 0; sleep 0.25; done
+exit 1
+"""
+
+
+async def start_proxy_fallback(session: BaseSandboxSession, *, port: int) -> bool:
+    """Replace an unusable Caido with a pass-through proxy on its port.
+
+    Every tool in the sandbox is pointed at Caido's port. A Caido that never got
+    a project answers each request with a 500 error page; a dead one refuses the
+    connection. Either way the sandbox has no network. The pass-through keeps
+    traffic flowing (without capture or TLS interception) and binds loopback
+    only. A no-op when the entrypoint already did the same.
+    """
+    script = _FALLBACK_SCRIPT.format(port=int(port), marker=FALLBACK_MARKER)
+    result = await session.exec("bash", "-c", script, timeout=60)
+    return bool(result.ok())

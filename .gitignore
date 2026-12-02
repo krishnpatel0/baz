@@ -105,3 +105,7 @@ baz/bin/
 
 # Agent scratch
 .mztmp/
+
+# Caido CLI fetched by scripts/fetch-caido.sh for the sandbox build (proprietary binary; not committed)
+containers/vendor/*
+!containers/vendor/.gitkeep

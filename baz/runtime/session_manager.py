@@ -19,7 +19,7 @@ from agents.sandbox.manifest import Environment, Manifest
 
 from baz.config import load_settings
 from baz.runtime.backends import backend_supports_bind_mounts, get_backend
-from baz.runtime.caido_bootstrap import bootstrap_caido
+from baz.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from baz.runtime.caido_handle import CaidoBootstrapHandle
 from baz.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
 
@@ -389,10 +389,8 @@ async def create_or_reuse(
         return host_caido_url
 
     def _caido(session: Any, host_caido_url: str) -> Any:
-        return bootstrap_caido(
-            session,
-            host_url=host_caido_url,
-            container_url=container_caido_url,
+        return _bootstrap_or_fall_back(
+            session, host_url=host_caido_url, container_url=container_caido_url
         )
 
     if defer:
@@ -441,6 +439,29 @@ SCAN_LABEL = "baz.scan"
 def container_labels(scan_id: str) -> dict[str, str]:
     """Labels every Baz sandbox carries, so stale ones can be found and removed."""
     return {MANAGED_LABEL: "1", SCAN_LABEL: scan_id}
+
+
+async def _bootstrap_or_fall_back(session: Any, *, host_url: str, container_url: str) -> Any:
+    try:
+        return await bootstrap_caido(session, host_url=host_url, container_url=container_url)
+    except Exception:
+        # Without a working Caido the sandbox's proxy settings point at nothing
+        # usable; keep traffic flowing, then surface the failure to the proxy
+        # tools as before.
+        await _start_pass_through(session)
+        raise
+
+
+async def _start_pass_through(session: Any) -> None:
+    try:
+        started = await start_proxy_fallback(session, port=_CONTAINER_CAIDO_PORT)
+    except Exception:
+        logger.exception("Pass-through proxy raised after the Caido bootstrap failed")
+        return
+    if started:
+        logger.warning("Caido unavailable; sandbox traffic now uses a pass-through proxy")
+    else:
+        logger.error("Caido unavailable and the pass-through proxy did not start")
 
 
 async def _prepare_labels(backend_name: str, scan_id: str) -> dict[str, Any]:

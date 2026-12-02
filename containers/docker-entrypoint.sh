@@ -19,6 +19,47 @@ fi
 
 CAIDO_PORT=48080
 CAIDO_LOG="/tmp/caido_startup.log"
+FALLBACK_MARKER=/tmp/baz-pass-through
+_ENTRY_CMD=("$@")
+
+# The container's environment points every tool at http://127.0.0.1:48080
+# (Caido). When Caido cannot run, nothing listens there and every curl, ffuf,
+# nuclei and browser request fails with "connection refused". So instead of
+# exiting (which killed the scan) or starting with a dead proxy, put a plain
+# pass-through proxy on Caido's port: traffic flows, just without capture.
+# mitmdump tunnels every host without TLS interception; ncat is the fallback
+# (it only proxies GET/HEAD/POST/CONNECT). Both bind loopback only.
+# The host-side bootstrap uses the same approach when it cannot set Caido up
+# (baz/runtime/caido_bootstrap.py: start_proxy_fallback).
+start_pass_through() {
+  # Marker first: the watchdog must not restart Caido onto this port.
+  touch "$FALLBACK_MARKER"
+  sudo pkill -x caido-cli 2>/dev/null || true
+  for _ in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/${CAIDO_PORT}) 2>/dev/null || break; sleep 0.25; done
+  if command -v mitmdump >/dev/null 2>&1; then
+    setsid nohup mitmdump -q --listen-host 127.0.0.1 -p "${CAIDO_PORT}" --ignore-hosts '.*' \
+      > /tmp/pass_through.log 2>&1 < /dev/null &
+  else
+    setsid nohup ncat -l 127.0.0.1 "${CAIDO_PORT}" -k --proxy-type http --allow 127.0.0.1 \
+      > /tmp/pass_through.log 2>&1 < /dev/null &
+  fi
+  for _ in $(seq 80); do
+    if (exec 3<>/dev/tcp/127.0.0.1/${CAIDO_PORT}) 2>/dev/null; then
+      echo "WARNING: Caido unavailable — sandbox traffic now uses a pass-through proxy on" >&2
+      echo "         :${CAIDO_PORT}. Requests work but are not captured; proxy tools return nothing." >&2
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "ERROR: pass-through proxy did not start; sandbox HTTP traffic will fail." >&2
+  return 1
+}
+
+run_without_caido() {
+  start_pass_through || true
+  mkdir -p /workspace/.agent-browser-screenshots
+  exec "${_ENTRY_CMD[@]}"
+}
 
 if [ ! -f /app/certs/ca.p12 ]; then
   echo "ERROR: CA certificate file /app/certs/ca.p12 not found."
@@ -38,110 +79,96 @@ if [ -n "${BAZ_CAIDO_ALLOWED_DOMAINS:-}" ]; then
   done
 fi
 
-# Install the CLI on first use when the image build could not fetch it (the
-# build network cannot always reach caido.download, though a running container
-# can). One retry loop, then a clear failure — a scan without a proxy is not a
-# scan, so this must not fail silently.
-if ! command -v caido-cli >/dev/null 2>&1; then
-  echo "caido-cli missing; fetching from api.caido.io ..."
-  # The proxy env is set for the scan, pointing at Caido itself. Downloading the
-  # Caido CLI through the not-yet-started Caido is a deadlock: verified failure
-  # is `curl: (7) Failed to connect ... over proxy 127.0.0.1`. Bypass the proxy
-  # for this download only.
-  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
-  _caido_version=$(curl -fsSL --retry 3 --connect-timeout 20 \
-      https://api.caido.io/releases/latest 2>/dev/null \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null) || true
-  if [ -n "${_caido_version:-}" ]; then
-    _caido_url="https://caido.download/releases/v${_caido_version}/caido-cli-v${_caido_version}-linux-x86_64.tar.gz"
-    if curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o /tmp/caido.tgz "$_caido_url"; then
-      tar -xzf /tmp/caido.tgz -C /tmp && chmod +x /tmp/caido-cli && \
-        sudo mv /tmp/caido-cli /usr/local/bin/ && rm -f /tmp/caido.tgz && \
-        echo "caido-cli v${_caido_version} installed"
+# The image ships the pinned Caido CLI (containers/caido.version). If it is
+# somehow missing, fetch that same pinned version and verify it — never
+# "latest", which once broke every build when a release was delisted. The proxy
+# env points at Caido itself, so the download bypasses it.
+install_pinned_caido() {
+  [ -r /opt/baz/caido.version ] || return 1
+  # shellcheck disable=SC1091
+  . /opt/baz/caido.version
+  case "$(uname -m)" in
+    x86_64) _arch=x86_64; _expected="$CAIDO_SHA512_X86_64" ;;
+    aarch64|arm64) _arch=aarch64; _expected="$CAIDO_SHA512_AARCH64" ;;
+    *) return 1 ;;
+  esac
+  _name="caido-cli-v${CAIDO_VERSION}-linux-${_arch}.tar.gz"
+  echo "caido-cli missing; fetching pinned v${CAIDO_VERSION} ..."
+  env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+    curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "/tmp/$_name" \
+    "https://caido.download/releases/v${CAIDO_VERSION}/${_name}" || return 1
+  if [ "$(openssl dgst -sha512 -binary "/tmp/$_name" | base64 -w0)" != "$_expected" ]; then
+    echo "ERROR: downloaded Caido failed its SHA-512 check; not installing it." >&2
+    rm -f "/tmp/$_name"; return 1
+  fi
+  tar -xzf "/tmp/$_name" -C /tmp && chmod +x /tmp/caido-cli && \
+    sudo mv /tmp/caido-cli /usr/local/bin/caido-cli && rm -f "/tmp/$_name" && \
+    echo "caido-cli v${CAIDO_VERSION} installed"
+}
+
+start_caido() {
+  sudo pkill -x caido-cli 2>/dev/null || true
+  for _ in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/${CAIDO_PORT}) 2>/dev/null || break; sleep 0.25; done
+  caido-cli --listen 0.0.0.0:${CAIDO_PORT} \
+            --allow-guests \
+            --no-logging \
+            --no-open \
+            "${CAIDO_UI_DOMAIN_ARGS[@]}" \
+            --import-ca-cert /app/certs/ca.p12 \
+            --import-ca-cert-pass "" >> "$CAIDO_LOG" 2>&1 &
+  CAIDO_PID=$!
+  echo "Started Caido with PID $CAIDO_PID on port $CAIDO_PORT"
+}
+
+# Ready = the GraphQL endpoint answers. 90 s: a cold container on a loaded
+# host has been seen to need more than the old 30.
+wait_caido_ready() {
+  for i in $(seq 1 90); do
+    if ! kill -0 "$CAIDO_PID" 2>/dev/null; then
+      echo "Caido process exited while starting (after ${i}s)." >&2
+      return 1
     fi
-  fi
-fi
-# Do NOT exit if the CLI is missing. Exiting kills the container before the scan
-# starts, which surfaces as an opaque "exec transport error" from the SDK.
-# Warn loudly, then start without the proxy: the scan remains usable for targets
-# that do not need interception.
-if ! command -v caido-cli >/dev/null 2>&1; then
-  echo "ERROR: caido-cli unavailable; starting without the Caido proxy. HTTP" >&2
-  echo "traffic will not be captured or intercepted, so evidence will be incomplete." >&2
-  exec "$@"
-fi
-
-caido-cli --listen 0.0.0.0:${CAIDO_PORT} \
-          --allow-guests \
-          --no-logging \
-          --no-open \
-          "${CAIDO_UI_DOMAIN_ARGS[@]}" \
-          --import-ca-cert /app/certs/ca.p12 \
-          --import-ca-cert-pass "" > "$CAIDO_LOG" 2>&1 &
-
-CAIDO_PID=$!
-echo "Started Caido with PID $CAIDO_PID on port $CAIDO_PORT"
-
-echo "Waiting for Caido API to be ready..."
-CAIDO_READY=false
-for i in {1..30}; do
-  if ! kill -0 $CAIDO_PID 2>/dev/null; then
-    echo "ERROR: Caido process died while waiting for API (iteration $i)."
-    echo "=== Caido log ==="
-    cat "$CAIDO_LOG" 2>/dev/null || echo "(no log available)"
-    exit 1
-  fi
-
-  if curl -s -o /dev/null -w "%{http_code}" http://localhost:${CAIDO_PORT}/graphql/ | grep -qE "^(200|400)$"; then
-    echo "Caido API is ready (attempt $i)."
-    CAIDO_READY=true
-    break
-  fi
-  sleep 1
-done
-
-if [ "$CAIDO_READY" = false ]; then
-  echo "ERROR: Caido API did not become ready within 30 seconds."
-  echo "Caido process status: $(kill -0 $CAIDO_PID 2>&1 && echo 'running' || echo 'dead')"
-  echo "=== Caido log ==="
-  cat "$CAIDO_LOG" 2>/dev/null || echo "(no log available)"
-  exit 1
-fi
-
-sleep 2
+    if curl -s -o /dev/null -w "%{http_code}" --noproxy '*' "http://127.0.0.1:${CAIDO_PORT}/graphql/" \
+         | grep -qE "^(200|400)$"; then
+      echo "Caido API is ready (${i}s)."
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Caido API did not become ready within 90 seconds." >&2
+  return 1
+}
 
 # Select a Caido project before any traffic can flow.
 #
 # Caido's proxy answers **every** proxied request with `500 Internal Server
 # Error` until a project is selected — verified in-container: no project -> 500,
 # project created but not selected -> 500, selected -> 200. The host SDK
-# bootstrap (baz/runtime/caido_bootstrap.py) selects a project, but it does so
-# asynchronously while the container-wide http_proxy below is already live, so
-# everything the agent, the recon tools or the entrypoint itself sends in that
-# window receives Caido's 500 error page instead of the target's real response.
+# bootstrap (baz/runtime/caido_bootstrap.py) also selects one, but
+# asynchronously, while the proxy settings below are already live.
 #
-# Guests may own exactly one project, so the host's unconditional create would
-# also start failing with PermissionDenied once the project below exists; the
-# bootstrap was taught to reuse an existing project to match this.
+# Guests may own exactly one project, so the host bootstrap reuses the one
+# selected here instead of creating a second (which fails with PermissionDenied).
+_caido_uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
 _caido_graphql() {
-  curl -fsS -X POST \
+  curl -fsS --noproxy '*' -X POST \
        -H "Content-Type: application/json" \
        -H "Authorization: Bearer ${_caido_token}" \
        -d "$1" \
        "http://127.0.0.1:${CAIDO_PORT}/graphql"
 }
 
-_caido_uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+select_project_once() {
+  _caido_token=$(curl -fsS --noproxy '*' -X POST \
+      -H "Content-Type: application/json" \
+      -d '{"query":"mutation { loginAsGuest { token { accessToken } } }"}' \
+      "http://127.0.0.1:${CAIDO_PORT}/graphql" 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["loginAsGuest"]["token"]["accessToken"])' 2>/dev/null || true)
+  [ -n "${_caido_token:-}" ] || return 1
 
-_caido_token=$(curl -fsS -X POST \
-    -H "Content-Type: application/json" \
-    -d '{"query":"mutation { loginAsGuest { token { accessToken } } }"}' \
-    "http://127.0.0.1:${CAIDO_PORT}/graphql" 2>/dev/null \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["loginAsGuest"]["token"]["accessToken"])' 2>/dev/null || true)
-
-# Validate every id before interpolating it into a mutation: a failed curl or a
-# GraphQL error body would otherwise be spliced straight into the query string.
-if [ -n "${_caido_token:-}" ]; then
+  # Validate every id before interpolating it into a mutation: a failed curl or a
+  # GraphQL error body would otherwise be spliced straight into the query string.
   _caido_project=""
   while IFS= read -r _candidate; do
     if [[ "$_candidate" =~ $_caido_uuid_re ]]; then
@@ -154,20 +181,78 @@ if [ -n "${_caido_token:-}" ]; then
   if [ -z "$_caido_project" ]; then
     _caido_project=$(_caido_graphql '{"query":"mutation { createProject(input:{name:\"sandbox\",temporary:true}) { project { id } } }"}' 2>/dev/null \
       | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["createProject"]["project"]["id"])' 2>/dev/null || true)
-    [[ "$_caido_project" =~ $_caido_uuid_re ]] || _caido_project=""
+    [[ "$_caido_project" =~ $_caido_uuid_re ]] || return 1
   fi
 
-  if [ -n "$_caido_project" ] && _caido_graphql \
-       "{\"query\":\"mutation { selectProject(id: \\\"${_caido_project}\\\") { currentProject { project { id } } } }\"}" >/dev/null 2>&1; then
-    echo "Caido project selected: ${_caido_project}"
-  else
-    echo "WARNING: could not select a Caido project. Proxied requests return" >&2
-    echo "500 (Caido's 'no project selected' error) until the host bootstrap" >&2
-    echo "selects one; agent-visible traffic may be spoiled in the meantime." >&2
-  fi
-else
-  echo "WARNING: could not obtain a Caido guest token. Proxied requests return" >&2
-  echo "500 until the host bootstrap selects a project." >&2
+  _caido_graphql \
+    "{\"query\":\"mutation { selectProject(id: \\\"${_caido_project}\\\") { currentProject { project { id } } } }\"}" \
+    >/dev/null 2>&1 || return 1
+  echo "Caido project selected: ${_caido_project}"
+}
+
+select_project() {
+  for attempt in 1 2 3 4 5; do
+    select_project_once && return 0
+    sleep "$attempt"
+  done
+  echo "WARNING: could not select a Caido project after 5 attempts; proxied requests" >&2
+  echo "return 500 until the host bootstrap selects one (or falls back)." >&2
+  return 1
+}
+
+# Up = started, ready and a project selected. Two start attempts before giving up.
+bring_up_caido() {
+  for attempt in 1 2; do
+    start_caido
+    if wait_caido_ready; then
+      sleep 1
+      select_project || true
+      return 0
+    fi
+    echo "Caido start attempt ${attempt} failed. === Caido log ===" >&2
+    tail -n 40 "$CAIDO_LOG" >&2 2>/dev/null || true
+  done
+  return 1
+}
+
+# Supervises Caido for the life of the container: a Caido that dies mid-scan
+# is restarted within seconds and gets a project again. After three restarts
+# that fail in a row it hands the port to the pass-through proxy rather than
+# leave the sandbox without a network. Stops when a fallback has taken over
+# (entrypoint or host side — both write the marker before killing Caido).
+caido_watchdog() {
+  local failures=0
+  while sleep 5; do
+    [ -e "$FALLBACK_MARKER" ] && return 0
+    pgrep -x caido-cli >/dev/null 2>&1 && { failures=0; continue; }
+    echo "$(date -u +%FT%TZ) Caido not running; restarting" >> /tmp/caido_watchdog.log
+    if bring_up_caido >> /tmp/caido_watchdog.log 2>&1; then
+      echo "$(date -u +%FT%TZ) Caido restarted" >> /tmp/caido_watchdog.log
+      failures=0
+    else
+      failures=$((failures + 1))
+      if [ "$failures" -ge 3 ]; then
+        echo "$(date -u +%FT%TZ) Caido failed to restart 3 times; switching to pass-through" >> /tmp/caido_watchdog.log
+        start_pass_through >> /tmp/caido_watchdog.log 2>&1 || true
+        return 0
+      fi
+    fi
+  done
+}
+
+if ! command -v caido-cli >/dev/null 2>&1; then
+  install_pinned_caido || true
+fi
+# Do NOT exit if Caido cannot run. Exiting kills the container before the scan
+# starts, which surfaces as an opaque "exec transport error" from the SDK.
+if ! command -v caido-cli >/dev/null 2>&1; then
+  echo "ERROR: caido-cli unavailable; HTTP traffic will not be captured, so" >&2
+  echo "evidence will be incomplete." >&2
+  run_without_caido
+fi
+if ! bring_up_caido; then
+  echo "ERROR: Caido did not start after 2 attempts." >&2
+  run_without_caido
 fi
 
 echo "Caido is up — the project selected above is reused by the host SDK bootstrap."
@@ -225,6 +310,10 @@ mkdir -p /workspace/.agent-browser-screenshots
 # a port collision on 48081: this script runs as root, so the later
 # `fuser -k 48081/tcp` from the non-root pentester exec session could not
 # release the root-owned listener, and the real gateway died with EADDRINUSE.
+# Supervise Caido for the rest of the container's life (see caido_watchdog).
+( set +e; caido_watchdog ) < /dev/null > /dev/null 2>&1 &
+disown || true
+
 echo "✅ Container ready"
 
 cd /workspace
