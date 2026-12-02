@@ -25,6 +25,17 @@ RUN mkdir -p /out/bin && \
 # DNS resolution at scale (recon), gRPC client (protocols/grpc).
 RUN go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest && \
     go install -v github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
+# Recon extras (non-fatal): TLS SAN/cert pivoting, ASN -> CIDR, CIDR expansion,
+# subdomain permutations, CDN/WAF detection, visual recon.
+RUN for pkg in \
+        github.com/projectdiscovery/tlsx/cmd/tlsx@latest \
+        github.com/projectdiscovery/asnmap/cmd/asnmap@latest \
+        github.com/projectdiscovery/mapcidr/cmd/mapcidr@latest \
+        github.com/projectdiscovery/alterx/cmd/alterx@latest \
+        github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest \
+        github.com/sensepost/gowitness@latest; do \
+        go install -v "$pkg" || echo "WARNING: $pkg not installed"; \
+    done
 # pspy is uploaded to targets during privilege-escalation work, never run here;
 # built static so it runs on any Linux target.
 RUN mkdir -p /out/privesc && \
@@ -243,6 +254,7 @@ RUN pipx install arjun && \
     pipx install dirsearch && \
     pipx inject dirsearch 'setuptools<81' && \
     pipx install wafw00f && \
+    (pipx install uro || echo "WARNING: uro not installed") && \
     rm -rf /home/pentester/.cache
 
 ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global

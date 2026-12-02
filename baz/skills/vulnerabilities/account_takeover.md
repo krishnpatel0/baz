@@ -99,6 +99,16 @@ then `get_disclosed_report(id)` for the full steps. Representative public report
 
 For payload variants per flow: `search_payload_reference(query="password reset", topic="account_takeover")`.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **SSO identity collisions.** Registering an SSO configuration whose identifier (entity ID, domain) collides with another organisation's locks them out or routes their users into yours.
+- **Token theft through chains.** SSO login tokens and OAuth codes leaked by chaining an open redirect, a permissive `redirect_uri`, or a mobile deep link that loads an attacker URL with the bearer token.
+- **Unverified email into OAuth.** Bypassing email verification before an OAuth grant gives third-party apps a "verified" email you do not own: takeover in every app that merges accounts by email.
+- **Session lifecycle.** Sessions that survive logout, password change, disconnecting an external login, or "revoke session" (especially GraphQL/API tokens).
+- **Preview and share links.** Preview or share links that bypass password protection or upgrade read-only shares to write.
+
 ## Proof standard
 
 - Show the full chain on **your own two accounts**: A's action → V's credential/session obtained → logged in as V (screenshot of V's profile/email in A's browser, or `/api/me` returning V's id with A's newly obtained credential).

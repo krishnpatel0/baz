@@ -1,0 +1,317 @@
+"""The scan's attack-surface inventory: every host, endpoint and lead recon found.
+
+Recon used to end up in free-text notes and files in the sandbox, so nothing
+could answer "which of the 400 live hosts has nobody tested for SSRF?". This is
+the structured record the recon tools write and the coverage gate reads:
+
+- **host** — one per hostname: how it was found, whether it answers, what it
+  runs, and its *tier* (``app`` gets every bug class, ``static`` a baseline
+  review, ``redirect`` / ``dead`` / ``out_of_scope`` nothing).
+- **endpoint** — a URL worth testing (parameters, API routes, sensitive files,
+  JavaScript), with the bug-class categories its shape suggests.
+- **lead** — anything else worth a look: an archived ``.env``, a dork hit, a
+  secret in JavaScript, a listable bucket.
+
+Bulk lists (hundreds of thousands of archived URLs) stay in files in the
+sandbox; only what an agent should act on is recorded here. Mirrored to
+``{state_dir}/surfaces.json`` so a resumed scan keeps it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+
+logger = logging.getLogger(__name__)
+
+KINDS = ("host", "endpoint", "lead")
+TIERS = ("unknown", "app", "static", "redirect", "dead", "out_of_scope")
+# Tiers that still owe testing, and what they owe.
+TESTED_TIERS = ("app", "static")
+
+_lock = threading.RLock()
+_items: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in KINDS}
+# Recon steps completed per apex domain ("subdomains", "probe", "urls", "dorks", ...).
+_recon: dict[str, list[str]] = {}
+_path: Path | None = None
+_MAX_ENDPOINTS = 20_000
+_MAX_LEADS = 5_000
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def host_of(value: str) -> str:
+    """Lower-case hostname of a URL or bare host (``*.`` and ports stripped)."""
+    raw = value.strip()
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        host = urlsplit(raw).hostname or ""
+    except ValueError:
+        return ""
+    return host.lower().removeprefix("*.").strip(".")
+
+
+def apex_of(host: str) -> str:
+    parts = host.split(".")
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in {"co", "com", "ac", "gov", "org"}:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+# --- persistence --------------------------------------------------------------
+
+
+def hydrate(state_dir: Path) -> None:
+    global _path  # noqa: PLW0603
+    _path = state_dir / "surfaces.json"
+    with _lock:
+        for kind in KINDS:
+            _items[kind].clear()
+        _recon.clear()
+        if not _path.exists():
+            return
+        try:
+            data = json.loads(_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            logger.exception("surfaces.json at %s is unreadable; starting empty", _path)
+            return
+        for kind in KINDS:
+            entries = data.get(kind) if isinstance(data, dict) else None
+            if isinstance(entries, dict):
+                _items[kind].update({k: v for k, v in entries.items() if isinstance(v, dict)})
+        recon = data.get("recon") if isinstance(data, dict) else None
+        if isinstance(recon, dict):
+            _recon.update({k: list(v) for k, v in recon.items() if isinstance(v, list)})
+
+
+def reset() -> None:
+    """Forget everything (tests, and a fresh scan without a state dir)."""
+    global _path  # noqa: PLW0603
+    with _lock:
+        for kind in KINDS:
+            _items[kind].clear()
+        _recon.clear()
+        _path = None
+
+
+def _persist() -> None:
+    path = _path
+    if path is None:
+        return
+    try:
+        with _lock:
+            payload = json.dumps({**_items, "recon": _recon}, ensure_ascii=False, default=str)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=str(path.parent), prefix=".surfaces.", delete=False
+        ) as tmp:
+            tmp.write(payload)
+        Path(tmp.name).replace(path)
+    except Exception:
+        logger.exception("surfaces persist to %s failed", path)
+
+
+# --- writes -------------------------------------------------------------------
+
+
+def _merge(existing: dict[str, Any], new: dict[str, Any]) -> bool:
+    changed = False
+    for key, value in new.items():
+        if value in (None, "", [], {}):
+            continue
+        if isinstance(value, list):
+            merged = list(existing.get(key) or [])
+            for item in value:
+                if item not in merged:
+                    merged.append(item)
+                    changed = True
+            existing[key] = merged
+        elif existing.get(key) != value:
+            existing[key] = value
+            changed = True
+    return changed
+
+
+def upsert_host(host: str, *, persist: bool = True, **fields: Any) -> dict[str, Any] | None:
+    name = host_of(host)
+    if not name or "." not in name:
+        return None
+    with _lock:
+        record = _items["host"].get(name)
+        if record is None:
+            record = {
+                "host": name,
+                "apex": apex_of(name),
+                "tier": "unknown",
+                "sources": [],
+                "first_seen": _now(),
+            }
+            _items["host"][name] = record
+        _merge(record, fields)
+    if persist:
+        _persist()
+    return record
+
+
+def upsert_endpoint(url: str, *, persist: bool = True, **fields: Any) -> dict[str, Any] | None:
+    key = url.strip()
+    host = host_of(key)
+    if not host:
+        return None
+    with _lock:
+        record = _items["endpoint"].get(key)
+        if record is None:
+            if len(_items["endpoint"]) >= _MAX_ENDPOINTS:
+                return None
+            record = {"url": key, "host": host, "categories": [], "sources": []}
+            _items["endpoint"][key] = record
+        _merge(record, fields)
+        if host not in _items["host"]:
+            upsert_host(host, persist=False, sources=list(fields.get("sources") or []))
+    if persist:
+        _persist()
+    return record
+
+
+def add_lead(
+    kind: str,
+    value: str,
+    *,
+    host: str = "",
+    detail: str = "",
+    source: str = "",
+    persist: bool = True,
+) -> dict[str, Any] | None:
+    key = f"{kind}:{value.strip()}"
+    with _lock:
+        if key in _items["lead"]:
+            return _items["lead"][key]
+        if len(_items["lead"]) >= _MAX_LEADS:
+            return None
+        record = {
+            "kind": kind,
+            "value": value.strip(),
+            "host": host_of(host or value),
+            "detail": detail,
+            "source": source,
+            "status": "open",
+            "first_seen": _now(),
+        }
+        _items["lead"][key] = record
+    if persist:
+        _persist()
+    return record
+
+
+def set_tier(host: str, tier: str, reason: str = "") -> dict[str, Any] | None:
+    if tier not in TIERS:
+        raise ValueError(f"tier must be one of {TIERS}")
+    return upsert_host(host, tier=tier, tier_reason=reason)
+
+
+def set_lead_status(value: str, status: str, note: str = "") -> int:
+    """Set the status of every lead with this value; returns how many changed."""
+    changed = 0
+    with _lock:
+        for record in _items["lead"].values():
+            if record["value"] == value.strip():
+                record["status"] = status
+                record["note"] = note
+                changed += 1
+    if changed:
+        _persist()
+    return changed
+
+
+def mark_recon(apex: str, step: str) -> None:
+    """Record that a recon step ran for an apex domain."""
+    with _lock:
+        steps = _recon.setdefault(apex.lower().removeprefix("*.").strip("."), [])
+        if step not in steps:
+            steps.append(step)
+    _persist()
+
+
+def recon_done(apex: str | None = None) -> dict[str, list[str]]:
+    with _lock:
+        if apex is None:
+            return {k: list(v) for k, v in _recon.items()}
+        key = apex.lower().removeprefix("*.").strip(".")
+        return {key: list(_recon.get(key, []))}
+
+
+def flush() -> None:
+    _persist()
+
+
+# --- reads --------------------------------------------------------------------
+
+
+def get_host(host: str) -> dict[str, Any] | None:
+    with _lock:
+        record = _items["host"].get(host_of(host))
+        return dict(record) if record is not None else None
+
+
+def hosts(*, tier: str | None = None, apex: str | None = None) -> list[dict[str, Any]]:
+    with _lock:
+        out = [dict(h) for h in _items["host"].values()]
+    if tier:
+        out = [h for h in out if h.get("tier") == tier]
+    if apex:
+        out = [h for h in out if h.get("apex") == apex or h["host"].endswith("." + apex)]
+    return sorted(out, key=lambda h: h["host"])
+
+
+def endpoints(*, host: str | None = None, category: str | None = None) -> list[dict[str, Any]]:
+    with _lock:
+        out = [dict(e) for e in _items["endpoint"].values()]
+    if host:
+        out = [e for e in out if e["host"] == host_of(host)]
+    if category:
+        out = [e for e in out if category in (e.get("categories") or [])]
+    return out
+
+
+def leads(*, kind: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+    with _lock:
+        out = [dict(lead) for lead in _items["lead"].values()]
+    if kind:
+        out = [x for x in out if x["kind"] == kind]
+    if status:
+        out = [x for x in out if x.get("status") == status]
+    return out
+
+
+def summary() -> dict[str, Any]:
+    with _lock:
+        host_list = list(_items["host"].values())
+        tiers: dict[str, int] = {}
+        for h in host_list:
+            tiers[h.get("tier", "unknown")] = tiers.get(h.get("tier", "unknown"), 0) + 1
+        categories: dict[str, int] = {}
+        for e in _items["endpoint"].values():
+            for c in e.get("categories") or []:
+                categories[c] = categories.get(c, 0) + 1
+        lead_kinds: dict[str, int] = {}
+        for x in _items["lead"].values():
+            lead_kinds[x["kind"]] = lead_kinds.get(x["kind"], 0) + 1
+        return {
+            "hosts": len(host_list),
+            "host_tiers": tiers,
+            "endpoints": len(_items["endpoint"]),
+            "endpoint_categories": categories,
+            "leads": len(_items["lead"]),
+            "lead_kinds": lead_kinds,
+            "recon_done": {k: list(v) for k, v in _recon.items()},
+        }

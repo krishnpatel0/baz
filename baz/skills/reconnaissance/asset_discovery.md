@@ -9,6 +9,23 @@ Most engagements start from a small seed (one domain, one org name) but the real
 
 Only use this skill when all subdomains and related assets of the target are in scope — broad discovery pulls in hosts far beyond the seed.
 
+## Baz recon pipeline (run this first)
+
+The tools do the bulk work at low rates and write everything into the surface inventory; the techniques below are for going further by hand.
+
+| Step | Tool | Repeat until |
+|---|---|---|
+| Subdomains (subfinder, crt.sh, optional brute force) and DNS | `recon_subdomains(domain, bruteforce=…)` | once per apex |
+| Live hosts, status, title, tech+versions, CDN, tier | `probe_hosts(domain)` | `remaining` is 0 |
+| Known CVEs for the versions | `cve_queue(components_json=<versioned_components>)` | once |
+| URL history (Wayback, Common Crawl, OTX, urlscan), classified | `url_harvest(domain)` | once per apex |
+| GitHub leaks and search dorks | `dork_run(domain, brand=…)`, `bucket_hunt(brand)` | once per apex |
+| Crawl app hosts | `crawl_hosts(domain)` | `remaining` is 0 |
+| Endpoints and secrets in JavaScript | `js_harvest(domain)` | `remaining` is 0 |
+| Anything found by hand | `record_surface`, `set_host_tier` | — |
+
+Read the results with `list_surfaces` and `surface_summary`; `coverage_matrix` shows what recon is still missing. Files live in `/workspace/recon/<domain>/` (`names.txt`, `resolved.jsonl`, `urls/*.txt`, `crawl/*.txt`).
+
 ## Attack Surface
 
 - Hosts discoverable via issued certificates (CT logs) but absent from DNS brute force

@@ -13,6 +13,9 @@ other skills.
 
 ## Collect
 
+Start with `js_harvest(domain)` (repeat until `remaining` is 0): it fetches every collected script at a low rate, records the endpoints it references for testing and the secrets it contains as leads. Then go deeper by hand where a bundle matters (source maps, chunks, sinks).
+
+
 | Source | How |
 |---|---|
 | Live pages | `katana -u https://target.com -jc -d 3 -silent` (`-jc` parses JS for more URLs), plus the browser tools' network log for lazily loaded chunks — click through the app, then `list_requests` filtered on `.js` |

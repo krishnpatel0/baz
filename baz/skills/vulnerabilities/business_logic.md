@@ -202,6 +202,16 @@ step 2"), then break each one.
 - GitLab #894569 — running pipeline jobs as an arbitrary user ($12,000).
 - HackerOne #999789 — receiving new invitations without leaving programs.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Data injected into downstream providers.** Values you control (even an email address) concatenated into parameters sent to a payment provider can change the amount or currency in flight.
+- **Client-settable state.** Approval, review and status fields (`admin_approval`, `status`, `verified`) accepted from the client.
+- **Single-use benefits.** Discounts, credits and offers accepted twice by racing the acceptance request.
+- **Validation shortcuts.** Verification codes that accept a constant (`0000`) or an empty value; plan upgrade/downgrade sequences that skip review; quantity limits enforced only in the UI.
+- **Feature interplay.** Two benign features combined (email forwarding + leave-program flow) expose private invitations; CI or automation features run jobs as another user.
+
 ## Proof standard (Baz)
 
 - Before/after state from the product's own UI or API (balance, order total, plan, invoice) on accounts you own.

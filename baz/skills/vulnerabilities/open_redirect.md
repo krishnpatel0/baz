@@ -181,6 +181,13 @@ Open redirects enable phishing, OAuth/OIDC code and token theft, and allowlist b
 - Lovable #3599248 — bypass of an open-redirect fix via `/..//` path traversal.
 - CS Money #905607 — open redirect leading to account takeover.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Escalate, do not report alone.** The paid open redirects were chained: OAuth `redirect_uri` and SSO token theft, `javascript:` after login (XSS), SAML `RelayState` carrying tokens.
+- **Signature bypass by duplication.** Signed redirect endpoints that validate the first `url` parameter and redirect to the last.
+
 ## Proof standard (Baz)
 
 - The request and the `Location` header (or the browser tool landing on your host).

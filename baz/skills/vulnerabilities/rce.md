@@ -271,6 +271,16 @@ Use `commix --url ... --batch --level=2` for systematic command-injection probin
 - Shopify #422944 — RCE through bulk customer update.
 - Semrush #403417, Starbucks #506646 — RCE via file upload.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Importers are the top RCE surface.** Imports that turn remote API responses into objects (method/attribute injection reaching Redis or shell), archive validators that build shell commands from file names, and bulk imports — the $33k reports.
+- **Argument injection into git and CLI tools.** A `ref`, branch or path parameter starting with `--` (`--output=/path`) passed to `git` or another binary.
+- **Filter languages compiled to code.** JSON filter arguments passed to query libraries that support `$where`/function strings (`sift`, Mongo-style filters).
+- **Markup renderers with unsafe extensions.** Wiki and document formats rendered by libraries with inline options or embedded interpreters.
+- **Content-sniffing processors.** Metadata strippers and converters that pick the parser from file content, not extension (see `insecure_file_uploads`).
+
 ## Proof standard (Baz)
 
 - One command, harmless output: `id`, `hostname`, `whoami` (Windows), or a marker computation. Capture via `evidence_steps` (`expect: "uid="`).

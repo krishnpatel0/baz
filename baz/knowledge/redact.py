@@ -42,7 +42,7 @@ PROVIDER: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("npm", r"\bnpm_[A-Za-z0-9]{36}\b"),
         ("pypi", r"\bpypi-AgE[A-Za-z0-9_\-]{50,}"),
         ("salesforce", r"\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}"),
-        ("wakatime",r"\bwaka_[0-9a-fA-F\-]{36}\b"),
+        ("wakatime", r"\bwaka_[0-9a-fA-F\-]{36}\b"),
         ("shopify", r"\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b"),
         ("facebook", r"\bEAA[A-Za-z0-9]{50,}\b"),
         (

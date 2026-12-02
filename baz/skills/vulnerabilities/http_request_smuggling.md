@@ -280,6 +280,15 @@ others' requests until a harmless differential is confirmed.
 - data.gov #726773 — request smuggling on labs.data.gov.
 - Node.js #922597, #735748 — parser-level smuggling bugs; Apache #1667974 — pause-based desync.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Trailer sections.** Chunked trailers without a colon or over a size limit desynchronise some servers (Tomcat CVEs).
+- **Client-side desync.** Servers that ignore `Content-Length` on certain POST endpoints let a browser poison its own connection — exploitable from a web page, no proxy needed.
+- **Duplicate `Transfer-Encoding`.** TE.TE with one obfuscated header.
+- Detect with timing (a request that hangs until the back end times out) before any poisoning, and keep probes on your own connection.
+
 ## Proof standard (Baz)
 
 - Timing table (control vs probe, 3 runs) and a **self-contained** differential: both requests yours, the second response showing the smuggled prefix's effect.

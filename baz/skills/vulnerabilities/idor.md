@@ -251,6 +251,16 @@ example `query="export download"`, `query="graphql mutation delete"`. Public cas
 - Shopify #2207248 — IDOR in GraphQL `BillingDocumentDownload`/`BillDetails`.
 - Mozilla #3154983 — account deletion through session misbinding.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Import manifests.** Imports that accept object ids inside the uploaded manifest (`issue_ids`, nested `attributes`) attach other tenants' objects — two $20k reports.
+- **Destructive verbs.** `DELETE` and bulk-delete endpoints check ownership less often than `GET`.
+- **GraphQL operations.** Undocumented mutations and queries (billing documents, moderation logs, sender configuration) that skip the permission layer the REST API has.
+- **Interacting with hidden objects.** Liking, reporting or replying to a hidden or deleted object by id returns its content.
+- **New features, sequential ids.** Recently launched registries and dashboards with incremental ids.
+
 ## Proof standard (Baz)
 
 - Two accounts you own, named in the report (attacker A, victim B), each with its own object.

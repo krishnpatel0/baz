@@ -299,6 +299,15 @@ Full method (confirm it is the WAF, bisect the blocked token, request-level tric
 - HackerOne #435066 — SQL injection in a GraphQL endpoint through an embedded-form UUID parameter.
 - Acronis #1224660 — bypass of an earlier SQLi fix (#1109311) — always retest fixes.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Plugins and microsites.** CMS plugin AJAX handlers and campaign/promo microsites on company domains.
+- **Marketing links.** Tracking and unsubscribe links in marketing email (`user_id=`).
+- **Headers stored in the database.** `User-Agent`, `Referer`, `X-Forwarded-For` written to analytics tables.
+- **Confirm with arithmetic timing.** `sleep(2*3)` vs `sleep(6)`, `sleep(0)` baselines — triagers accept consistent arithmetic timing without data extraction.
+
 ## Proof standard (Baz)
 
 - Boolean or time differential pair (true/false or 0 s/5 s, three runs), then minimal data: `version()`, `current_user`, database name, a table **count** — per `exploitation/post_exploitation` database rules.

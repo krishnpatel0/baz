@@ -432,10 +432,18 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         context: RunContextWrapper[dict[str, Any]],
         agent: Agent[dict[str, Any]],  # noqa: ARG002
         tool: Tool,
-        result: object,  # noqa: ARG002
+        result: object,
     ) -> None:
         if tool.name not in _SHELL_TOOLS:
-            activity.record_tool(tool.name)
+            ctx_dict = context.context if isinstance(context.context, dict) else {}
+            caller = ctx_dict.get("agent_id")
+            failed, error = activity.looks_failed(result)
+            activity.record_tool(
+                tool.name,
+                agent_id=caller if isinstance(caller, str) else None,
+                failed=failed,
+                error=error,
+            )
         if tool.name in _NOTE_TOOLS and isinstance(context.context, dict):
             context.context[_LAST_NOTE_TURN_KEY] = int(context.context.get(LLM_TURN_KEY, 0))
         call_id = getattr(context, "tool_call_id", None)

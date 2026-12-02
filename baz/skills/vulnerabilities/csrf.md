@@ -244,6 +244,16 @@ different origin (your listener host).
 - Logitech #1046630 — OAuth CSRF bypass with a null byte in `state`.
 - X/Periscope #583987 — CSRF through a mobile deep link.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **GraphQL over GET.** Mutations accepted through GET skip the CSRF header check.
+- **Integration connect flows.** "Connect Slack/GitHub" OAuth flows without `state` bind the attacker's integration to the victim's account.
+- **Mobile deep links.** App URL schemes (`app://user/123/follow`) perform actions with no confirmation.
+- **SAML RelayState and post-login redirects.** CSRF-style chains that carry tokens to attacker URLs.
+- **Onboarding forms.** Sign-up and partner onboarding forms that never verify the authenticity token.
+
 ## Proof standard (Baz)
 
 - Hosted PoC page + browser-tool run as the victim (second account): the state change visible in the victim's account afterwards.

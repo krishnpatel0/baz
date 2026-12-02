@@ -349,6 +349,17 @@ token it keys on, then change tag/event/encoding shape — `exploitation/waf_byp
 - Reddit #1962645 — redirect parameter allowing XSS on accounts.reddit.com ($5,000).
 - CS Money #1010466 — blind XSS through image upload.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Renderer disagreements.** Markdown, rich-text, BBCode and diagram renderers (reference filters, `pre`/`code` language attributes, quick-action menus) select a node with one rule and build the output with another; that gap lets attributes or event handlers through. Top payouts in this class are renderer bugs, not reflected parameters.
+- **`javascript:` after login.** Post-login redirect parameters (`dest`, `next`, `return_to`) that end in `location = value` fire `javascript:` once the victim authenticates.
+- **Frameworks do not stop URLs.** React and similar escape text, not `href`; any user-controlled link (`[url]` tags, profile links, rich-text links set through the API) is a `javascript:` sink.
+- **Legacy embedded tools.** Old Swagger UI (`?configUrl=`/`?url=`), documentation portals and status pages on company subdomains.
+- **Email and document sanitizers.** HTML-email sanitizers bypassed with CSS escapes and `cid:` URLs; SVG `data:` images in rich text that execute when opened directly.
+- **AI chat and previews.** Markdown image/link rendering in chat assistants and link previews.
+
 ## Proof standard (Baz)
 
 - Browser-tool execution on the target origin: `alert(document.domain)` (or a console marker via `devtools`) — never a screenshot of the payload in the HTML alone.

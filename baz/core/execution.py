@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import os
 import re
 import uuid
 from collections.abc import Callable
@@ -285,7 +286,7 @@ async def run_agent_loop(
         request_log.reset_call_context(token)
 
 
-async def _run_agent_loop(
+async def _run_agent_loop(  # noqa: PLR0912
     *,
     agent: Any,
     initial_input: Any,
@@ -344,7 +345,12 @@ async def _run_agent_loop(
         return result
 
     while True:
-        timeout = await _plain_waiting_timeout(coordinator, agent_id)
+        autopilot = await _autopilot_note(coordinator, agent_id, context)
+        timeout = (
+            _AUTOPILOT_RESUME_S
+            if autopilot
+            else await _plain_waiting_timeout(coordinator, agent_id)
+        )
         try:
             woke = await coordinator.wait_for_message(agent_id, timeout=timeout)
         except asyncio.CancelledError:
@@ -363,6 +369,13 @@ async def _run_agent_loop(
             # auto-resume is not: it must not hand a wedged agent a fresh budget.
             await coordinator.reset_recovery(agent_id)
             await coordinator.reset_idle_resumes(agent_id)
+        elif autopilot:
+            logger.info("root %s parked with work remaining; autopilot resumes it", agent_id)
+            await coordinator.send(
+                agent_id,
+                {"from": "system", "type": "autopilot", "content": autopilot},
+                interrupt=False,
+            )
         else:
             idle_resumes = await coordinator.record_idle_resume(agent_id)
             if idle_resumes >= _MAX_IDLE_AUTO_RESUMES:
@@ -706,6 +719,65 @@ async def _exhausted_recovery(
 
 
 _WAITING_AUTO_RESUME_TIMEOUT_S = 300.0
+
+# The root of a live pentest never idles while the coverage matrix shows work:
+# when it parks (a text-only turn, or nothing left to wait on) it is resumed
+# with the remaining work after this long. BAZ_AUTOPILOT=off disables it.
+_AUTOPILOT_RESUME_S = 90.0
+
+_AUTOPILOT_MESSAGE = (
+    "[AUTOPILOT] The pentest is not finished, so you are being resumed. You manage the "
+    "scan; you do not test. Now:\n"
+    "1. view_agent_graph: act on every needs_attention entry (respawn crashed work with "
+    "what it learned, give stalled or failing agents a concrete next step, or stop them).\n"
+    "2. Keep the continuous leak hunter alive: if it finished, spawn the next one on the "
+    "domains and hosts it has not dorked yet, and route its leads to verifier agents.\n"
+    "3. coverage_matrix: dispatch specialists for what is still owed. Keep about {agents} "
+    "agents working, spread over different hosts; never re-dispatch a host and class that "
+    "already has coverage.\n"
+    "4. wait_for_agents, then repeat.\n"
+    "Remaining work:\n{gaps}"
+)
+
+
+def _autopilot_enabled() -> bool:
+    value = os.environ.get("BAZ_AUTOPILOT", "on").strip().lower()
+    return value not in {"0", "off", "false", "no"}
+
+
+def _target_agents() -> int:
+    raw = os.environ.get("BAZ_TARGET_AGENTS", "12").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else 12
+
+
+async def _autopilot_note(
+    coordinator: AgentCoordinator, agent_id: str, context: dict[str, Any]
+) -> str | None:
+    """The continuation message for a parked root that still owes work, else None."""
+    if context.get("parent_id") is not None or not _autopilot_enabled():
+        return None
+    async with coordinator._lock:
+        status = coordinator.statuses.get(agent_id)
+        runtime = coordinator.runtimes.get(agent_id)
+        gated = runtime.user_wake_required if runtime is not None else False
+    if status in ("completed", "stopped", "crashed", "failed") or gated:
+        return None
+    if coordinator.budget_stopped or coordinator.reserve_stopped or coordinator.is_shutting_down:
+        return None
+    try:
+        from baz.tools.coverage.tools import get_coverage_entries
+        from baz.tools.finish.depth import depth_gaps
+
+        gaps = depth_gaps(context, get_coverage_entries())
+    except Exception:  # noqa: BLE001 - autopilot is advisory
+        logger.debug("autopilot gap check failed", exc_info=True)
+        return None
+    if not gaps:
+        return None
+    return _AUTOPILOT_MESSAGE.format(
+        agents=_target_agents(), gaps="\n".join(f"- {g}" for g in gaps[:20])
+    )
+
 
 # An agent that parks again after every auto-resume makes no progress, so stop
 # spending a model turn per timeout and leave it parked for a real message.

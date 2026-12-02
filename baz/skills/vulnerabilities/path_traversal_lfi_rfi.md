@@ -243,6 +243,16 @@ Wordlist: `/usr/share/seclists/Fuzzing/LFI/LFI-Jhaddix.txt` via `ffuf -w ... -u 
 - Mozilla #2995025 — VPN client RCE via file write and path traversal.
 - PortSwigger #2424815 — path traversal in `/cms/audioitems`.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Archives in imports.** Symlinks inside imported tar/zip archives (not removed on extraction) read arbitrary files — $29k.
+- **Reference rewriting.** Features that copy referenced uploads when moving or duplicating an object (`/uploads/<secret>/<file>` with `../` in the file part).
+- **Validators reading paths.** Schema validators and parsers that resolve `$ref`/include paths from user input.
+- **Package registries and file names.** Package names and versions used as path segments; combine a constrained write with a race to escalate.
+- **Desktop and CLI clients.** Clients that download remote files to temp paths built from server-supplied names.
+
 ## Proof standard (Baz)
 
 - Read a harmless file (`/etc/hostname`, `/etc/passwd`, `C:\Windows\win.ini`); for impact, read **one** application file that shows sensitivity (config with secrets masked) — `exploitation/post_exploitation` file-read rules.

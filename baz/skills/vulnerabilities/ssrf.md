@@ -214,6 +214,16 @@ port list (80, 443, 6379, 8080, 9200, 2375, 10250) against one host — not a sc
 - Reddit #1960765 — blind SSRF to internal services in a Matrix preview API.
 - Slack #333419 — TURN server proxying to internal network and metadata.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Remote URL fields in imports.** Hidden model fields (`remote_attachment_url`, `import_url`) honoured during import.
+- **Link previews and unfurlers.** Chat and social link-preview endpoints fetch arbitrary URLs and return page titles (internal enumeration).
+- **Integration and OAuth callbacks.** Integration setup endpoints (issue trackers, chat apps) that fetch user-supplied server URLs, often unauthenticated.
+- **Infrastructure features.** Error trackers with source scraping enabled, TURN/STUN media relays proxying to internal ranges, webhooks, GraphQL arguments named `source`/`url`.
+- **Resolver quirks.** Hostname handling bugs in runtimes (long names truncated, DNS lookups that disagree with validation).
+
 ## Proof standard (Baz)
 
 - Blind: interactsh log entry (unique subdomain per injection point) with the target's source IP and timestamp — `exploitation/blind_oob_exploitation`.

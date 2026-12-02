@@ -219,6 +219,15 @@ Payload files: `/usr/share/seclists/Payloads/` (File-Names, Zip-Traversal, Image
 - Flickr #487008 — arbitrary file read via the ffmpeg HLS parser.
 - CS Money #1010466 — blind XSS via image upload.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Parsers chosen by content.** Metadata strippers and converters (ExifTool, ImageMagick) detect the format from bytes, so a renamed file reaches a dangerous parser (ExifTool DjVu → $20k RCE).
+- **Outdated converters leak memory.** SVG/image converters with uninitialised-memory bugs return fragments of other requests (keys, cookies) in the rendered image.
+- **Allowlist bypass via XML features.** SVG sanitisers that stop enforcing their element allowlist when the file contains entities.
+- **Markup files.** Uploaded or committed documents rendered by markup libraries with unsafe options (see `rce`).
+
 ## Proof standard (Baz)
 
 - Upload request + the follow-up fetch showing execution/rendering, with the marker. Delete the shell and show the 404 afterwards (`exploitation/post_exploitation`).

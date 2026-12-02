@@ -8,7 +8,8 @@ that job can use:
 * **browser** (21 tools, ~4k tokens) — web/client-side work only.
 * **proxy history** (``list_requests`` & co., ~3k) — anything that talks HTTP.
 * **dependency reports** (~3k) — source, dependency and version work.
-* **passive recon** (``dork_search``, ``dork_stats``, ``bucket_hunt``) — recon and cloud work.
+* **recon** (subdomains, probing, URL history, crawling, JavaScript, dorks, buckets) — recon
+  and cloud work.
 * ``save_threat_model`` (~1.5k) — root only; children amend.
 
 A group is dropped only when *every* skill the child was given clearly does not
@@ -39,7 +40,19 @@ PROXY_TOOLS = frozenset(
     }
 )
 DEPENDENCY_TOOLS = frozenset({"create_dependency_report"})
-RECON_TOOLS = frozenset({"dork_search", "dork_stats", "bucket_hunt"})
+RECON_TOOLS = frozenset(
+    {
+        "dork_search",
+        "dork_stats",
+        "dork_run",
+        "bucket_hunt",
+        "recon_subdomains",
+        "probe_hosts",
+        "url_harvest",
+        "crawl_hosts",
+        "js_harvest",
+    }
+)
 ROOT_ONLY_TOOLS = frozenset({"save_threat_model"})
 
 # Skill categories / skills whose work never drives a browser.
@@ -82,6 +95,9 @@ _NO_BROWSER_SKILLS = frozenset(
         "vulnerabilities/path_traversal_lfi_rfi",
         "vulnerabilities/insecure_randomness",
         "vulnerabilities/dns_rebinding",
+        "vulnerabilities/cryptographic_failures",
+        "vulnerabilities/rate_limit_bypass",
+        "vulnerabilities/application_dos",
         "tooling/nmap",
         "tooling/naabu",
         "tooling/subfinder",

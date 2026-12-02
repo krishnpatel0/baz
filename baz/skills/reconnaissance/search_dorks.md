@@ -5,20 +5,24 @@
 > a dork that returns noise is worse than no dork, because an agent burns turns
 > triaging it.
 
-## Call the tool, do not paste queries
+## Run them with `dork_run`
 
-`dork_search(domain=..., phase=..., min_value="high", brand=..., keywords=...)`
-returns the queries below already rendered for your target, ordered, each with
-what a hit means and the next action. **Use it instead of composing queries by
-hand** — it drops queries whose tokens you have not supplied rather than
-returning them half-rendered, and it orders by value so you spend turns on
-`filetype:env` before `inurl:/wp-content/`.
+`dork_run(domain=..., brand=..., phase=..., engines=[...])` executes the arsenal
+and records every hit as a lead in the surface inventory (archived files are
+not dorked: `url_harvest` collects and classifies the domain's URL history):
 
-`dork_stats()` shows the arsenal size and phase distribution if you need to
-know what is available.
+| Engine | What it searches | Needs |
+|---|---|---|
+| `github` | GitHub code search: passwords, tokens, AWS keys, private keys, `.env`, configs, connection strings, internal hostnames next to the domain | `GITHUB_TOKEN` |
+| `google` | Google operators: indexed config/dump/backup/key files, directory listings, pastes, Postman, public docs/boards, admin/ops/debug panels, dangerous parameters, SQL errors, debug pages | `GOOGLE_CSE_API_KEY`+`GOOGLE_CSE_ID` or `BRAVE_API_KEY` (Exa approximates otherwise) |
 
-Then run the returned queries with `web_search`. A hit on a secrets dork is an
-access primitive — pivot to it immediately rather than continuing recon.
+Then verify each lead (`list_surfaces(kind="lead")`): is it live or only
+archived (fetch `https://web.archive.org/web/2id_/<url>`), is it the target's,
+what does it expose — and close it with `update_lead`. A secret is an access
+primitive: validate it read-only (`secret_validation`) before anything else.
+
+`dork_search` lists the rendered queries without running them, if you want to
+run one by hand.
 
 ## How agents use this
 

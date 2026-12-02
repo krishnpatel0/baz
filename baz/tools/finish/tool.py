@@ -351,7 +351,13 @@ async def finish_scan(
         from baz.tools.coverage.tools import get_coverage_entries
         from baz.tools.finish.depth import depth_gaps, gate
 
-        refusal = gate(inner, get_coverage_entries())
+        reserve = bool(coordinator is not None and coordinator.reserve_stopped)
+        # Near the turn limit the root must be able to write its report.
+        max_turns = inner.get("max_turns")
+        used = getattr(getattr(ctx, "usage", None), "requests", None)
+        if isinstance(max_turns, int) and isinstance(used, int) and max_turns > 0:
+            reserve = reserve or used >= int(max_turns * 0.9)
+        refusal = gate(inner, get_coverage_entries(), budget_reserve=reserve)
         if refusal is not None:
             logger.info("finish_scan refused: %d depth gap(s)", len(refusal["depth_gaps"]))
             return json.dumps(refusal, ensure_ascii=False, default=str)

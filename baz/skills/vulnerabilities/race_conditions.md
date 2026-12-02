@@ -216,6 +216,15 @@ before concluding.)
 - HackerOne #429026 — duplicated retest payments; #604534 — undeletable group member.
 - Vend #331940 — loyalty claim raced for extra rewards.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Email confirmation.** Racing email change against confirmation confirmed an arbitrary address — store takeover, $15k.
+- **Money and credits.** Payouts, retest rewards, fee discounts and gift cards credited twice under parallel requests.
+- **Membership and counters.** Joining groups, voting and invite acceptance duplicated.
+- Use HTTP/2 single-packet attacks (Turbo Intruder `engine=Engine.BURP2`) or a `last-byte sync` to collapse the window; prove with your own account's balance or state.
+
 ## Proof standard (Baz)
 
 - The burst script, the per-request results, and the resulting state (balance, count of redemptions) compared with the single-request baseline.

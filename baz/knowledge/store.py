@@ -18,7 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from baz.knowledge.classes import TITLE_HINTS, normalize, payload_dirs, report_patterns
+from baz.knowledge.classes import (
+    SKILL_ALIASES,
+    TITLE_HINTS,
+    normalize,
+    payload_dirs,
+    report_patterns,
+)
 
 
 if TYPE_CHECKING:
@@ -181,8 +187,9 @@ def _search_reports(
     if vuln_class:
         clauses = []
         cls = normalize(vuln_class)
-        clauses.append("r.baz_class = ?")
-        params.append(cls)
+        for name in (cls, *SKILL_ALIASES.get(cls, ())):
+            clauses.append("r.baz_class = ?")
+            params.append(name)
         for needle in report_patterns(vuln_class):
             clauses.append("lower(r.vuln_type) LIKE ?")
             params.append(f"%{needle}%")

@@ -123,6 +123,12 @@ REPORT_CLASSES: dict[str, tuple[str, ...]] = {
 }
 
 # Fallback for reports filed without a weakness: words in the title.
+# Skill names whose reports were filed under another class.
+SKILL_ALIASES: dict[str, tuple[str, ...]] = {
+    "application_dos": ("denial_of_service",),
+    "cryptographic_failures": ("crypto",),
+}
+
 TITLE_HINTS: dict[str, tuple[str, ...]] = {
     "subdomain_takeover": ("subdomain takeover",),
     "account_takeover": ("account takeover", "ato ", "password reset"),
@@ -146,6 +152,23 @@ TITLE_HINTS: dict[str, tuple[str, ...]] = {
     "path_traversal": ("path traversal", "directory traversal", "lfi"),
     "information_disclosure": ("leak", "disclos", "exposed", "exposure"),
     "access_control": ("privilege escalation", "unauthorized", "bypass"),
+    "rate_limit_bypass": ("rate limit", "rate-limit", "brute force", "bruteforce", "otp bypass"),
+    "postmessage_and_window_attacks": (
+        "postmessage",
+        "post message",
+        "tabnabbing",
+        "window.opener",
+    ),
+    "import_export_features": (" import", " export", "importer"),
+    "team_and_invitation_flows": (
+        "invitation",
+        "invite",
+        "team member",
+        "organization",
+        "workspace member",
+    ),
+    "html_and_email_injection": ("html injection", "content spoofing", "email injection", "smtp"),
+    "application_dos": ("denial of service", "redos", "pixel flood", "resource exhaustion"),
 }
 
 # Baz class -> PayloadsAllTheThings directories.

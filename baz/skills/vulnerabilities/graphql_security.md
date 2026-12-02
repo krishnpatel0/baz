@@ -144,6 +144,16 @@ ffuf -w aliases.txt -u https://target/graphql -X POST -H 'Content-Type: applicat
 - EXNESS #1864188 — SSRF in a GraphQL query ($3,000).
 - X #885539 — private list members disclosed via GraphQL.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Filter arguments as code.** Free-form JSON filters handed to query libraries with `$where` support — unauthenticated RCE.
+- **Mutations via GET.** CSRF protection only on POST.
+- **Invitation and collaborator types.** Fields that return other users' emails and invitation tokens.
+- **Throttling only on REST.** Login/token mutations without the REST endpoint's rate limit.
+- **URL arguments.** `source`, `url`, `callback` arguments fetched server-side (SSRF).
+
 ## Triage reality
 
 - Introspection enabled alone is informative on most programs; field suggestions alone too.

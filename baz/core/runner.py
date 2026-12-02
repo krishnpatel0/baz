@@ -495,6 +495,9 @@ async def run_baz_scan(
     hydrate_notes_from_disk(state_dir)
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
+    from baz.recon import inventory as surface_inventory
+
+    surface_inventory.hydrate(state_dir)
 
     root_id: str | None = None
     if is_resume:
@@ -783,6 +786,7 @@ async def run_baz_scan(
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
             "scan_mode": scan_mode,
+            "max_turns": max_turns,
             "is_whitebox": is_whitebox,
             "is_diff_scoped": is_diff_scoped,
             "max_context_images": settings.runtime.max_context_images,

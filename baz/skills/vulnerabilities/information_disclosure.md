@@ -206,6 +206,17 @@ Quick wordlist pass for exposed files:
 - GitLab #509924 — model serialization exposing all runner tokens ($12,000); #850447 — workhorse bypass reading allowed-path files ($10,000).
 - Starbucks #716292, Snapchat #396467 — API keys and tokens leaked through public repositories.
 
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_disclosed_reports` for the full write-ups):
+
+- **Export features.** "Export as zip/CSV/PDF" and data exports that include removed attachments, hidden comments or partially disclosed content (several $10k+ reports). Always compare the export with the UI.
+- **Whole-model serialisation.** Endpoints that return a full model (`to_json`) leak tokens and secrets — runner tokens, API keys — when a feature lets you reference an object you cannot otherwise read.
+- **Mutation responses.** GraphQL mutations (invite, add collaborator) that return the invitee's email or token for any username.
+- **Caching of personal responses.** `Set-Cookie` or user data on responses marked `Cache-Control: public`.
+- **State side effects.** Changing one setting (email, plan) silently resets a privacy setting.
+- **Existence oracles.** Counts and error differences that reveal private objects (private programs, reports, repositories).
+
 ## Proof standard (Baz)
 
 - The exact field and whose data it is (your second account's, or redacted samples), the request that returns it, and why it's not intended to be visible.

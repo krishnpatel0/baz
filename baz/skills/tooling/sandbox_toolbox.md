@@ -11,10 +11,10 @@ Use the installed tool before writing your own. Each row: task → tool → note
 
 | Task | Tools |
 |---|---|
-| Subdomains / DNS | `subfinder`, `dnsx`, `massdns`, `dig` |
+| Subdomains / DNS | `subfinder`, `dnsx`, `massdns`, `dig`; on newer images also `alterx` (permutations), `tlsx` (cert SANs), `asnmap`/`mapcidr` (ASN ranges), `cdncheck` |
 | Ports / services | `naabu`, `nmap` (+NSE), `ncat` |
 | HTTP probing, screenshots, tech | `httpx -title -tech-detect -screenshot`, `whatweb`, `wafw00f`, `tech_detect` tool |
-| Crawl / archives / JS | `katana -jc`, `gospider`, `gau`, `waybackurls`, JS-Snooper, jsniper.sh, `retire`, `js-beautify` |
+| Crawl / archives / JS | `katana -jc`, `gospider`, `gau`, `waybackurls`, JS-Snooper, jsniper.sh, `retire`, `js-beautify` (the `crawl_hosts`, `url_harvest` and `js_harvest` tools wrap these); `uro`, `gowitness` on newer images |
 | Content / params | `ffuf`, `feroxbuster`, `gobuster`, `dirsearch`, `arjun`, `x8` |
 | Secrets | `trufflehog`, `gitleaks` |
 | TLS | `sslyze` |

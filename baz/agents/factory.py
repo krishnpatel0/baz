@@ -63,7 +63,18 @@ from baz.tools.proxy.tools import (
     view_request,
     view_sitemap_entry,
 )
-from baz.tools.recon import bucket_hunt, cve_queue, dork_search, dork_stats, tech_detect
+from baz.tools.recon import (
+    bucket_hunt,
+    crawl_hosts,
+    cve_queue,
+    dork_run,
+    dork_search,
+    js_harvest,
+    probe_hosts,
+    recon_subdomains,
+    tech_detect,
+    url_harvest,
+)
 from baz.tools.reporting.tool import (
     capture_evidence,
     create_dependency_report,
@@ -72,6 +83,14 @@ from baz.tools.reporting.tool import (
     get_report,
     list_reports,
     update_vulnerability_report,
+)
+from baz.tools.surface import (
+    coverage_matrix,
+    list_surfaces,
+    record_surface,
+    set_host_tier,
+    surface_summary,
+    update_lead,
 )
 from baz.tools.thinking.tool import think
 from baz.tools.threat_model.tools import (
@@ -515,7 +534,8 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
             _log_shell_command(ctx, parsed)
-        activity.record_tool("exec_command")
+        inner = getattr(ctx, "context", None)
+        caller = inner.get("agent_id") if isinstance(inner, dict) else None
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
@@ -527,6 +547,7 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
+        activity.record_tool("exec_command", agent_id=caller if isinstance(caller, str) else None)
         if isinstance(parsed, dict):
             return _annotate_running_non_tty(parsed, result)
         return result
@@ -692,14 +713,25 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     repeat_request,
     list_sitemap,
     view_sitemap_entry,
+    recon_subdomains,
+    probe_hosts,
+    url_harvest,
+    crawl_hosts,
+    js_harvest,
+    dork_run,
     dork_search,
-    dork_stats,
     bucket_hunt,
     cve_queue,
     search_disclosed_reports,
     get_disclosed_report,
     search_payload_reference,
     tech_detect,
+    list_surfaces,
+    record_surface,
+    set_host_tier,
+    update_lead,
+    surface_summary,
+    coverage_matrix,
     scope_rules,
     list_mcps,
     search_mcp_tools,

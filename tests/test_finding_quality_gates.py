@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import types
-from typing import Any
 
 import pytest
 
 from baz.agents.factory import _log_shell_command
-from baz.core import activity
-from baz.tools.finish import depth
+from baz.core import activity, execution
+from baz.core.agents import AgentCoordinator
+from baz.recon import inventory
+from baz.tools.agents_graph.tools import _health_problem
 from baz.tools.reporting.tool import _do_create
 from baz.tools.reporting.triage import triage_errors
 from tests.test_reporting_fields import _CONFIRMED_KWARGS
@@ -100,67 +101,7 @@ async def test_live_target_finding_without_evidence_steps_is_refused(
     assert any("evidence_steps is required" in e for e in result["errors"])
 
 
-# --- depth gate ------------------------------------------------------------
-
-_DEEP_WEB = {"scan_mode": "deep", "scan_targets": ["*.example.com"]}
-
-
-def _full_coverage() -> list[dict[str, Any]]:
-    return [{"risk_area": words[0]} for words in depth.CORE_CLASSES.values()]
-
-
-def _use_everything() -> None:
-    for tool in (
-        "tech_detect",
-        "cve_queue",
-        "browser_navigate",
-        "search_disclosed_reports",
-        "dork_search",
-    ):
-        activity.record_tool(tool)
-
-
-def test_shallow_deep_scan_lists_every_gap() -> None:
-    activity.reset()
-    gaps = depth.depth_gaps(_DEEP_WEB, [{"risk_area": "XSS"}])
-    text = " ".join(gaps)
-    assert "sql_injection" in text and "xss" not in text.split(":")[1].split(",")[0]
-    assert "tech_detect" in text
-    assert "browser" in text
-    assert "search_disclosed_reports" in text
-    assert "dork_search" in text
-
-
-def test_deep_enough_scan_has_no_gaps() -> None:
-    activity.reset()
-    _use_everything()
-    assert depth.depth_gaps(_DEEP_WEB, _full_coverage()) == []
-
-
-@pytest.mark.parametrize(
-    "context",
-    [
-        {"scan_mode": "quick", "scan_targets": ["*.example.com"]},
-        {"scan_mode": "deep", "scan_targets": ["/workspace/repo"]},
-        {"scan_mode": "deep", "scan_targets": ["*.example.com"], "is_diff_scoped": True},
-    ],
-)
-def test_gate_does_not_apply(context: dict[str, Any]) -> None:
-    activity.reset()
-    assert depth.depth_gaps(context, []) == []
-
-
-def test_gate_refuses_twice_then_lets_the_scan_finish() -> None:
-    activity.reset()
-    assert depth.gate(_DEEP_WEB, []) is not None
-    assert depth.gate(_DEEP_WEB, []) is not None
-    assert depth.gate(_DEEP_WEB, []) is None
-
-
-def test_gate_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    activity.reset()
-    monkeypatch.setenv("BAZ_FINISH_DEPTH_GATE", "off")
-    assert depth.gate(_DEEP_WEB, []) is None
+# Depth-gate tests live in test_recon_pipeline.py (they need the surface inventory).
 
 
 # --- shell commands are logged ----------------------------------------------
@@ -171,3 +112,44 @@ def test_shell_commands_reach_the_scan_log(caplog: pytest.LogCaptureFixture) -> 
     with caplog.at_level(logging.INFO, logger="baz.agents.factory"):
         _log_shell_command(ctx, {"cmd": "nmap -sV\n  example.com"})
     assert "exec_command agent=abc123: nmap -sV example.com" in caplog.text
+
+
+# --- supervision ----------------------------------------------------------------
+
+
+def test_health_problems_flag_agents_that_need_attention() -> None:
+    assert "crashed" in _health_problem("crashed", None, "boom", {})
+    assert "stalled" in _health_problem("waiting", "stalled", None, {})
+    assert "failing" in _health_problem("running", None, None, {"failure_streak": 4})
+    assert "no tool call" in _health_problem("running", None, None, {"idle_seconds": 1800})
+    assert _health_problem("running", None, None, {"failure_streak": 0, "idle_seconds": 5}) == ""
+
+
+def test_activity_tracks_failure_streaks_per_agent() -> None:
+    activity.reset()
+    for _ in range(3):
+        failed, error = activity.looks_failed('{"success": false, "error": "bad"}')
+        activity.record_tool("probe_hosts", agent_id="a1", failed=failed, error=error)
+    assert activity.agent_health("a1")["failure_streak"] == 3
+    activity.record_tool("probe_hosts", agent_id="a1")
+    assert activity.agent_health("a1")["failure_streak"] == 0
+
+
+@pytest.mark.asyncio
+async def test_autopilot_resumes_a_root_that_still_owes_work() -> None:
+    inventory.reset()
+    activity.reset()
+    coordinator = AgentCoordinator()
+    coordinator.statuses["root"] = "waiting"
+    context = {"parent_id": None, "scan_mode": "deep", "scan_targets": ["*.example.com"]}
+    note = await execution._autopilot_note(coordinator, "root", context)
+    assert note is not None
+    assert note.startswith("[AUTOPILOT]")
+    assert "Recon has not started" in note
+
+    coordinator.statuses["root"] = "completed"
+    assert await execution._autopilot_note(coordinator, "root", context) is None
+    coordinator.statuses["root"] = "waiting"
+    assert (
+        await execution._autopilot_note(coordinator, "root", dict(context, parent_id="p")) is None
+    )
