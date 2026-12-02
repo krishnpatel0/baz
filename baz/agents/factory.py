@@ -21,7 +21,6 @@ from baz.agents import toolsets
 from baz.agents.prompt import render_system_prompt
 from baz.config import load_settings
 from baz.config.tool_call_arguments import describe_malformed_arguments
-from baz.core import activity
 from baz.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -89,7 +88,6 @@ from baz.tools.surface import (
     list_surfaces,
     record_surface,
     set_host_tier,
-    surface_summary,
     update_lead,
 )
 from baz.tools.thinking.tool import think
@@ -534,8 +532,6 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
             _log_shell_command(ctx, parsed)
-        inner = getattr(ctx, "context", None)
-        caller = inner.get("agent_id") if isinstance(inner, dict) else None
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
@@ -547,7 +543,6 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
-        activity.record_tool("exec_command", agent_id=caller if isinstance(caller, str) else None)
         if isinstance(parsed, dict):
             return _annotate_running_non_tty(parsed, result)
         return result
@@ -730,7 +725,6 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     record_surface,
     set_host_tier,
     update_lead,
-    surface_summary,
     coverage_matrix,
     scope_rules,
     list_mcps,

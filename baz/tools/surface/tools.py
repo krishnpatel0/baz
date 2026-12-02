@@ -34,9 +34,10 @@ async def list_surfaces(
     classes their shape suggests (``category``: sensitive_file, js, api, auth,
     upload, params, redirect, ssrf, lfi, sqli, xss, idor, rce, ssti, debug).
     Leads are things to verify (archived sensitive files, secrets, dork hits).
+    ``summary`` gives counts by tier, category and lead kind, and recon done per domain.
 
     Args:
-        kind: ``host``, ``endpoint`` or ``lead``.
+        kind: ``host``, ``endpoint``, ``lead`` or ``summary``.
         domain: Only hosts under this apex domain (hosts).
         tier: Only hosts of this tier (hosts).
         host: Only endpoints of this host (endpoints).
@@ -45,6 +46,8 @@ async def list_surfaces(
         limit: Page size (max 200).
         offset: Page start.
     """
+    if kind == "summary":
+        return json.dumps(inventory.summary(), default=str)
     limit = max(1, min(int(limit), 200))
     items: list[dict[str, Any]]
     if kind == "host":
@@ -78,7 +81,7 @@ async def record_surface(
     panel you stumbled on, a credential in a public repo.
 
     Args:
-        kind: ``host``, ``endpoint`` or ``lead``.
+        kind: ``host``, ``endpoint``, ``lead`` or ``summary``.
         value: Hostname, URL, or the lead itself (URL, key, path).
         categories: For endpoints: bug classes its shape suggests (see list_surfaces).
         detail: For leads: what it is and where it was found.
@@ -137,12 +140,6 @@ async def update_lead(ctx: RunContextWrapper, values: list[str], status: str, no
     if not changed:
         return json.dumps({"error": "no lead with those values; list_surfaces(kind='lead')"})
     return json.dumps({"updated": changed, "status": status})
-
-
-@function_tool(timeout=30)
-async def surface_summary(ctx: RunContextWrapper) -> str:
-    """Counts of hosts by tier, endpoints by category, leads by kind, recon done per domain."""
-    return json.dumps(inventory.summary(), default=str)
 
 
 @function_tool(timeout=60)

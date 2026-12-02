@@ -24,7 +24,7 @@ The tools do the bulk work at low rates and write everything into the surface in
 | Endpoints and secrets in JavaScript | `js_harvest(domain)` | `remaining` is 0 |
 | Anything found by hand | `record_surface`, `set_host_tier` | — |
 
-Read the results with `list_surfaces` and `surface_summary`; `coverage_matrix` shows what recon is still missing. Files live in `/workspace/recon/<domain>/` (`names.txt`, `resolved.jsonl`, `urls/*.txt`, `crawl/*.txt`).
+Read the results with `list_surfaces` (`kind="summary"` for counts); `coverage_matrix` shows what recon is still missing. Files live in `/workspace/recon/<domain>/` (`names.txt`, `resolved.jsonl`, `urls/*.txt`, `crawl/*.txt`).
 
 ## Attack Surface
 

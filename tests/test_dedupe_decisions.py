@@ -22,12 +22,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-@pytest.fixture(autouse=True)
-def _script_only_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Dedupe behaviour, not the evidence-steps requirement (test_finding_quality_gates.py).
-    monkeypatch.setenv("BAZ_REQUIRE_EVIDENCE_STEPS", "off")
-
-
 @pytest.fixture
 def report_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ReportState]:
     monkeypatch.chdir(tmp_path)

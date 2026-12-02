@@ -31,7 +31,6 @@ from baz.config.models import (
     uses_chat_completions_tool_schema,
 )
 from baz.config.settings import DEFAULT_MAX_TURNS
-from baz.core import activity
 from baz.core.agents import AgentCoordinator, BudgetPolicy
 from baz.core.execution import (
     respawn_subagents,
@@ -588,7 +587,6 @@ async def run_baz_scan(
 
     configure_spill_writer(_spill_to_workspace)
 
-    activity.reset()
     sessions_to_close: list[SQLiteSession] = []
     interrupted = False
     finalize_watch: asyncio.Task[None] | None = None

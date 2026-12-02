@@ -10,13 +10,9 @@ coverage matrix (``baz.recon.matrix``) shows remaining work:
   ``not_applicable`` with a reason), or a ``static`` host with no baseline;
 - an open lead (archived sensitive file, secret, dork hit) nobody checked;
 
-and while the scan has never fingerprinted versions into ``cve_queue``, never
-opened a page in the browser, or never consulted prior art.
-
-There is no refusal cap by default: the scan ends when the work is done, or
-when the turn or cost budget runs out (the budget reserve lets the root
-finish). ``BAZ_FINISH_MAX_REFUSALS=N`` caps the refusals;
-``BAZ_FINISH_DEPTH_GATE=off`` disables the gate.
+The scan ends when the work is done, or when the turn or cost budget runs out
+(the budget reserve lets the root finish). ``BAZ_FINISH_DEPTH_GATE=off``
+disables the gate.
 """
 
 from __future__ import annotations
@@ -24,7 +20,6 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from baz.core import activity
 from baz.recon import inventory, matrix
 
 
@@ -34,11 +29,6 @@ CORE_CLASSES = matrix.CORE_CLASSES
 def enabled() -> bool:
     value = os.environ.get("BAZ_FINISH_DEPTH_GATE", "on").strip().lower()
     return value not in {"0", "off", "false", "no"}
-
-
-def max_refusals() -> int:
-    raw = os.environ.get("BAZ_FINISH_MAX_REFUSALS", "0").strip()
-    return int(raw) if raw.isdigit() else 0
 
 
 def missing_classes(coverage: list[dict[str, Any]]) -> list[str]:
@@ -70,23 +60,6 @@ def depth_gaps(context: dict[str, Any], coverage: list[dict[str, Any]]) -> list[
         ledger = matrix.build(coverage, scope)
         if not matrix.is_complete(ledger):
             gaps.extend(matrix.gap_lines(ledger))
-    if activity.tool_count("cve_queue") == 0:
-        gaps.append(
-            "Versions were never checked for known CVEs: cve_queue(components_json=<the "
-            "versioned_components from probe_hosts>) or tech_detect -> cve_queue, then verify "
-            "the top CVEs."
-        )
-    if activity.prefix_count("browser_") + activity.tool_count("devtools") == 0:
-        gaps.append(
-            "No agent opened a page in the browser. Client-side classes (XSS, CSRF, CORS, open "
-            "redirect, clickjacking, auth flows) need browser_navigate / browser_snapshot / "
-            "browser_fill_form / browser_network_requests, not curl alone."
-        )
-    if activity.tool_count("search_disclosed_reports", "search_payload_reference") == 0:
-        gaps.append(
-            "Prior art was never consulted: search_disclosed_reports for the stack and classes "
-            "tested, search_payload_reference for payload families that were blocked."
-        )
     return gaps
 
 
@@ -99,10 +72,6 @@ def gate(
     gaps = depth_gaps(context, coverage)
     if not gaps:
         return None
-    cap = max_refusals()
-    if cap and activity.finish_refusals() >= cap:
-        return None
-    count = activity.note_finish_refusal()
     return {
         "success": False,
         "scan_completed": False,
@@ -112,5 +81,4 @@ def gate(
             "progress. Call finish_scan again only when coverage_matrix reports complete=true."
         ),
         "depth_gaps": gaps[:60],
-        "refusals": count if not cap else f"{count}/{cap}",
     }

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from agents.tool_context import ToolContext
 
-from baz.core import activity
 from baz.recon import dorks, inventory, matrix, urls
 from baz.tools.finish import depth
 from baz.tools.recon import sweep
@@ -27,7 +26,6 @@ dork_run_module = importlib.import_module("baz.tools.recon.dork_run")
 @pytest.fixture(autouse=True)
 def _fresh_state() -> None:
     inventory.reset()
-    activity.reset()
 
 
 def _ctx(name: str, args: dict[str, Any], context: dict[str, Any] | None = None) -> ToolContext:
@@ -169,20 +167,17 @@ def test_gate_refuses_before_recon_started() -> None:
     assert any("Recon has not started" in g for g in gaps)
 
 
-def test_gate_lists_matrix_work_and_tool_gaps() -> None:
+def test_gate_lists_matrix_work() -> None:
     inventory.upsert_host("app.example.com", tier="app", probed=True)
     text = " ".join(depth.depth_gaps(_DEEP_WEB, []))
     assert "recon steps not run" in text
     assert "never crawled" in text
-    assert "cve_queue" in text and "browser" in text and "search_disclosed_reports" in text
 
 
 def test_gate_passes_when_the_pentest_is_complete() -> None:
     for step in matrix.DOMAIN_STEPS:
         inventory.mark_recon("example.com", step)
     inventory.upsert_host("app.example.com", tier="app", probed=True, crawled=True)
-    for tool in ("cve_queue", "browser_navigate", "search_disclosed_reports"):
-        activity.record_tool(tool)
     assert depth.depth_gaps(_DEEP_WEB, _full_rows("app.example.com")) == []
     assert depth.gate(_DEEP_WEB, _full_rows("app.example.com")) is None
 
@@ -192,11 +187,8 @@ def test_gate_keeps_refusing_without_a_cap() -> None:
         assert depth.gate(_DEEP_WEB, []) is not None
 
 
-def test_gate_cap_and_budget_reserve_let_the_scan_end(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_budget_reserve_lets_the_scan_end() -> None:
     assert depth.gate(_DEEP_WEB, [], budget_reserve=True) is None
-    monkeypatch.setenv("BAZ_FINISH_MAX_REFUSALS", "1")
-    assert depth.gate(_DEEP_WEB, []) is not None
-    assert depth.gate(_DEEP_WEB, []) is None
 
 
 @pytest.mark.parametrize(

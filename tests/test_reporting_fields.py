@@ -66,13 +66,6 @@ _DEP_EVIDENCE = "src/render.ts:14 imports the package."
 _DEP_REASONING = "Only scripts/import.py reaches the sink, so the impact is availability only."
 
 
-@pytest.fixture(autouse=True)
-def _script_only_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    # These tests exercise report fields, not the evidence-steps requirement
-    # (covered in test_finding_quality_gates.py).
-    monkeypatch.setenv("BAZ_REQUIRE_EVIDENCE_STEPS", "off")
-
-
 @pytest.fixture
 def report_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReportState:
     monkeypatch.chdir(tmp_path)

@@ -288,9 +288,7 @@ def render_browser(
     for i, glyph in enumerate(("<", ">", "C")):
         draw.text((16 + i * 24, 12), glyph, fill=(200, 200, 200), font=_font(16))
     draw.rounded_rectangle((100, 8, width - 16, bar_h - 8), radius=14, fill=(32, 33, 36))
-    draw.text(
-        (118, 13), url[: int((width - 150) / char_w)], fill=(232, 234, 237), font=font
-    )
+    draw.text((118, 13), url[: int((width - 150) / char_w)], fill=(232, 234, 237), font=font)
     parts.append(bar)
     if page is not None:
         if page.width != width:

@@ -12,7 +12,6 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
-from baz.core import activity
 from baz.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from baz.core.execution import notify_parent_on_terminal
 from baz.core.hooks import LLM_TURN_KEY
@@ -115,23 +114,6 @@ def _render_completion_report(
     return "\n".join(lines)
 
 
-def _health_problem(
-    status: str, wait_kind: str | None, error: str | None, health: dict[str, Any]
-) -> str:
-    """Why an agent needs its parent's attention, or "" when it looks fine."""
-    if status == "crashed":
-        return f"crashed: {str(error or '')[:200]} — respawn its task with what it learned"
-    if wait_kind == "stalled":
-        return "stalled: parked without progress — message it a concrete next step or stop it"
-    streak = int(str(health.get("failure_streak") or 0))
-    if status == "running" and streak >= 3:
-        return f"{streak} failing tool calls in a row — tell it what to change, or stop it"
-    idle = health.get("idle_seconds")
-    if status == "running" and isinstance(idle, int) and idle > 900:
-        return f"no tool call for {idle // 60} min — check on it"
-    return ""
-
-
 @function_tool(timeout=30)
 async def view_agent_graph(ctx: RunContextWrapper) -> str:
     """Print the multi-agent tree — every agent, its parent, its status.
@@ -140,11 +122,8 @@ async def view_agent_graph(ctx: RunContextWrapper) -> str:
     something specialized for that task already exists) and any time you
     want a snapshot of who's still ``running`` / ``waiting`` /
     ``completed`` / ``crashed`` / ``stopped``. Output is an indented
-    bullet list with status in brackets and each agent's activity (tool
-    calls, last tool, how long ago, failing streak); the agent that called
-    this tool is marked ``← you``. ``needs_attention`` lists agents that
-    crashed, stalled, keep failing or went quiet: act on each (message,
-    stop, or respawn) before dispatching new work.
+    bullet list with status in brackets; the agent that called this tool
+    is marked ``← you``.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -157,36 +136,13 @@ async def view_agent_graph(ctx: RunContextWrapper) -> str:
         )
 
     parent_of, statuses, names, _ = await coordinator.graph_snapshot()
-    snap = await coordinator.snapshot()
-    wait_kinds = snap.get("wait_kinds", {})
-    errors = snap.get("errors", {})
 
     lines: list[str] = []
-    attention: list[dict[str, Any]] = []
 
     def render(aid: str, depth: int) -> None:
         status = statuses.get(aid, "?")
         marker = "  ← you" if aid == me else ""
-        health = activity.agent_health(aid)
-        detail = ""
-        if health.get("calls"):
-            idle = health.get("idle_seconds")
-            detail = f" tools={health['calls']} last={health.get('last_tool')}"
-            if idle is not None:
-                detail += f" {idle}s ago"
-            if health.get("failure_streak"):
-                detail += f" failing={health['failure_streak']}"
-        lines.append(f"{'  ' * depth}- {names.get(aid, aid)} ({aid}) [{status}]{detail}{marker}")
-        problem = _health_problem(status, wait_kinds.get(aid), errors.get(aid), health)
-        if problem and aid != me:
-            attention.append(
-                {
-                    "agent": names.get(aid, aid),
-                    "id": aid,
-                    "problem": problem,
-                    "recent_errors": health.get("recent_errors") or [],
-                }
-            )
+        lines.append(f"{'  ' * depth}- {names.get(aid, aid)} ({aid}) [{status}]{marker}")
         for child, p in parent_of.items():
             if p == aid:
                 render(child, depth + 1)
@@ -204,7 +160,6 @@ async def view_agent_graph(ctx: RunContextWrapper) -> str:
             "success": True,
             "graph_structure": "\n".join(lines) or "(no agents)",
             "summary": summary,
-            "needs_attention": attention,
         },
         ensure_ascii=False,
         default=str,
