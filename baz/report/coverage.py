@@ -75,6 +75,12 @@ _RISK_SKILL_CATEGORY = "vulnerabilities"
 #: own words, so a new skill is merely matched strictly, never crashed on —
 #: but add an entry, because a false gap asserts something untrue in a report.
 _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
+    "account_takeover": (
+        "account takeover",
+        "password reset",
+        "email change",
+        "pre account",
+    ),
     "agentic_system_security": (
         "agentic",
         "agent tool",
@@ -99,6 +105,15 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     ),
     "business_logic": ("business logic", "logic flaw"),
     "csrf": ("csrf", "cross site request forgery"),
+    "clickjacking": ("clickjacking", "ui redress", "framing", "frame ancestors"),
+    "cors_misconfiguration": ("cors", "cross origin resource sharing", "origin reflection"),
+    "dns_rebinding": ("dns rebinding", "rebind"),
+    "esi_ssi_injection": (
+        "edge side include",
+        "esi injection",
+        "ssi injection",
+        "server side include",
+    ),
     "header_injection": ("header injection", "host header", "crlf"),
     "http_request_smuggling": ("request smuggling", "desync"),
     "api_authz_matrices": (
@@ -154,10 +169,19 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     ),
     "insecure_deserialization": ("deserialization",),
     "insecure_file_uploads": ("file upload",),
+    "insecure_randomness": (
+        "randomness",
+        "predictable token",
+        "predictable id",
+        "weak token",
+        "uuid",
+    ),
     "llm_prompt_injection": ("prompt injection",),
     "mass_assignment": ("mass assignment", "parameter binding"),
+    "mfa_bypass": ("mfa", "2fa", "two factor", "one time password", "otp bypass", "multi factor"),
     "nosql_injection": ("nosql",),
     "open_redirect": ("redirect",),
+    "orm_leak": ("orm leak", "orm injection", "filter injection", "relational filter"),
     "path_traversal_lfi_rfi": (
         "path traversal",
         "directory traversal",
@@ -166,6 +190,14 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "rfi",
     ),
     "prototype_pollution": ("prototype pollution",),
+    "proxy_path_confusion": (
+        "403 bypass",
+        "path normalization",
+        "reverse proxy",
+        "alias traversal",
+        "acl bypass",
+        "path confusion",
+    ),
     "race_conditions": ("race condition", "toctou"),
     "rce": ("rce", "remote code execution", "code execution", "command injection"),
     "semantic_confusion": (
@@ -174,10 +206,18 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "normalization",
         "validator sink mismatch",
     ),
+    "server_side_rendering": (
+        "pdf",
+        "html rendering",
+        "html to pdf",
+        "export renderer",
+        "headless browser",
+    ),
     "sql_injection": ("sql injection", "sqli"),
     "ssrf": ("ssrf", "server side request forgery"),
     "ssti": ("ssti", "template injection"),
     "subdomain_takeover": ("subdomain takeover",),
+    "type_juggling": ("type juggling", "loose comparison", "type confusion", "magic hash"),
     "weak_password_detection": ("password", "credential", "brute force"),
     "xss": ("xss", "cross site scripting", "script injection"),
     "xxe": ("xxe", "xml external entity", "xml entity"),

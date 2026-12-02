@@ -188,6 +188,16 @@ def check_docker_installed() -> None:
     logger.debug("Docker CLI present")
 
 
+def is_local_only_image(image: str) -> bool:
+    """True for a bare reference ("name:tag") that would resolve to Docker Hub library/.
+
+    Anything with a namespace or registry ("ghcr.io/org/x", "org/x") is an
+    explicit choice by the user and may be pulled.
+    """
+    name = image.split("@", 1)[0].rsplit(":", 1)[0] if "/" not in image else image
+    return "/" not in name
+
+
 def pull_docker_image() -> None:
     from docker.errors import DockerException
 
@@ -199,6 +209,32 @@ def pull_docker_image() -> None:
     if image_exists(client, image):
         logger.debug("Docker image already present locally: %s", image)
         return
+
+    if is_local_only_image(image):
+        # A bare name ("baz-sandbox:dev") resolves to Docker Hub's library/
+        # namespace, which Baz does not own: pulling it would run whatever
+        # someone published there. The sandbox is built locally instead.
+        console.print()
+        console.print(
+            Panel(
+                Text.assemble(
+                    ("SANDBOX IMAGE NOT FOUND", "bold red"),
+                    "\n\n",
+                    (
+                        f"{image} is not present locally; Baz never pulls bare image names.\n",
+                        "white",
+                    ),
+                    ("Build it from the repository root:\n\n", "white"),
+                    ("  docker build -f containers/Dockerfile -t baz-sandbox:dev .", "bold"),
+                ),
+                title="[bold white]BAZ",
+                title_align="left",
+                border_style="red",
+                padding=(1, 2),
+            ),
+            "\n",
+        )
+        sys.exit(1)
 
     logger.info("Pulling docker image: %s", image)
     console.print()

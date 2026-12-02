@@ -7,6 +7,23 @@
 > Every section ends in a **Testable patterns** list. Those are the checks an
 > agent should run; the prose above them is why.
 
+## Search real reports for the exact situation
+
+This page holds the distilled patterns. For the specific feature, parameter or
+technology in front of you, query the local library of thousands of disclosed
+HackerOne reports and the payload reference:
+
+| Need | Call |
+|---|---|
+| How others found and proved this class on a similar feature | `search_disclosed_reports(query="<feature/param/tech>", vuln_class="<class>")` |
+| The full steps of one close match | `get_disclosed_report(report_id)` |
+| Payload variants for a context or filter | `search_payload_reference(query="<context>", topic="<class>")` |
+
+Good moments: before working a class you have a foothold in, when a technique
+stalls, and when judging whether a finding is the kind programs accept. Results
+are patterns to try, never evidence about the current target. If the tools say
+the library is not built, carry on without them.
+
 ---
 
 ## IDOR / BOLA

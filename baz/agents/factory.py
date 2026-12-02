@@ -31,6 +31,11 @@ from baz.tools.agents_graph.tools import (
 from baz.tools.browser import browser_tools
 from baz.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from baz.tools.finish.tool import finish_scan
+from baz.tools.knowledge import (
+    get_disclosed_report,
+    search_disclosed_reports,
+    search_payload_reference,
+)
 from baz.tools.load_skill.tool import load_skill
 from baz.tools.mcp import (
     call_mcp,
@@ -701,6 +706,9 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     dork_search,
     dork_stats,
     cve_queue,
+    search_disclosed_reports,
+    get_disclosed_report,
+    search_payload_reference,
     tech_detect,
     scope_rules,
     list_mcps,

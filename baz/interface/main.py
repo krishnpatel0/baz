@@ -64,6 +64,7 @@ Additional commands:
   baz cloud ...          Use the managed Baz platform
   baz auth ...           Manage model-subscription sign-in
   baz view [RUN]         View a completed or running scan
+  baz knowledge ...      Build or inspect the disclosed-report/payload library
   baz completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
@@ -452,6 +453,12 @@ def main() -> None:
         from baz.interface.completions import run_completions
 
         sys.exit(run_completions(sys.argv[2:]))
+
+    # `baz knowledge build|status` manages the local report/payload library.
+    if len(sys.argv) > 1 and sys.argv[1] == "knowledge":
+        from baz.knowledge.cli import run_knowledge
+
+        sys.exit(run_knowledge(sys.argv[2:]))
 
     # `baz cloud …` drives the managed platform (app.baz.ai) and exits;
     # it needs no target, Docker, or scan setup.
