@@ -298,3 +298,14 @@ site:{domain} intitle:"Error" "at line"
 4. **Scope check before active follow-up.** A dork hit on
    `staging.{domain}` is *still in scope* if `{domain}` is; a hit on
    `acme-partner.com` is not, no matter how interesting.
+
+## Real-world patterns
+
+- Khan Academy #1210043 — enumerating all class codes via Google dorking.
+- Mars #2055081 — a dork leading to unsubscribing anyone from all emails; #3376598 — sensitive data via an indexed export endpoint.
+- Shopify #808762 — exposed admin panel of an internal instance.
+
+## Triage reality
+
+- A dork result is a lead: report the vulnerability you reach through it (exposed data, unauthenticated function), with the dork as discovery context. Indexed public pages are not findings.
+

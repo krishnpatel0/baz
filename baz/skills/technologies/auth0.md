@@ -185,6 +185,20 @@ Inventory which Rules, Hooks, and Actions actually execute in the tenant. Check 
 4. Pair with `oauth` and `authentication_jwt` skills for flow/token layer testing
 5. Management API M2M creds in CI logs are high-value — search GitHub, buckets, artifacts
 
+## Real-world patterns
+
+`search_disclosed_reports(query="sso <issue>")`, `query="okta"`, `query="auth0"`:
+
+- Grammarly (Superhuman) #976603 — DoS of any organisation's SSO opening the door to takeovers ($10,500).
+- Snapchat #265943 — stealing SSO login tokens ($7,500).
+- Trint #638635 — Zendesk SSO JWT generated client-side.
+- Ubiquiti #172137 — SSO authentication bypass via a taken-over subdomain.
+
+## Triage reality
+
+- Paid: token theft through redirect/callback flaws, tenant misconfigurations allowing signup into a private tenant, unverified email trust (`account_takeover`), rules/actions leaking secrets.
+- Auth0 tenant name or client ID disclosure: not a finding (public by design).
+
 ## Summary
 
 Auth0 security spans tenant configuration (callbacks, MFA, Rules) and downstream API token validation (`aud`, `scope`, `permissions`, `org_id`). A perfectly configured Universal Login fails if the API accepts tokens without enforcing Auth0's authorization model.

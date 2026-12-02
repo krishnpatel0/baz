@@ -214,6 +214,55 @@ query IDOR {
 9. Use timing/size/ETag differentials for blind confirmation when content is masked
 10. Prove impact with precise before/after diffs and role-separated evidence
 
+## Probe → signal
+
+Run every probe twice: as the **owner** (control) and as **another user** (test).
+Two identities in the browser tools (`browser_*` with separate tabs/sessions) or
+two cookies with `repeat_request`. Compare bodies, not status codes.
+
+| Probe | Request shape | Vulnerable signal |
+|---|---|---|
+| Direct swap | `GET /api/invoices/{B_id}` with A's session | B's data (B's email/name/amount) in the body |
+| Write swap | `PATCH /api/users/{B_id}` `{"display_name":"pwn-marker"}` as A | 2xx and B's record shows the marker when B reads it |
+| Delete swap | `DELETE /api/items/{B_id}` as A | B's item gone from B's list (use a throwaway item you created as B) |
+| Added owner param | `GET /api/me/orders?user_id={B}` or body `{"account_id":B}` on endpoints that normally infer it | B's orders — the "current user" shortcut was overridden |
+| Wrapped id | `{"id":[B]}`, `{"id":{"id":B}}`, `id=B.0`, `id=00B`, `id[]=B` | check runs on the scalar, data layer consumes the wrapper |
+| Pollution | `?id=A&id=B`, JSON `{"id":A,"id":B}` | the check reads one copy, the query uses the other |
+| Version drift | same call on `/v1/`, `/api/legacy/`, mobile host, GraphQL | old surface lacks the fix |
+| Method drift | `GET` → `POST`/`PUT`, `X-HTTP-Method-Override` | different handler, no middleware |
+| Child object | `/projects/{A_proj}/files/{B_file}` | parent checked, child not |
+| Export / async job | start export as A for B's resource, or fetch `/exports/{B_job}` | B's file downloaded |
+| Indirect reference | share links, attachments, invite tokens from B used by A | access without being a member |
+| Unauthenticated | strip `Authorization`/cookies entirely on each working swap | data returned to nobody — highest severity |
+
+Seed IDs before guessing: list/search/autocomplete, notifications, exports,
+websocket frames, JS bundles (`reconnaissance/javascript_analysis`), and
+`list_requests` over everything the second user did in the browser.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="<object> <action>", vuln_class="idor")` — for
+example `query="export download"`, `query="graphql mutation delete"`. Public cases:
+
+- Snapchat #1819832 — delete anyone's Spotlight content remotely ($15,000).
+- GitLab #743953 — steal private objects of other projects via project import ($20,000).
+- Reddit #1213237 — delete all DMs on RedditGifts.
+- HackerOne #2122671, #1969141 — IDOR-based deletion of other users' certifications and campaigns; #2487889 — private report details via `/bugs.json`.
+- Shopify #2207248 — IDOR in GraphQL `BillingDocumentDownload`/`BillDetails`.
+- Mozilla #3154983 — account deletion through session misbinding.
+
+## Proof standard (Baz)
+
+- Two accounts you own, named in the report (attacker A, victim B), each with its own object.
+- `evidence_steps`: (1) B's request for its own object (baseline), (2) A's identical request with B's id — `expect` on a value only B's record contains, (3) for writes, B re-reading the object showing the change.
+- Attach the `http_exchange_ids` of both exchanges (A's attack and B's baseline).
+- State scale: how ids are obtained (sequential, leaked in X, enumerable), and whether it works unauthenticated.
+
+## Triage reality
+
+- Rejected or downgraded: unguessable UUIDs with no leak source ("theoretical"), objects that are public by design, ids only of your own two accounts with no path to real ids, self-IDOR (A changing A).
+- Raises severity: write/delete over read, PII/financial data, cross-tenant (org) boundary, no auth required, ids enumerable or leaked elsewhere.
+
 ## Summary
 
 Authorization must bind subject, action, and specific object on every request, regardless of identifier opacity or transport. If the binding is missing anywhere, the system is vulnerable.

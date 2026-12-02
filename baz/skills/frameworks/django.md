@@ -214,6 +214,19 @@ Static analysis is the fastest way to reach the sinks above in white-box scope. 
 
 For the `SECRET_KEY` → signed-cookie forgery path noted under Session Issues, Django's own `django.core.signing` is the "tool": with a leaked key you can mint valid `signing.dumps()` values using the consumer's serializer and signing salt. Inspect `SESSION_SERIALIZER` and the installed implementation: the session-RCE path requires a reachable pickle-backed serializer; JSON sessions do not provide it. Password-reset tokens instead use `PasswordResetTokenGenerator`, with user state and timestamp in the digest, rather than the generic `signing.dumps()` format ([Django 5.0 removals](https://docs.djangoproject.com/en/5.0/releases/5.0/#features-removed-in-5-0), [token implementation](https://github.com/django/django/blob/stable/5.2.x/django/contrib/auth/tokens.py)).
 
+## Real-world patterns
+
+`search_disclosed_reports(query="django <issue>")`:
+
+- MTN #2201370 — information disclosure through enabled Django debug mode.
+- Snapchat #128114 — Django admin panel reached with brute-forced credentials ($1,000).
+- Django #3335709 — SQL injection in the ORM via an unvalidated `_connector` in Q objects; CVE-2024-53908 (#2882887) — `HasKey` SQLi on Oracle: check the Django version (`tech_detect` → `cve_queue`) when user input reaches ORM internals.
+
+## Triage reality
+
+- Debug page with settings/SECRET_KEY → high (secret key enables session forgery and signed-value tampering); debug page without secrets → low.
+- `/admin/` reachable is not a finding; weak/default credentials on it are (never brute-force production — check program rules).
+
 ## Summary
 
 Django's defaults help (CSRF middleware, template auto-escape) but DRF, raw SQL, custom permissions, and deployment settings introduce frequent gaps. Test every endpoint with role-separated principals and verify object-level enforcement on querysets, not just authentication presence.

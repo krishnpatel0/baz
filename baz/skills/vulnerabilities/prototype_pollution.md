@@ -137,6 +137,36 @@ Detection is mostly about payload shapes (above) plus a couple of light helpers.
 
 For server-side gadget hunting there is no reliable one-click tool — enumerate `node_modules` in white-box scope and match polluted keys to sinks (`ejs`/`pug` `outputFunctionName`, `child_process` `shell`/`NODE_OPTIONS`) as covered above.
 
+## Probe → signal (quick)
+
+| Side | Probe | Vulnerable signal |
+|---|---|---|
+| Client | `?__proto__[bazpp]=1`, `#__proto__[bazpp]=1`, `?constructor[prototype][bazpp]=1` then in DevTools (`devtools` tool / `browser_evaluate`) `({}).bazpp` | `"1"` → polluted |
+| Client gadget | known gadgets for libraries on the page (jQuery `$.extend`, Google Analytics/GTM, DOMPurify config, Vue/Angular templates, `sanitize-html`) | DOM XSS (`xss`) |
+| Server (JSON) | `{"__proto__":{"bazpp":"1"}}` to merge/update endpoints, then a request whose response serialises a fresh object | `bazpp` appears in unrelated responses |
+| Server, safe detection gadgets | `{"__proto__":{"json spaces":10}}` (Express → indented JSON), `{"__proto__":{"status":510}}`, `{"__proto__":{"exposedHeaders":["bazpp"]}}` (cors) | response format/status changes — proves pollution without breaking the app |
+| Server gadget | `child_process` options (`shell`, `NODE_OPTIONS`, `env`), EJS/Pug/Handlebars options | RCE — only with permission (`frameworks/express`) |
+
+Server-side pollution is **process-wide and persists** until restart: use unique
+property names, prefer the reversible detection gadgets above, and say so in the report.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="prototype pollution")`:
+
+- Elastic #998398 — prototype pollution to XSS on blog.swiftype.com via `__proto__` in the hash.
+- GitLab #1106238 — stored XSS through a Mermaid prototype-pollution bug ($3,000).
+- Node.js third-party modules #712065 (lodash), #719856 (dot-prop), #968355 (i18next) — library-level pollution; check versions with `retire`.
+
+## Proof standard (Baz)
+
+- Client: the URL, the DevTools evaluation showing the polluted property, then the gadget firing (alert with `document.domain`) in the browser tool.
+- Server: the polluting request and the later unrelated response showing the effect (status/format/header), plus the cleanup note.
+
+## Triage reality
+
+- Pollution without a gadget is low/informative on most programs; with XSS or RCE it is high/critical.
+
 ## Summary
 
 Any unsafe recursive merge of user-controlled keys is a prototype pollution candidate. Block `__proto__`, `constructor`, and `prototype` keys, use null-prototype objects, and validate impact with behavioral proof — not just reflected keys.

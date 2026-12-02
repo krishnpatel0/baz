@@ -116,3 +116,13 @@ the hostname stops serving your marker. Note both actions in the report.
 - Fingerprinting from a screenshot of someone else's blog post
 - Skipping the claim step because it "obviously would work"
 - Leaving claimed resources live
+
+## Real-world patterns
+
+- Uber #219205 — the classic escalation: takeover of a subdomain trusted by auth.uber.com → authentication bypass.
+- Ubiquiti #172137 — SSO bypass through a taken-over subdomain.
+- HackerOne #1598347 — deleted S3 bucket still referenced by a live page → stored XSS.
+
+These show why verification should note **what trusts the subdomain** (cookies,
+OAuth/CSP/CORS allowlists, script includes) — that decides severity.
+

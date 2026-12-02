@@ -233,3 +233,10 @@ Server vs client render differences can enable gadget-based XSS.
 - Leaked credentials tested with minimal read-only calls; filter placeholders
 - `__NEXT_DATA__` exposure: verify cross-user (User A's props shouldn't contain User B's PII), confirm exposed fields not in DOM
 - Path normalization bypasses: show differential responses (403 vs 200), redirects don't count
+
+## Triage reality
+
+- Paid: middleware authorization bypass (CVE-2025-29927 `x-middleware-subrequest` on unpatched versions — version-check first), SSRF via image optimiser (`/_next/image?url=`) or server actions fetching user URLs, cache poisoning of ISR/SSG pages, data leaks in `__NEXT_DATA__`/RSC payloads of other users.
+- Informative: `_buildManifest.js` route listing, source maps of public code, framework version disclosure.
+- Use `reconnaissance/javascript_analysis` on `/_next/static/` chunks to map API routes and server actions before testing them.
+

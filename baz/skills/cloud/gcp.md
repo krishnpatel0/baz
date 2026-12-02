@@ -189,6 +189,20 @@ curl -H "Metadata-Flavor: Google" \
 4. Combine with `kubernetes` skill when target runs on GKE
 5. Firebase-hosted apps often use GCP project underneath — pivot from web to GCP project ID in configs
 
+## Real-world patterns
+
+`search_disclosed_reports(query="google cloud <issue>")`, `query="gcs bucket"`:
+
+- Vimeo #549882 — SSRF leaking internal Google Cloud data (SSH keys) through an upload function.
+- Uber #519044 — publicly exposed HashiCorp Vault on GCP-hosted staging.
+- Kubernetes #1842829 — privilege escalation in kOps on GCE ($2,500).
+
+## Triage reality
+
+- Metadata reached via SSRF: high/critical — stop at the service-account email (`exploitation/post_exploitation`).
+- Public GCS buckets with intended public content: not a finding; `allUsers` write or sensitive listings: high.
+- Firebase/Firestore rules belong to `technologies/firebase`.
+
 ## Summary
 
 GCP security requires least-privilege IAM, no public data paths, tight metadata/scopes on compute, and protected service account keys. Enumerate from any credential or shell — even read-only GCS access often reveals escalation artifacts.

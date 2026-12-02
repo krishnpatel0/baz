@@ -65,3 +65,24 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:github.com/sqlmapproject/sqlmap/wiki/usage sqlmap <flag>`
+
+## Baz defaults and evidence
+
+- Traffic: sqlmap honours `http_proxy`, so requests land in the scan proxy; add `--proxy=http://127.0.0.1:48080` explicitly if you unset the env.
+- Rate and safety: `--batch --delay=1 --threads=1 --risk=1 --level=2` first; raise `--level/--risk` only on a confirmed parameter. Avoid `--risk=3` on production (OR-based payloads can modify data).
+- Feed exact requests: save one from `view_request` to `req.txt` and use `-r req.txt -p <param>` so cookies, headers and body match what the app expects.
+- WAF: `--tamper=space2comment,between,randomcase` and friends — method in `exploitation/waf_bypass`.
+
+## Reading results
+
+| sqlmap says | Means | Do |
+|---|---|---|
+| "might be injectable" / "heuristic test shows" | a hint only | keep testing; not a finding |
+| "is vulnerable" with a technique (boolean/time/error/UNION) | confirmed by sqlmap | reproduce one true/false (or 0 s/5 s) pair by hand in `evidence_steps` |
+| Time-based only, on a slow endpoint | likely false positive from latency | rerun with `--time-sec=7` and compare against control timings |
+| "all tested parameters do not appear to be injectable" | at this level/risk/technique | try other positions (headers, cookies, JSON keys, ORDER BY), not just more risk |
+| DBMS banner, current user, DB name | the minimal proof set | stop there unless impact needs one table count (`exploitation/post_exploitation`) |
+
+Do not run `--dump-all`, `--os-shell`, `--file-write` on bug-bounty targets
+without explicit permission.
+

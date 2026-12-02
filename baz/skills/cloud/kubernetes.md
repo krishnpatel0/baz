@@ -222,6 +222,20 @@ kubectl get pods -o json | jq '.items[].spec.containers[].image' | grep ':latest
 8. DNS from inside a pod reveals service names: `dig +short SRV *.*.svc.cluster.local`
 9. When testing RBAC, try `--as=` impersonation to check what other service accounts can do
 
+## Real-world patterns
+
+`search_disclosed_reports(query="kubernetes <component>")` (the Kubernetes program discloses many reports):
+
+- Kubernetes #1728174 — ingress-nginx annotation injection to command execution ($2,500); #2701701 — injection in an Ingress path parameter.
+- Kubernetes #2231019 — CVE-2023-5528 storage-plugin input sanitisation to privilege escalation ($5,000).
+- Kubernetes #1580493 — validation bypass in AWS IAM Authenticator ($2,500).
+- Kubernetes #746000 — subdomain takeover via dangling Route 53 NS records.
+
+## Triage reality
+
+- From a web bug: SA token readable or kubelet/API reachable from an SSRF/RCE → high/critical, proven with `kubectl auth can-i --list` (read-only).
+- Anonymous read on `/version` or `/healthz` alone is informative; anonymous `pods`/`secrets` listing is critical.
+
 ## Summary
 
 Kubernetes security failures typically chain: a single misconfigured role binding or missing network policy enables lateral movement, which leads to secret extraction, which leads to cloud credential access. Test the chain, not just individual findings. Start from the auth context you have, enumerate what it can reach, and escalate methodically.

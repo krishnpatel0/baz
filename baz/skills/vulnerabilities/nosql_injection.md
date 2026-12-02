@@ -284,6 +284,24 @@ DoS surface (use only with explicit authorization scope):
 6. Automate `$regex` extraction with binary search: 7 requests per character vs 94 with linear search
 7. GraphQL resolvers are an underexplored entry point — try operator objects in any input type that reaches a NoSQL filter, and use introspection to find candidate fields
 
+## Real-world patterns
+
+`search_disclosed_reports(query="nosql injection <feature>")`, `query="mongodb"`:
+
+- Rocket.Chat #1130721 — pre-auth blind NoSQL injection to RCE; #1130874 — post-auth blind NoSQL injection in `users.list` to RCE; #2580062 — NoSQL injection leaking visitor tokens and messages.
+- Rocket.Chat #3687142 — reading every file by predicting MongoDB ObjectIds (`insecure_randomness`).
+- flintcms #386807 — account takeover through blind MongoDB injection in password reset.
+
+## Proof standard (Baz)
+
+- Login bypass: the operator payload (`{"username":{"$ne":null},"password":{"$ne":null}}`) and the session it returns for **your** test account (constrain with `username` = your account to avoid logging in as someone else).
+- Blind extraction: a boolean oracle pair and a short prefix of a value from your own second account.
+
+## Triage reality
+
+- Paid: auth bypass, data extraction across users, `$where`/server-side JS execution.
+- Rejected: operator injection that only changes your own results.
+
 ## Summary
 
 NoSQL injection exploits the same root cause as SQL injection — user input controlling query structure — but through operator embedding rather than syntax breaking. MongoDB is the primary target; enforce schema validation, use parameterized equivalents (strict mode, typed schemas), and never pass raw user input as a query object.

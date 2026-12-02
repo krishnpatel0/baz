@@ -166,3 +166,16 @@ behind it. Prefer short, single-shot proofs and record timing immediately after.
 - Leaving a desynced connection poisoning real users while you write up
 - Assuming HTTP/2 ⇒ no smuggling (the opposite is true on conversion edges)
 - Capturing and keeping other users' cookies beyond the proof
+
+## Real-world patterns
+
+`search_disclosed_reports(query="http/2 <issue>")`, `query="h2c smuggling"`:
+
+- HackerOne #493176 — partial report-content leakage via HTTP/2 concurrent stream handling ($2,500).
+- Apache Tomcat CVE-2024-34750 (Internet Bug Bounty #2586226) — HTTP/2 connector DoS ($4,920).
+- curl #3630310, #3335085 — HTTP/2 push and connection-reuse issues (client-side; relevant when the target's backend is the client).
+
+## Triage reality
+
+- Desync proven with a self-contained differential = high; capturing other users' responses = critical. Crash-only HTTP/2 DoS is usually out of scope on bug-bounty programs (in scope for IBB/open-source).
+

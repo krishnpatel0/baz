@@ -267,6 +267,39 @@ Handlebars itself is harder (default helpers are restricted), but custom helpers
 7. Output not reflected? Time-based and OAST work as well as for SQLi — `${T(java.lang.Thread).sleep(5000)}` for SpEL, `{{cycler.__init__.__globals__.__import__('time').sleep(5)}}` (or the `request.application.__globals__.__builtins__` walk in Flask) for Jinja — bare `__import__` is not in the template namespace and will raise `UndefinedError`
 8. Email previews and PDF generators are gold mines — they're often built on the same engine as the public site but exposed to less-validated input flows
 
+## Probe → signal (quick)
+
+| Step | Probe | Vulnerable signal |
+|---|---|---|
+| Detect | `${{<%[%'"}}%\.` in every reflected/stored field (names, templates, email subjects, PDF fields) | template error or partially consumed output |
+| Confirm evaluation | `{{7*7}}`, `${7*7}`, `<%= 7*7 %>`, `#{7*7}`, `@(7*7)`, `{{=7*7}}` | `49` |
+| Identify engine | `{{7*'7'}}` → `49` Twig / `7777777` Jinja2; error text; framework (`tech_detect`) | engine named |
+| Execute | engine-specific RCE (tables above; sandbox escapes in `exploitation/advanced_techniques`) | `id` output |
+| Blind | time/OOB payloads (`exploitation/blind_oob_exploitation`) | delay / callback |
+
+Stored contexts matter most: email templates, notification templates, invoice/PDF
+templates, CMS/theme editors, "custom message" fields rendered by staff tools.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="template injection <engine>")`:
+
+- Uber #125980 — Flask/Jinja2 template injection ($10,000).
+- Shopify #423541 — SSTI in Return Magic email templates.
+- Unikrn #164224 — Smarty template injection to RCE.
+- Mail.ru #536130 — path traversal, SSTI and RCE on an acquisition ($2,000).
+- Ubiquiti #301406 — Twig injection giving file-system access.
+
+## Proof standard (Baz)
+
+- The evaluation marker (`49`), then one harmless command output (`id`) or file read, captured as `evidence_steps` with `expect`.
+- Name the engine and how it was identified.
+
+## Triage reality
+
+- Client-side template injection (AngularJS `{{constructor.constructor(...)}}`) is XSS, not SSTI — report it as such.
+- Evaluation without escape (sandboxed, no dangerous objects) is medium at best; RCE is critical.
+
 ## Summary
 
 SSTI is fundamentally different from XSS at the same syntactic location: the payload runs on the server, in the host language, with whatever objects the engine exposes. Engine fingerprinting via the math-probe table narrows the search space immediately. From there it's a race between the sandbox's denylist and the language's reflection capability — and the language usually wins. Treat any user input that reaches a template renderer (not a templated context variable) as RCE-shaped until proven sandboxed.

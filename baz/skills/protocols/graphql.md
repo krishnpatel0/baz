@@ -279,3 +279,11 @@ GET with query params
 - Federation bypass: `_entities` accessing data without subgraph auth
 - Minimal payloads with exact selection sets and variable shapes
 - Document exact resolver paths that missed enforcement
+
+## Real-world patterns
+
+See `vulnerabilities/graphql_security` for the probe → signal table and public
+cases (HackerOne #489146 and #792927, Shopify #2207248, Mozilla #3782701,
+EXNESS #1864188). `search_disclosed_reports(query="graphql <operation>")` finds
+cases for a specific mutation or type.
+

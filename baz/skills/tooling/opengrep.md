@@ -67,3 +67,18 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:github.com/opengrep/opengrep <flag>`
+
+## Reading results
+
+| Hit type | Do |
+|---|---|
+| Source-to-sink taint finding (user input reaches `exec`, SQL string, template, file path) | trace the path by hand: is the input really attacker-controlled, is there validation/sanitisation between, is the endpoint reachable? Then prove it dynamically |
+| Pattern-only hit (dangerous function used) | a lead — find a caller with attacker input before spending more time |
+| Hits in tests, fixtures, examples, vendored code | usually ignore |
+| Many hits of one rule | sample 3–5 and decide whether the rule is noisy for this codebase |
+| Secrets rules | validate with `reconnaissance/secret_validation` |
+
+White-box workflow and reporting: `custom/source_aware_sast`,
+`analysis/source_aware_discovery`. A static hit is never reported alone — show
+reachability and, where the target is live, a working request.
+

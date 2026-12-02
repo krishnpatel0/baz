@@ -152,6 +152,19 @@ For black-box testing, compare an ordinary operand with option-prefixed, delimit
 - On Windows, keep data in wide-character APIs and verify child-runtime parsing rules.
 - Enforce authorization again at the privileged operation selected by the CLI.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="flag injection")`, `query="argument injection <tool>"`:
+
+- GitLab #658013 — git flag injection → file overwrite → RCE ($12,000); #653125, #682442 — further git flag injections ($3,500, $7,000).
+- Imgur #212696 — RCE via argument injection into `gm convert`.
+- Phabricator #1070247 — git flag injection to arbitrary file write.
+- Weblate #3874004 — incomplete fix for a Mercurial argument injection (always retest fixes).
+
+## Triage reality
+
+- Option interpreted but harmless (`--version` output) = proof of injection, low until an impactful option is shown; file write/read or command execution via the tool's options = high/critical.
+
 ## Summary
 
 Argument injection is control of a trusted program's behavior through its argv or a parser reached from argv. Preserve parser boundaries in the model: list-form execution, command-string tokenization, Windows runtime conversion, option parsing, and response/config-file parsing are distinct stages with distinct exploit conditions.

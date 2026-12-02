@@ -143,3 +143,14 @@ Keep sibling fields and credentials constant across the evidence pair. Prefer ob
 - Add regression tests using paired true and false predicates for every previously vulnerable field.
 
 Do not conclude `exact match`, `safe`, or `ruled out` until the paired matrix ran on every candidate scalar sink, or a specific non-concatenating control was identified.
+
+## Real-world patterns
+
+- Mozilla #3782701 — unauthenticated RCE through a GraphQL filter argument evaluated by sift `$where` ($12,000).
+- HackerOne #435066 — SQL injection through a GraphQL argument.
+- Search `search_disclosed_reports(query="filter injection")`, `query="odata"`, `query="elasticsearch query"` for engine-specific cases.
+
+## Triage reality
+
+- Filter/operator injection that only widens your own results: low. Cross-user data (`orm_leak`-style extraction), auth bypass or code evaluation: high/critical.
+

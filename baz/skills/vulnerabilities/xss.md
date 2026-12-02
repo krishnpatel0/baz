@@ -234,6 +234,12 @@ AngularJS template injection where `angular` is on the page and CSP blocks
 This is the standard CSP bypass path when the page loads AngularJS and CSP
 blocks inline scripts but not eval (unsafe-eval allowed).
 
+### Behind a WAF
+
+A blocked payload is not a fixed bug. Confirm the block is the WAF, bisect the
+token it keys on, then change tag/event/encoding shape — `exploitation/waf_bypass`
+(and `dalfox --waf-evasion`). Prove the result in the browser tool.
+
 ## Framework-Specific
 
 ### React
@@ -331,6 +337,28 @@ blocks inline scripts but not eval (unsafe-eval allowed).
 6. Treat SVG/MathML as first-class active content; test separately
 7. Re-run tests under different transports and render paths (SSR vs CSR vs hydration)
 8. Test CSP/Trusted Types as features: attempt to violate policy and record the violation reports
+
+## Real-world patterns
+
+`search_disclosed_reports(query="<context> xss <feature>", vuln_class="xss")`, e.g. `query="stored xss markdown"`, `query="dom xss postmessage"`, `query="xss redirect parameter"`:
+
+- GitLab #526325 — stored XSS in wiki pages; #1212822 — stored XSS in Mermaid while viewing Markdown.
+- Imgur #484434 — stored XSS on profiles.
+- Valve #409850 — XSS in the Steam React chat client ($7,500).
+- Slack #146336 — XSS via a parameter in the location hash.
+- Reddit #1962645 — redirect parameter allowing XSS on accounts.reddit.com ($5,000).
+- CS Money #1010466 — blind XSS through image upload.
+
+## Proof standard (Baz)
+
+- Browser-tool execution on the target origin: `alert(document.domain)` (or a console marker via `devtools`) — never a screenshot of the payload in the HTML alone.
+- Stored: execution in a **second** account's session viewing the content; blind: your callback with the admin page URL/DOM.
+- Show impact where possible: read a CSRF token or call an API as the victim (`exploitation/exploit_chaining`).
+
+## Triage reality
+
+- Rejected: self-XSS, XSS on sandboxed/user-content domains, `alert` only in your own preview, XSS needing unrealistic interaction, payload reflected but blocked by CSP with no bypass.
+- Higher: stored over reflected, admin/staff context, no interaction, chained to ATO.
 
 ## Summary
 

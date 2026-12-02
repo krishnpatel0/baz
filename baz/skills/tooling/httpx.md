@@ -80,3 +80,17 @@ Companion: `wafw00f <url>` fingerprints the WAF/CDN in front of a target
 (Cloudflare, Akamai, AWS WAF, etc.). Run it once after httpx confirms the
 host is live — the WAF identity decides whether to throttle fuzzing,
 swap to evasion payload sets, or assume blocking and route differently.
+
+## Reading results
+
+| Field / pattern | Means | Do |
+|---|---|---|
+| Same title + size across many hosts | shared default page / parked / CDN placeholder | dedupe; test one |
+| `401/403` with an internal-looking title | protected app worth access-control testing | `proxy_path_confusion`, `broken_function_level_authorization` |
+| Tech: Jenkins, Grafana, Kibana, GitLab, Jupyter, Argo, phpMyAdmin | product with known exposure patterns | the matching `technologies/*` skill; `tech_detect` → `cve_queue` |
+| Cloud error bodies ("NoSuchBucket", "There isn't a GitHub Pages site here") | possible takeover | `subdomain_takeover` |
+| CDN headers only on some hosts | others may be origin servers | `reconnaissance/origin_and_waf` |
+
+Screenshots for triage: `httpx -l hosts.txt -screenshot -srd screens/` then
+`view_image` a sample (`reconnaissance/vhost_and_visual_recon`).
+

@@ -195,3 +195,9 @@ Sub-apps at `/admin`, `/static`, `/metrics` may bypass global middlewares. Verif
 - Header/proxy manipulation showing altered outcomes (Host/XFF/CORS)
 - Minimal payloads for template injection, SSRF, token misuse with safe/OAST oracles
 - Document exact dependency paths (router-level, route-level) that missed enforcement
+
+## Triage reality
+
+- `/docs`, `/redoc`, `/openapi.json` exposed: informative on its own — use it as the map for `idor`, `broken_function_level_authorization` and `mass_assignment` (Pydantic models accept extra fields only if configured, so test them).
+- Paid: dependency-injected auth missing on some routes (compare the OpenAPI security requirements with actual behaviour), IDOR through path params, SSRF in background tasks, debug tracebacks with secrets.
+

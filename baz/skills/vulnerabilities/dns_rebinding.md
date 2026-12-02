@@ -49,7 +49,7 @@ Reference: `search_payload_reference(query="dns rebinding", topic="dns_rebinding
 - PortSwigger #3176157 — DNS rebinding SSRF in an MCP server tool reached the internal network.
 - Nextcloud #2115212, Concrete CMS #1369312, Rocket.Chat #3473145 — SSRF mitigations bypassed by rebinding.
 - Omise #1716069 — `/test/webhooks` vulnerable to rebinding.
-- Node.js #1714979 — DNS rebinding against `--inspect`.
+- Internet Bug Bounty (Node.js) #1714979 — DNS rebinding against `--inspect`.
 
 ## Proof standard
 

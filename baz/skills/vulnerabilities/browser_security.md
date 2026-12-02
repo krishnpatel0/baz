@@ -193,6 +193,20 @@ Also inspect DevTools network initiators, service workers, storage, CSP violatio
 6. Keep browser-version claims narrow and retest; these behaviors change faster than server-side primitives.
 7. Prefer a small state-machine explanation over a large payload catalog.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="postmessage xss")`, `query="xs-leak"`, `query="service worker"`:
+
+- HackerOne #398054 — DOM XSS via postMessage, and #499030 — bypass of that fix.
+- Upserve #603764 — DOM XSS via postMessage on login ($2,500).
+- Shopify #231053 — XSS on any shop via the structured clone algorithm in a postMessage listener ($3,000).
+- HackerOne #207042 — stealing contact-form data via Marketo postMessage frame-jumping.
+- Automattic #2371019 — DOM XSS across domains through postMessages.
+
+## Triage reality
+
+- postMessage handlers without origin checks are only a finding with a sink or a sensitive action reached; XS-leaks are paid when they reveal user-specific secrets (search results, account state) cross-origin, typically medium.
+
 ## Summary
 
 Browser exploitation is state-machine exploitation. Map origins, context references, policies, workers, storage, navigation, and decoding as one system. Prove each state transition with browser evidence, then chain only the primitives that survive the target's browser and interaction constraints.

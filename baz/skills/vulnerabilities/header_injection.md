@@ -211,6 +211,37 @@ The `X-Forwarded-*` family is informational — there is no protocol guarantee a
 6. Before claiming a CRLF win, verify the second line landed as a real header in the cache or downstream consumer — many servers strip CRLF silently
 7. Outbound email flows are a separate but related surface — user input flowing into SMTP headers (To, Cc, Subject, Reply-To) is its own injection class with the same root cause
 
+## Probe → signal (quick)
+
+| Probe | Vulnerable signal |
+|---|---|
+| `Host: attacker.tld` (and `X-Forwarded-Host`, `X-Host`, `X-Forwarded-Server`, `Forwarded: host=`) on password reset, email verification, invite, absolute-link pages | links/emails/redirects built with `attacker.tld` — reset token poisoning (`account_takeover`) |
+| Duplicate `Host` headers, absolute-URI request line `GET https://target/ HTTP/1.1` + `Host: attacker` | routing vs link-building disagree |
+| Host on a cacheable page | poisoned cached response (`cache_poisoning`) |
+| `%0d%0aSet-Cookie:%20baz=1` in redirect params / header-reflected values | injected header in the response (CRLF) |
+| `%0d%0a%0d%0a<script>...` | response splitting → XSS |
+| Unicode newlines (`%E5%98%8A%E5%98%8D` = U+560A/U+560D) on Node/Java servers that downcast to Latin-1 | CRLF via encoding |
+| Email headers: `name%0aBcc: you@yours` in contact/invite forms | extra recipients (SMTP header injection) |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="host header password reset")`, `query="crlf injection"`:
+
+- Concrete CMS #226659 — password reset link hijacking via Host header poisoning.
+- Shopify #1096609 — Host header cache poisoning causing DoS ($2,900); #2279572 — header injection in pitchfork + Rack 3.
+- Internet Bug Bounty #590020 — CRLF injection in Python's urllib.
+- Aiven #1200647 — Grafana RCE via SMTP server parameter injection ($5,000).
+
+## Proof standard (Baz)
+
+- Host poisoning: the email your second account received with the attacker-host link (screenshot/raw), or your listener receiving the token.
+- CRLF: raw response headers showing your injected header/body.
+
+## Triage reality
+
+- Rejected: Host reflected in a page with no security effect, CRLF in a header the browser never sees, SMTP injection without delivery proof.
+- Paid: reset-token theft, cache poisoning of shared pages, response splitting to XSS.
+
 ## Summary
 
 Header injection is fundamentally a normalization failure: somewhere on the request → response path, user input reached a header value without CR/LF stripping or proper escaping. The impact tiers up from open redirect to cache poisoning to request smuggling depending on which downstream component trusts the resulting header. Audit every header whose value moves with input, and treat every `X-Forwarded-*` / Host trust as a security boundary that needs explicit justification.

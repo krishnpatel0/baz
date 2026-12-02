@@ -261,3 +261,18 @@ Apps often implement multi-tenant data models (`orgs/<orgId>/...`). Bind tenant 
 - GCS object ACL or bucket IAM access beyond intended scope, including public object persistence after rules changes
 - Function accepting forged/foreign identity (wrong `aud`/`iss`) or trusting client `uid`/`orgId`
 - Minimal reproducible requests with roles/tokens used and observed deltas
+
+## Real-world patterns
+
+`search_disclosed_reports(query="firebase database")`:
+
+- X/Periscope #684099 — Firebase database takeover.
+- Zego #1065134 — Firebase database takeover through an Android app's config.
+- MobiSystems #736283, #731724 — open Realtime Database and insecure Firestore.
+- MTN #1447751, #1691888 — database takeover and leaked Firebase credentials.
+
+## Triage reality
+
+- The web config (`apiKey`, `projectId`) is public by design — the finding is the **rules**: unauthenticated read of user data, or write access, proven with your own marker document (delete it afterwards).
+- Read of intentionally public collections is not a finding.
+

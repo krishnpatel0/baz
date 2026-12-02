@@ -148,6 +148,42 @@ Mass assignment binds client-supplied fields directly into models/DTOs without f
 4. Inspect SDKs/mobile apps for hidden field names and nested write examples
 5. Prefer minimal PoCs that prove durable state changes; avoid UI-only effects
 
+## Probe → signal
+
+Harvest candidate fields first: the JSON the API *returns* for the object (GET),
+admin/staff UI requests, JS bundles, OpenAPI/GraphQL schemas, and
+`reconnaissance/parameter_discovery`.
+
+| Probe | Vulnerable signal |
+|---|---|
+| Add `role`, `is_admin`, `admin`, `isStaff`, `permissions`, `scopes`, `group_id` to profile update / signup | re-read shows the privileged value; privileged endpoints now succeed |
+| Add `email_verified`, `verified`, `status: "active"`, `approved` | verification/approval skipped |
+| Add ownership: `user_id`, `owner_id`, `account_id`, `org_id`, `tenant_id`, `team_id` on create/update | object created in / moved to another tenant |
+| Add billing: `plan`, `tier`, `credits`, `balance`, `price`, `discount`, `trial_ends_at`, `seats` | paid feature/credit without payment |
+| Nested objects: `{"profile":{"role":"admin"}}`, `user[role]=admin`, Rails `*_attributes`, Django nested serializers | nested binding bypasses top-level allowlist |
+| Type variants: `"role":["admin"]`, `"is_admin":"true"`, `1` | loose binding |
+| Same field on different endpoints (signup vs update vs admin vs import) | one endpoint lacks the allowlist |
+
+Always re-read the object with a separate request; a 200 on the write proves
+nothing — some frameworks silently drop unknown fields.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="mass assignment <field>")`, also `query="parameter tampering price"`:
+
+- New Relic #267781 — API access enabled for free via mass assignment.
+- Uber #99424 — mass assignment on partners.uber.com.
+- Shipt #388564, Adobe #218748 — price manipulation through parameter tampering.
+
+## Proof standard (Baz)
+
+- Baseline object (GET), the write with the extra field, the re-read showing the field changed, and one request that only works because of it (admin endpoint now 200).
+
+## Triage reality
+
+- Rejected: fields that change nothing meaningful (cosmetic flags), self-only effects with no privilege gained.
+- Paid: role/permission escalation, cross-tenant ownership change, billing/entitlement changes, verification bypass.
+
 ## Summary
 
 Mass assignment is eliminated by explicit mapping and per-field authorization. Treat every client-supplied attribute—especially nested or batch inputs—as untrusted until validated against an allowlist and caller scope.

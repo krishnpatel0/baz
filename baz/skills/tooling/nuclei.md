@@ -65,3 +65,19 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:docs.projectdiscovery.io nuclei <flag> running`
+
+## Reading results
+
+| You see | Means | Do |
+|---|---|---|
+| `[cve-...]` from a version-matcher template | a **version claim**, not exploitation | confirm the version from a reliable source and reproduce the vulnerable behaviour (`exploitation/version_1day`) |
+| `[...] [http] [info]` tech/exposure templates | recon signals | feed into `tech_detect` / `cve_queue` |
+| Matcher on a generic string (e.g. "root:") | possible false positive on pages echoing input | re-request by hand and check the body |
+| OAST/interactsh templates fired | out-of-band hit | check the source IP is the target's (not a scanner/bot) — `exploitation/blind_oob_exploitation` |
+| Takeover templates | DNS + fingerprint match | verify per `subdomain_takeover_verification` |
+| No results | template selection, rate limits, WAF | check `-stats`, run one template with `-debug` on one target |
+
+Never paste nuclei output into a report as proof. Write your own reproduction
+(`exploitation/poc_engineering`) — and ship a minimal nuclei template with the
+report when the bug is a single request/response, so the program can regression-test.
+

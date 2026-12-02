@@ -26,7 +26,7 @@ Use the installed tool before writing your own. Each row: task → tool → note
 | Templates / scanners | `nuclei`, `wapiti`, `nikto` |
 | SQLi / XSS / cmdi | `sqlmap`, `dalfox`, `commix` |
 | Smuggling | `smuggler` |
-| JWT | `jwt_tool`, `jwtxploiter`, `john` (crack HS256 with `passwords/jwt-secrets.txt`) |
+| JWT | `jwt_tool`, `jwtxpl` (jwtxploiter), `john` (crack HS256 with `passwords/jwt-secrets.txt`) |
 | Deserialization | `ysoserial` (wrapper with module opens), `phpggc` (php-cli installed) |
 | OOB | `interactsh-client` |
 | gRPC | `grpcurl`; Python `blackboxprotobuf` |
@@ -34,6 +34,7 @@ Use the installed tool before writing your own. Each row: task → tool → note
 | SAML | Python `signxml`, `lxml` |
 | .NET ViewState / keys | `badsecrets` |
 | Brute force (only where allowed) | `hydra` |
+| WAF fingerprint / bypass | `wafw00f`; sqlmap `--tamper`, `dalfox --waf-evasion`, commix `--tamper` — method in `exploitation/waf_bypass` |
 
 ## Code analysis
 
@@ -47,7 +48,7 @@ Use the installed tool before writing your own. Each row: task → tool → note
 | Android static | `apktool`, `jadx`, `apkleaks` |
 | Dynamic (needs operator device/emulator) | `adb`, `frida`, `frida-ps`, `objection` |
 | Reversing | `radare2`/`r2`, `rabin2`, `strings`, `gdb`, `strace`, `ltrace`, `upx` — Ghidra on demand: `sudo apt-get install -y ghidra` |
-| Firmware | `binwalk`, `unsquashfs`, `qemu-<arch>-static` |
+| Firmware | `binwalk`, `unsquashfs`, `qemu-<arch>` (e.g. `qemu-arm`, `qemu-mips`) |
 | Fuzzing | `afl-fuzz` (afl++), `clang -fsanitize=fuzzer,address` |
 
 ## Web3

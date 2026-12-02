@@ -191,3 +191,9 @@ When source contains model-provider SDKs, prompt templates, retrieval/vector sto
 - Do not treat scanner output as final truth.
 - Do not spend full cycles on low-signal pattern matches.
 - Do not report source-only findings without validation evidence.
+
+## Triage reality
+
+- Static findings are accepted when they include: the source→sink path with file:line, why the input is attacker-controlled, why no sanitiser/guard applies, and — on a live target — a request that triggers it.
+- Pattern-only hits ("uses `eval`", "MD5 used") without a reachable attacker path are rejected; in white-box engagements report them as hardening, separately.
+

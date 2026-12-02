@@ -103,6 +103,8 @@ Always pair with a control request; measure the delta, not the latency.
 
 ### WAF evasion ladder — try in order, stop when one works
 
+Full method (confirm it is the WAF, bisect the blocked token, request-level tricks, per-WAF notes): `exploitation/waf_bypass`.
+
 | Technique | Example |
 |---|---|
 | inline comment | `UN/**/ION SE/**/LECT` |
@@ -286,6 +288,26 @@ Always pair with a control request; measure the delta, not the latency.
 8. Keep payloads portable; maintain DBMS-specific dictionaries for functions and types
 9. Validate mitigations with negative tests and code review; parameterize operators/lists correctly
 10. Document exact query shapes; defenses must match how the query is constructed, not assumptions
+
+## Real-world patterns
+
+`search_disclosed_reports(query="sql injection <location>", vuln_class="sql_injection")`, e.g. `query="cookie"`, `query="user-agent"`, `query="graphql"`, `query="order by"`:
+
+- GSA/data.gov #297478 — SQL injection via the User-Agent header.
+- MTN #761304 — SQL injection in a cookie parameter.
+- Grab #273946 — SQL injection on drivegrab.com ($4,500); inDrive #2051931 — blind SQLi on id.indrive.com ($4,134).
+- HackerOne #435066 — SQL injection in a GraphQL endpoint through an embedded-form UUID parameter.
+- Acronis #1224660 — bypass of an earlier SQLi fix (#1109311) — always retest fixes.
+
+## Proof standard (Baz)
+
+- Boolean or time differential pair (true/false or 0 s/5 s, three runs), then minimal data: `version()`, `current_user`, database name, a table **count** — per `exploitation/post_exploitation` database rules.
+- sqlmap output is supporting evidence, not proof: reproduce the key request by hand in `evidence_steps`.
+
+## Triage reality
+
+- Rejected: SQL errors without a demonstrated differential, injection only into your own data with no read primitive, "sqlmap says vulnerable" with no reproducible request.
+- High/critical: any data read across the database; stacked queries / file write / command execution are critical.
 
 ## Summary
 

@@ -197,6 +197,25 @@ No password wordlists ship in the sandbox by default — download what you need 
 9. For web logins prefer `ffuf`; for other services use `nmap` NSE `*-brute` scripts or custom scripts with equivalent logic
 10. Combine with MFA testing: weak passwords plus missing MFA is a critical finding
 
+## Real-world patterns
+
+`search_disclosed_reports(query="rate limit <endpoint>")`, `query="brute force otp"`:
+
+- Bumble #743545 — brute-forcing the password-recovery code.
+- HackerOne #127844 — credential brute force on an authentication endpoint; #170310 — rate-limit bypass on `/users/password`.
+- CoinMate #3265780 — adding a phone number by brute-forcing the OTP.
+- DoD #2748003 — missing rate limit on a password-reset page leading to PII disclosure.
+
+## Proof standard (Baz)
+
+- A **bounded** run against your own account: N wrong attempts then the right one, showing no lockout/throttle, plus the rate achieved. Never a full brute force, never against real users.
+- For OTP/recovery codes: code space, rate, and expected time to exhaust — computed, not executed.
+
+## Triage reality
+
+- "No rate limit on login" alone is often informative; paid when it reaches an outcome (OTP/recovery-code brute force feasible within the code's lifetime, credential stuffing against an endpoint without other controls).
+- Weak password policy alone is commonly out of scope.
+
 ## Summary
 
 Weak password detection requires systematic enumeration of authentication surfaces, intelligent wordlist selection, and careful brute-force execution. The highest impact often comes from default credentials, password spraying, and credential stuffing rather than exhaustive brute-force. Always validate findings with confirmed logins and assess the full scope of account compromise.

@@ -208,6 +208,20 @@ A report must include:
 - A scanner flags an instruction string without showing that it reaches a privileged decision or sink.
 - A component has broad declared permissions but the runtime credential/network policy prevents the claimed access.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="copilot <issue>")`, `query="mcp server"`:
+
+- GitHub #2383092 — source code and data exfiltration via GitHub Copilot.
+- HackerOne #2218334 — IDOR in an unreleased HackerOne Copilot feature.
+- Cloudflare #3424998 — AI Playground XSS stealing chats and access to connected MCP servers; #3211031 — `use-mcp` OAuth flow opening untrusted MCP-provided URLs ($550).
+- PortSwigger #3176157 — DNS-rebinding SSRF in the Burp Suite MCP server.
+
+## Triage reality
+
+- Paid: cross-user data exfiltration, unauthorised tool actions on a victim's behalf, MCP/OAuth token theft, classic web bugs in AI features (IDOR, XSS, SSRF).
+- Not paid: jailbreaks, model output quality, prompt disclosure without secrets.
+
 ## Summary
 
 Agent security is capability security. Map the real authority carried through models, tools, credentials, plugins, and delegated agents; validate authorization and approval at the target-side effect; treat every installed component as executable supply chain; and preserve each confirmed boundary failure as a bounded regression.

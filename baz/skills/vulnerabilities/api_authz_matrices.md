@@ -138,3 +138,16 @@ cell filled, the anomalous cells marked.
 - Ignoring 403 body differentials
 - Reporting BOLA from a 200 without showing the *other user's* data in it
 - Filling the matrix from memory instead of from captured requests
+
+## Real-world patterns
+
+`search_disclosed_reports(query="<role> can <action>", vuln_class="access_control")` and `vuln_class="idor"`:
+
+- Shopify #2207248 — IDOR on billing GraphQL queries ($5,000).
+- X #1032468 — read-only OAuth app able to publish/delete.
+- GitLab #689314 — project templates copying private data across permission boundaries ($12,000).
+
+## Proof standard (Baz)
+
+- Keep the matrix itself (role × endpoint × expected × observed) in notes and attach it to the report; each "observed ≠ expected" cell needs its own request/response pair from `list_requests`.
+

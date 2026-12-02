@@ -189,6 +189,46 @@ Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware 
 10. Document full pipeline behavior per asset type
 11. Reproduce detector/consumer mismatches on the deployed library versions; OS packages and language bindings may ship different limits
 
+## Probe → signal
+
+Upload once with a benign marker file to learn where files land and how they are
+served (path, domain, `Content-Type`, `Content-Disposition`), then escalate.
+
+| Probe | Vulnerable signal |
+|---|---|
+| Server-side execution: `shell.php` (`<?php echo "BAZ-".(6*7);`), `.phtml .php5 .phar`, `.jsp`, `.aspx`, `.ashx`, `.cfm` | fetching it returns `BAZ-42` — code execution (remove it after proof) |
+| Extension/type mismatches: `x.php.jpg`, `x.jpg.php`, `x.php%00.jpg`, `x.PhP`, trailing dot/space, `x.php::$DATA` (IIS) | executable extension stored despite validation |
+| Config upload: `.htaccess` (`AddType application/x-httpd-php .jpg`), `web.config` | subsequent image executes |
+| Stored XSS via served files: `.html`, `.svg` (`<svg onload=...>`), `.xml`, `.pdf` with JS, served inline on the **main** origin | script runs in the target's origin |
+| Content sniffing: no `X-Content-Type-Options: nosniff`, polyglot GIF/HTML | browser renders as HTML |
+| Path control: filename `../../x`, `..%2f`, absolute path, overwriting existing files (`avatar.png` of another user) | write outside the upload dir / overwrite others' files |
+| Archive extraction: ZIP with `../` entries (zip slip), symlinks | files written/read outside target dir |
+| Parsers: ImageMagick (`.mvg`, PNG text chunk CVE-2022-44268), ExifTool (DjVu CVE-2021-22204), ffmpeg HLS (`.m3u8` with `file://`), Ghostscript (EPS/PDF), XXE via SVG/DOCX/XLSX | file read / RCE / SSRF from the processor |
+| Storage: direct-to-S3 uploads with client-chosen key/ACL/content-type | overwrite others' objects, public-read, HTML on the bucket domain |
+| Size/count limits | DoS — only with permission |
+
+Payload files: `/usr/share/seclists/Payloads/` (File-Names, Zip-Traversal, Images) and `/usr/share/seclists/Web-Shells/`.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="upload <type>", vuln_class="file_upload")`, also `query="imagemagick"`, `query="svg xss"`:
+
+- GitLab #827052 — arbitrary file read via the UploadsRewriter ($20,000); #1439593 — file read via bulk-import uploads ($29,000).
+- Semrush #403417 — RCE through logo upload.
+- Starbucks #506646 — webshell via file upload.
+- Flickr #487008 — arbitrary file read via the ffmpeg HLS parser.
+- CS Money #1010466 — blind XSS via image upload.
+
+## Proof standard (Baz)
+
+- Upload request + the follow-up fetch showing execution/rendering, with the marker. Delete the shell and show the 404 afterwards (`exploitation/post_exploitation`).
+- For XSS: the file URL opened in the browser tool on the target origin, with the alert/marker and `document.domain`.
+
+## Triage reality
+
+- Rejected: HTML/SVG served from a sandbox domain (`*.usercontent.*`) or as attachment, uploads of "dangerous" files that are never executed or rendered, EXIF data not stripped (usually low).
+- Paid: RCE, stored XSS on the main origin, overwriting others' files, file read via parsers.
+
 ## Summary
 
 Secure uploads are a pipeline property. Enforce strict type, size, and header controls; transform or strip active content; never execute or inline-render untrusted uploads; and keep storage private with controlled, signed access.

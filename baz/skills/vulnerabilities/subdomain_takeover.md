@@ -162,6 +162,39 @@ TLS clues: certificate CN/SAN referencing provider default host instead of the c
 6. For NS delegations, treat any expired nameserver domain as critical
 7. Use CAA to limit certificate issuance while you triage
 
+## Probe → signal
+
+| Probe | Vulnerable signal |
+|---|---|
+| `dig CNAME sub.target.com` → third-party target | CNAME to a service (S3, GitHub Pages, Heroku, Azure, Fastly, Shopify, Zendesk, ...) |
+| HTTP response of the subdomain | service's "unclaimed" fingerprint ("NoSuchBucket", "There isn't a GitHub Pages site here", "No such app", Azure 404 for `*.azurewebsites.net`) |
+| `dig` on the CNAME target | NXDOMAIN on the target name (e.g. deleted `*.cloudapp.net`) — claimable on some providers |
+| NS delegation to a zone that no longer exists (Route53/other DNS provider) | NS takeover — create the zone and control all records |
+| `subzy run --targets subs.txt` / `nuclei -tags takeover` | candidate list to verify by hand |
+
+Fingerprint reference: the `can-i-take-over-xyz` project's per-service table
+(fetch with `web_search`) — some services look vulnerable but aren't claimable.
+Then follow `subdomain_takeover_verification` for safe claiming.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="subdomain takeover <service>", vuln_class="subdomain_takeover")`:
+
+- Uber #219205 — authentication bypass on auth.uber.com via a taken-over subdomain.
+- Starbucks #665398, #661751 — takeovers of Starbucks subdomains.
+- Grab #352869 — takeover via an insecure CloudFront distribution.
+- Snapchat #154425 — Fastly subdomain takeover ($3,000).
+
+## Proof standard (Baz)
+
+- DNS record, the unclaimed fingerprint, then (only if the program permits claiming) a harmless page at a random path containing your handle and a unique token — no content at `/`, no JS beyond a static marker.
+- Release the resource after triage confirms, and say so.
+
+## Triage reality
+
+- Rejected: dangling records on services that can't be claimed, takeovers of out-of-scope domains, "possible takeover" without verification.
+- Higher: subdomains in cookie scope (`.target.com`), OAuth/CSP/CORS allowlists, or used for auth (Uber #219205).
+
 ## Summary
 
 Subdomain safety is lifecycle safety: if DNS points at anything, you must own and verify the thing on every provider and product path. Remove or verify—there is no safe middle.

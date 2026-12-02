@@ -119,3 +119,33 @@ ffuf -w aliases.txt -u https://target/graphql -X POST -H 'Content-Type: applicat
 - Testing only the endpoint, not the schema's mutations
 - Ignoring variables because the query "looks safe"
 - Deep-query DoS as a headline finding — it is usually out of scope
+
+## Probe → signal (quick)
+
+| Probe | Vulnerable signal |
+|---|---|
+| Introspection `{__schema{types{name fields{name}}}}` | full schema (also try over GET, with `Content-Type: application/x-www-form-urlencoded`, and over WebSocket) |
+| Introspection disabled → field suggestions (`{usr}` → "Did you mean user?") | schema recoverable (Clairvoyance) |
+| Object access: `user(id:"<B>"){email}`, `node(id:"<base64 B>")` as A | IDOR (`idor`) |
+| Nested resolvers: `me{org{members{email phone}}}` / `invoice{customer{paymentMethods}}` | data through an unchecked edge |
+| Mutations as a lower role | function-level authz gap (`broken_function_level_authorization`) |
+| Aliases/batching: 100 aliased `login`/`verifyOtp` in one request, or `[{...},{...}]` array batching | rate limit bypass |
+| Injection in arguments (`filter`, `where`, `orderBy`, `search`) | SQL/NoSQL/ORM injection (`orm_leak` — Mozilla #3782701 RCE via a filter argument) |
+| CSRF: mutation over GET or form content type | forgeable mutations |
+| Debug: `extensions.tracing`, stack traces in `errors` | internals leaked |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="graphql <issue>")`:
+
+- HackerOne #489146 — confidential user data via GraphQL; #792927 — any user's email via a GraphQL type; #707433 — `payment_transactions` disclosure.
+- Shopify #2207248 — IDOR on billing GraphQL queries ($5,000).
+- Mozilla #3782701 — unauthenticated RCE via a GraphQL filter argument ($12,000).
+- EXNESS #1864188 — SSRF in a GraphQL query ($3,000).
+- X #885539 — private list members disclosed via GraphQL.
+
+## Triage reality
+
+- Introspection enabled alone is informative on most programs; field suggestions alone too.
+- Paid: what the schema lets you reach — IDOR, auth bypass, injection, rate-limit bypass on OTP/login.
+

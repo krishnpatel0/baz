@@ -230,3 +230,10 @@ For each controller and method, identify:
 - IDOR: side-by-side requests from different users showing unauthorized data access
 - ORM injection: raw query with user-controlled input returning unauthorized data, or error-based evidence of query structure
 - Cache poisoning: response from unauthenticated or different-user request matching a prior authenticated user's cached response
+
+## Triage reality
+
+- Guards applied per controller: look for routes or resolvers (GraphQL) added without the guard — compare `@UseGuards` coverage with the route list (Swagger at `/api`, `/api-json` if enabled).
+- `class-validator` with `whitelist: false` lets extra properties through → `mass_assignment`.
+- Swagger exposure alone is informative; missing guards, IDOR and mass assignment are the paid outcomes.
+

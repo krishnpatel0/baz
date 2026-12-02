@@ -181,6 +181,24 @@ The sandbox ships `opengrep`, `ripgrep`, `httpx`, `trivy`, `interactsh-client`, 
 - **interactsh-client** (preinstalled) — OAST confirmation for Remoting, Jackson, SSRF, and expression-injection sinks
 - **trivy** (preinstalled) — `trivy fs --scanners vuln .` on `pom.xml` or `gradle.lockfile`; it downloads its database on first run and needs network access
 
+## Real-world patterns
+
+`search_disclosed_reports(query="spring actuator <endpoint>")`:
+
+- LY Corporation #838635 — public Actuator endpoints with broken authentication ($12,500); #862589 — Actuator exposure leading to account takeover ($5,000).
+- Stripo #1019367 — memory dump and environment disclosure via Actuator.
+- Semrush #1022048, Adobe #2615168 — sensitive Spring Boot endpoints and git metadata exposed.
+- 8x8 #1417635 — default credentials on Spring Boot Admin.
+
+## Proof standard (Baz)
+
+- `/actuator/env` / `configprops`: show secret **names** with values masked except a few characters; `/actuator/heapdump`: download, extract one session/secret pattern from your own account's traffic, never other users' data.
+- If `env` POST/refresh is enabled, describe the RCE path (e.g. `spring.cloud.bootstrap.location`), don't execute without permission.
+
+## Triage reality
+
+- `/actuator/health` and `/info` alone: informative. `env`, `heapdump`, `mappings` with secrets, `jolokia`, `gateway/routes` write: high/critical.
+
 ## Summary
 
 Spring Boot's defaults help, but filter-chain ordering, method-security wiring, over-bound entities, skipped validation, polymorphic deserialization, and session configuration still introduce frequent gaps. Resolve the deployed stack first and prove impact at the executing endpoint.

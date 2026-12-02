@@ -145,6 +145,11 @@ For ASN-owned ranges, sweep IPs directly with `naabu`/`httpx` and read served ce
 6. Cluster by function, not product name, so the workflow generalizes to any exposed service.
 7. Keep JSON output throughout so stages chain cleanly (`subfinder` → `dig` → `httpx` → `naabu`).
 
+## Triage reality
+
+- Discovery is never the finding. What gets paid is what an asset exposes: an unauthenticated admin panel, a vulnerable version reproduced, data, a takeover. Confirm each asset belongs to the program (scope, ownership evidence) before testing it — out-of-scope assets are the most common reason reports are closed.
+- Next steps per asset: `reconnaissance/vhost_and_visual_recon` (triage), `technologies/exposed_services`, `subdomain_takeover`, `reconnaissance/version_hunting`.
+
 ## Summary
 
 Broad passive discovery — CT + TLS SAN pivoting + passive DNS + ASN/IP mapping, looped until convergence — finds the assets brute force misses, especially internal-named and forgotten services leaked through certificates. Build the inventory with `subfinder`, `httpx`, `naabu`, and CT/DNS/cert queries, probe and classify it generically, then route each interesting asset to the specialist skill for its class.

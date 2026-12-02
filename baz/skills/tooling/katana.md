@@ -100,3 +100,21 @@ Complementary crawlers / JS endpoint extractors in the sandbox:
   katana + nuclei file templates). Reach for them when you want a quick
   "find endpoints/keys/secrets in any JS this domain serves" sweep
   without wiring it up yourself.
+
+## Getting the most out of a crawl
+
+- JavaScript parsing (`-jc`) and headless crawling (`-hl`) find API routes that HTML crawling misses; combine with `reconnaissance/javascript_analysis` on the downloaded bundles.
+- Authenticated crawl: pass the session (`-H 'Cookie: ...'`) of a test account — most attack surface is behind login. Crawl once per role to diff what each role can reach (`api_authz_matrices`).
+- Scope tightly (`-cs`/`-fs` field scope) so the crawl doesn't wander into third-party domains.
+- Avoid destructive links: exclude logout/delete paths (`-cos 'logout|signout|delete|remove'`).
+
+## Reading results
+
+| Output | Do |
+|---|---|
+| Endpoints with ids (`/api/orders/123`) | IDOR candidates — `idor` |
+| Parameters on many endpoints | `reconnaissance/parameter_discovery`, then class skills |
+| URL-taking params (`url=`, `next=`, `callback=`) | `ssrf`, `open_redirect` |
+| Upload forms, file params | `insecure_file_uploads`, `path_traversal_lfi_rfi` |
+| `.js`/`.map` files | `reconnaissance/javascript_analysis` |
+

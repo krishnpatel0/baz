@@ -64,3 +64,12 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:docs.projectdiscovery.io subfinder <flag> usage`
+
+## Reading results
+
+- Subfinder output is passive and includes historical names: many won't resolve. Resolve with `dnsx -l subs.txt -resp -a -cname` before probing.
+- CNAMEs to third-party services → `subdomain_takeover` candidates.
+- Names that resolve only internally (RFC1918 answers) reveal internal naming and are useful for SSRF/vhost guessing (`reconnaissance/vhost_and_visual_recon`), not for direct testing.
+- Feed live hosts to `httpx` for titles/tech and screenshots.
+- More sources: certificate transparency, ASN sweeps and permutations in `reconnaissance/asset_discovery`; organisation-level sources in `reconnaissance/osint_org`.
+

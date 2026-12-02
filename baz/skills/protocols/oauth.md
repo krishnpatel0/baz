@@ -185,6 +185,39 @@ The sandbox ships **jwt_tool** (already cloned at `/home/pentester/tools/jwt_too
 
 Humans often use Burp's **EsPReSSO** (RUB-NDS) SSO extension for flow visualization; it is GUI-only, so prefer manual `curl` + `jwt_tool` in-sandbox.
 
+## Probe → signal (quick)
+
+| Probe | Vulnerable signal |
+|---|---|
+| `redirect_uri` variants: other path, subdomain, `https://target.com.attacker.tld`, `https://target.com@attacker.tld`, `..%2f`, IDN homograph, extra query/fragment | code/token delivered to a URL you control |
+| `redirect_uri` on an allowlisted host with an open redirect | code leaks via the redirect / Referer |
+| Remove or reuse `state` | CSRF on the callback — attacker's account linked to the victim (`csrf`, `account_takeover`) |
+| `response_type=token` / `id_token` / `code token` switch | token in the fragment reaches a page that leaks it (Reddit #1567186) |
+| PKCE: omit `code_verifier`, use `plain`, reuse a code | code redeemable without the verifier |
+| Code reuse / long-lived codes | second redemption works |
+| Scope upgrade at token exchange | broader scope than consented |
+| Email claim trust: IdP account with unverified email = victim's email | login as victim (`account_takeover` pre-account / linking) |
+| Client secret in mobile app/JS | impersonate the client (`secret_validation`) |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="oauth <issue>")`:
+
+- pixiv #1861974 — stealing authorization codes via `redirect_uri` ($2,000).
+- Semrush #861940 — `redirect_uri` bypass with an IDN homograph leaking access tokens.
+- X/Periscope #110293 — insufficient OAuth callback validation leading to account takeover.
+- GitLab #922456 — email-verification bypass for OAuth grants enabling takeovers on third parties ($3,000); #1148364 — minting an access token for a targeted user ($5,580).
+- Reddit #1567186 — one-click account hijack via `response_type` switch.
+
+## Proof standard (Baz)
+
+- The crafted authorization URL, the victim (your second account) consenting/clicking once in the browser tool, and the code/token arriving at your listener; then one API call with it showing the victim's identity.
+
+## Triage reality
+
+- Paid: code/token theft, account linking CSRF, IdP email trust → ATO.
+- Rejected: `state` missing on a login-only flow without a demonstrated linking/CSRF impact.
+
 ## Summary
 
 OAuth security hinges on strict redirect URI binding, unguessable state/nonce, PKCE for public clients, and consistent token audience validation. Any gap in the authorize-to-token chain is a potential account takeover.

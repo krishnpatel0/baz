@@ -16,7 +16,7 @@ testing still find most bugs.
 - If only the device is available: UART/JTAG/flash dumps need hardware — out of the sandbox's reach; ask the operator.
 
 ```bash
-# preinstalled: binwalk, squashfs-tools (unsquashfs), qemu-user-static; unblob on demand (pipx install unblob)
+# preinstalled: binwalk, squashfs-tools (unsquashfs), qemu-user (`qemu-arm`, `qemu-mips`, ...); unblob on demand (pipx install unblob)
 binwalk -e firmware.bin
 find _firmware.bin.extracted -name "*.sh" -o -name "*.conf" -o -name "passwd" -o -name "shadow" | head
 ```
@@ -38,7 +38,7 @@ then reverse the handler in Ghidra (`exploitation/reverse_engineering`).
 
 ## Emulate (no hardware)
 
-- Single binary: `qemu-<arch>-static -L squashfs-root ./usr/sbin/httpd` (check arch with `file`).
+- Single binary: `qemu-<arch> -L squashfs-root ./usr/sbin/httpd` (check arch with `file`).
 - Whole system: FirmAE / firmadyne (heavy; best-effort) — then test the web UI like any web app.
 
 ## Cloud and app side (usually the best bounty value)

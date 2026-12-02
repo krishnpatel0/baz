@@ -256,6 +256,40 @@ Transfer-Encoding: chunked<CRLF>Transfer-Encoding: x  # TE twice — inject actu
 6. Test during low-traffic periods first to avoid affecting real users; always get explicit authorization for capture attempts
 7. If timing probes are inconsistent, pipeline two requests over the same connection and look for unexpected response swapping
 
+## Probe → signal (quick)
+
+Run detection with timing first; never send attack payloads that capture
+others' requests until a harmless differential is confirmed.
+
+| Probe | Vulnerable signal |
+|---|---|
+| CL.TE timing: `Content-Length` covers a partial chunk, `Transfer-Encoding: chunked` | ~10 s delay on the probe vs instant on control |
+| TE.CL timing: chunked body with a `Content-Length` shorter than it | delay |
+| `smuggler -u https://target/ -m GET,POST` (installed) | reports a likely desync type |
+| Differential (your own two requests on one connection): smuggle `GET /404-marker` prefix, follow with a normal request | the follow-up gets the 404-marker response |
+| TE obfuscation: `Transfer-Encoding : chunked`, `Transfer-Encoding: xchunked`, tab, duplicate TE headers, `\n` vs `\r\n` | one hop honours, the other ignores |
+| HTTP/2 downgrade: `content-length` in H2, CRLF in H2 header values, `transfer-encoding` in H2 | H2.CL / H2.TE desync (`http2_desync`) |
+| Client-side desync / pause-based (Apache, older Node) | browser-powered desync (Kettle's research) |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="request smuggling", vuln_class="request_smuggling")`:
+
+- Slack #737140 — mass account takeover by stealing session cookies through smuggling.
+- Zomato #771666 — bulk theft of `X-Access-Token` via smuggling.
+- data.gov #726773 — request smuggling on labs.data.gov.
+- Node.js #922597, #735748 — parser-level smuggling bugs; Apache #1667974 — pause-based desync.
+
+## Proof standard (Baz)
+
+- Timing table (control vs probe, 3 runs) and a **self-contained** differential: both requests yours, the second response showing the smuggled prefix's effect.
+- Impact demo only against your own second session (e.g. capture your own victim request into a stored field) and only with program permission.
+
+## Triage reality
+
+- Rejected: scanner output without a differential, timing-only results on noisy endpoints.
+- Critical: capturing other users' requests/cookies, cache poisoning via desync, bypassing front-end access controls.
+
 ## Summary
 
 HTTP request smuggling is eliminated by enforcing consistent TE/CL interpretation at every hop in the proxy chain, preferring end-to-end HTTP/2, and having back-end servers reject or normalize ambiguous requests. At the proxy level, never forward TE headers that were not present in the original request, and treat conflicting CL + TE as a hard error.

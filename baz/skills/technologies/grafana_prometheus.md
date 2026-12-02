@@ -191,6 +191,19 @@ Exposed Loki (`/loki/api/v1/query_range`), Tempo, and Jaeger UI (`:16686`) frequ
 6. Pair with `ssrf`, `information_disclosure`, `kubernetes`, `aws`/`gcp`, and `authentication_jwt` skills; use `nuclei` templates (`grafana-*`, `prometheus-*`) for fast triage.
 7. On k8s, an exposed Prometheus/KSM often reveals the whole cluster topology and image versions with zero auth — prioritize it as a recon multiplier.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="grafana <issue>")`:
+
+- Snapchat #663628 — access to multiple production Grafana dashboards ($10,000).
+- GitLab #498964 — full access to internal dashboards/Prometheus instances; #878779 — full-read SSRF via internal Grafana.
+- Aiven #1415820 — Grafana 8.x path traversal (CVE-2021-43798) arbitrary file read ($1,000); #1200647 — Grafana RCE via SMTP parameter injection ($5,000).
+- MariaDB #1419213 — Grafana LFI on a public instance.
+
+## Triage reality
+
+- Anonymous dashboards with internal metrics: medium/high depending on data; datasource proxy SSRF and file read: high; version-matched CVEs need reproduction (`exploitation/version_1day`).
+
 ## Summary
 
 Grafana and Prometheus are pivot engines, not endpoints. Grafana holds plaintext-recoverable credentials for every backend, proxies arbitrary server-side requests by default (SSRF → cloud metadata), reads arbitrary files (CVE-2021-43798), and can hit RCE (CVE-2024-9264). Prometheus/Alertmanager expose internal inventory, versions, and scrape/receiver credentials with no auth. Treat any reachable observability service as a launch point into the internal network, cloud account, databases, and cluster — and prove the pivot.

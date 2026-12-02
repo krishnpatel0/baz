@@ -114,3 +114,9 @@ version:
   alone
 - Calling `cve_queue` without running `tech_detect` first, then wondering why
   it is empty
+
+## Triage reality
+
+- A version number alone is informative everywhere. Reports are accepted when the vulnerable behaviour is reproduced (or, for programs that accept them, when the vulnerable code path is shown reachable with exact version evidence).
+- Backported fixes (distributions, vendor patches) make many version matches false — `exploitation/version_1day` covers range checking and patch diffing.
+

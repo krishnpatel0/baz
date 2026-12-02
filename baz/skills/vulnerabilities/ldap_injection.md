@@ -139,3 +139,15 @@ values were not exfiltrated.
 - Reporting LDAP injection from an error message alone
 - Testing anonymous bind against an internal directory without scope confirmation
 - Bulk exfiltrating directory data to "prove" reach
+
+## Real-world patterns
+
+`search_disclosed_reports(query="ldap injection")`:
+
+- DoD #359290 — LDAP injection on a DoD site; #1278050, #1278891 — CVE-2021-29156 LDAP injection in ForgeRock OpenAM's WebFinger.
+- GitHub Security Lab #787113, #1212273 — CodeQL queries for LDAP injection in Java and Python (useful for `custom/source_aware_sast`).
+
+## Triage reality
+
+- Authentication bypass or directory data extraction (other users' attributes) = high; wildcard-only differences without data = low.
+

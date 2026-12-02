@@ -176,6 +176,20 @@ An attacker-controlled feed is not automatically native code execution if indepe
 - Keep credentials and encryption keys outside renderer reach.
 - Authenticate update metadata and artifacts, enforce rollback policy, and pin publishers.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="electron <issue>")`, `query="desktop app rce"`:
+
+- Slack #783877 — RCE in the Slack desktop apps; #816156 — code execution via HTML notifications.
+- Basecamp #1016966 — RCE in the Windows Electron app.
+- Rocket.Chat #1014459 — stored XSS escalating to RCE through the Electron app.
+- Simplenote (Automattic) #358049, #291539 — RCE via print and external JavaScript inclusion.
+
+## Triage reality
+
+- XSS in an Electron renderer with `nodeIntegration` / unsafe preload bridges = RCE (critical). XSS in a sandboxed renderer with `contextIsolation` and no bridge = XSS severity.
+- Missing hardening flags (no PIE, ASAR not signed) alone: informative (Slack #415272-style reports are closed).
+
 ## Summary
 
 Electron security depends on which document and frame can reach which native capability. Map navigation, preload exports, IPC sender checks, permissions, storage, protocols, and updates as one authority graph, then validate the entire path to the privileged operation.

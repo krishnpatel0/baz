@@ -228,6 +228,27 @@ Prefer credential-light, install-once CLIs. The sandbox has `awscli`/`python`/`p
 - **CloudFox** (BishopFox) — single Go binary for fast post-compromise inventory and "what can I do from here" surfacing: `cloudfox aws --profile <profile> all-checks`
 - **Pacu** (Rhino Security Labs) — the standard AWS exploitation framework; heavier, but its `iam__privesc_scan` module automates the escalation table above. Use for a full exploitation session (`run iam__enum_permissions`, then `run iam__privesc_scan`).
 
+## Real-world patterns
+
+`search_disclosed_reports(query="s3 bucket <issue>")`, `query="cognito"`, `query="aws keys"`:
+
+- Flickr #1342088 — account takeover through direct AWS Cognito API calls.
+- Omise #508459 — SSRF in webhooks disclosing AWS private keys.
+- Shopify #1021906 — public S3 bucket exposing other users' images ($2,900).
+- HackerOne #1598347 — stored XSS through a deleted S3 bucket that an old widget still loaded.
+- DoD #2083771 — RCE and IAM credential exfiltration.
+- Basecamp #2107680 — AWS keys and cookies leaked via a memory-leak bug in librsvg ($8,868).
+
+## Proof standard (Baz)
+
+- Buckets: list a few object names / read one non-sensitive object; for write, upload a uniquely named marker file and delete it (only if the program allows writes).
+- Keys: `aws sts get-caller-identity` and permission enumeration only (`reconnaissance/secret_validation`).
+- Cognito: create/modify only your own identities; show the attribute that should not be writable.
+
+## Triage reality
+
+- Public buckets with intentionally public assets: not a finding. Listing enabled with sensitive objects, writable buckets serving app content, Cognito attribute tampering, leaked working keys: high/critical.
+
 ## Summary
 
 AWS security requires least-privilege IAM, blocked public data paths, IMDSv2 with hop limits, and tight resource policies. Enumerate from any credential found — even limited read access often reveals escalation chains.

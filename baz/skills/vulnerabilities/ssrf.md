@@ -181,6 +181,51 @@ Server-Side Request Forgery enables the server to reach networks and services th
 7. When responses are masked, diff length/ETag/status and TLS error classes to infer reachability
 8. Chain quickly to durable impact (short-lived tokens, harmless internal reads) and stop there
 
+## Probe → signal
+
+Every URL-ish input: webhooks, avatar/import-from-URL, PDF/screenshot
+generators, link previews, OAuth/OIDC discovery URLs, XML/SVG fetchers, file
+converters, "test connection" buttons, headers (`X-Forwarded-Host`, `Referer`)
+consumed by back ends.
+
+| Probe | Vulnerable signal |
+|---|---|
+| `http://<id>.oast.<host>/` from `interactsh-client` | DNS and/or HTTP hit from the target's IP space — server-side fetch confirmed (blind SSRF) |
+| Same with `https://` and an unusual port (`:8443`) | egress rules / protocol support mapped |
+| `http://127.0.0.1:<port>/`, `http://localhost/` | response differs from a closed-port baseline (body, length, timing) — internal reach |
+| `http://169.254.169.254/latest/meta-data/` (AWS; IMDSv1), `http://metadata.google.internal/computeMetadata/v1/` + `Metadata-Flavor: Google` (only if you control headers), Azure `/metadata/instance?api-version=2021-02-01` + `Metadata: true` | metadata content in the response → stop at the role/account name |
+| Blocklist bypasses: `2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`, `[::1]`, `[::ffff:127.0.0.1]`, `localtest.me`, your domain → 127.0.0.1, `http://a@127.0.0.1`, `http://127.0.0.1#@allowed.com` | filter defeated |
+| Redirect: your server `302 → http://169.254.169.254/` | fetcher follows redirects past the allowlist check |
+| DNS rebinding (`vulnerabilities/dns_rebinding`) | allowlist checked at resolve time only |
+| Scheme switch: `file:///etc/hostname`, `gopher://127.0.0.1:6379/_INFO`, `dict://` | file read or protocol smuggling to internal services |
+| Response vs blind | full body echoed vs only status/time — determines impact path |
+
+For blind SSRF, map internal services by timing/status differences on a small
+port list (80, 443, 6379, 8080, 9200, 2375, 10250) against one host — not a scan.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="ssrf <feature>", vuln_class="ssrf")`, e.g. `query="pdf"`, `query="webhook"`, `query="import url"`:
+
+- HackerOne #2262382 — SSRF via Analytics Reports ($25,000).
+- GitLab #826361 — SSRF on project import via `remote_attachment_url` ($10,000); #632101 — SSRF mitigation bypass; #398799 — unauthenticated blind SSRF in OAuth Jira controller.
+- Shopify #341876 — SSRF in Exchange leading to root on all instances.
+- Snapchat #530974 — JavaScript-based SSRF exfiltrating Google metadata.
+- Reddit #1960765 — blind SSRF to internal services in a Matrix preview API.
+- Slack #333419 — TURN server proxying to internal network and metadata.
+
+## Proof standard (Baz)
+
+- Blind: interactsh log entry (unique subdomain per injection point) with the target's source IP and timestamp — `exploitation/blind_oob_exploitation`.
+- Internal reach: the internal response (or a clear differential) next to a closed-port baseline.
+- Metadata: show the IAM role / service-account **name** only; never fetch or use credentials (`exploitation/post_exploitation`).
+- `evidence_steps`: the triggering request with `expect` on the internal marker.
+
+## Triage reality
+
+- Low/none: DNS-only pingback from a link-preview bot or email scanner (check the source ASN), SSRF to arbitrary *external* hosts with no internal reach, open "fetch any URL" features documented as such.
+- High/critical: internal service response, cloud metadata role, internal admin panels, chaining to RCE (Redis/gopher, Docker API, kubelet).
+
 ## Summary
 
 Any feature that fetches remote content on behalf of a user is a potential tunnel to internal networks and control planes. Bind scheme/host/port/headers explicitly or expect an attacker to route through them.

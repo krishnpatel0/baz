@@ -353,3 +353,10 @@ hallucinate a CVE id.
   `contextual_cvss_reasoning` — the reader rates and ranks the finding with them.
 - Do not use the contextual breakdown to quietly de-rate a CVE you could not
   analyze. State the limit of the analysis in the reasoning instead.
+
+## Triage reality
+
+- A vulnerable dependency in a lockfile is a lead, not a finding, on bug-bounty programs: show the vulnerable function is reachable from attacker input in this application, ideally with a working request.
+- Exceptions: actively exploited CVEs with a public trigger that works on the target (e.g. Log4Shell — `vulnerabilities/jndi_injection`), and dependency confusion (`custom/npx_confusion`).
+- Development-only dependencies, unreachable code paths and ReDoS in build tools are usually rejected.
+

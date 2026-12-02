@@ -15,10 +15,10 @@ have nmap ncat naabu subfinder dnsx httpx katana gospider gau waybackurls ffuf f
 echo "== code analysis"
 have opengrep semgrep ast-grep sg tree-sitter bandit govulncheck
 echo "== auth / exploitation"
-have jwt_tool jwtxploiter john hydra ysoserial phpggc php java grpcurl
+have jwt_tool jwtxpl john hydra ysoserial phpggc php java grpcurl
 echo "== mobile / reversing / firmware / native"
 have apktool jadx adb frida frida-ps objection apkleaks r2 rabin2 gdb strace ltrace binwalk upx \
-     unsquashfs qemu-arm-static afl-fuzz clang
+     unsquashfs qemu-arm afl-fuzz clang
 echo "== web3"
 have forge cast anvil chisel slither solc-select
 echo "== infrastructure / post-exploitation"

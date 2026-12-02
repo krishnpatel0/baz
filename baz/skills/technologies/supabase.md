@@ -273,3 +273,10 @@ Ensure every query joins or filters by `tenant_id`/`org_id` derived from JWT con
 - Mis-scoped RPC or Storage signed URL usable by another user/tenant
 - Realtime or GraphQL exposure matching missing policy checks
 - Minimal reproducible requests with role contexts documented
+
+## Triage reality
+
+- The `anon` key and project URL are public by design. The finding is **Row Level Security**: tables readable/writable with the anon key or by another authenticated user (`/rest/v1/<table>?select=*`), storage buckets public that hold private files, RPC functions (`/rest/v1/rpc/<fn>`) executing as `SECURITY DEFINER` without checks.
+- Prove with your own two accounts: B's rows returned to A, or A writing a marker row into B's data (then delete it). Report counts, not dumps.
+- A leaked `service_role` key is critical — validate identity only (`reconnaissance/secret_validation`).
+

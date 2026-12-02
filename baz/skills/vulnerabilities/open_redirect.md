@@ -160,6 +160,37 @@ Open redirects enable phishing, OAuth/OIDC code and token theft, and allowlist b
 6. Favor allowlists of exact origins plus optional path prefixes
 7. Keep a curated suite of redirect payloads per runtime (Java, Node, Python, Go)
 
+## Probe → signal
+
+| Probe | Vulnerable signal |
+|---|---|
+| `?next=https://attacker.tld` | `Location: https://attacker.tld` or JS navigation to it |
+| `//attacker.tld`, `/\attacker.tld`, `\/attacker.tld`, `https:attacker.tld` | protocol-relative / backslash normalisation |
+| `https://target.com@attacker.tld`, `https://attacker.tld#@target.com`, `https://target.com.attacker.tld`, `https://attacker.tld/target.com` | weak "contains/starts-with target.com" checks |
+| `https://target.com%2F%2Fattacker.tld`, `%09`, `%0d%0a`, `%E3%80%82` (ideographic full stop) | decode/normalise differentials |
+| `javascript:alert(document.domain)` (and `java%09script:`) in client-side redirects | XSS via redirect |
+| Path-based: `https://target.com//attacker.tld/`, `/..//attacker.tld` | framework path normalisation |
+| OAuth: `redirect_uri` on an allowlisted host that has an open redirect | code/token delivered to attacker (`protocols/oauth`) |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="open redirect <chain>", vuln_class="open_redirect")`, e.g. `query="open redirect oauth token"`:
+
+- MoPub (X) #683298 — XSS and open redirect on login ($1,540).
+- Expedia #1788006 — open redirect in logout and login.
+- Lovable #3599248 — bypass of an open-redirect fix via `/..//` path traversal.
+- CS Money #905607 — open redirect leading to account takeover.
+
+## Proof standard (Baz)
+
+- The request and the `Location` header (or the browser tool landing on your host).
+- For a chain: the OAuth code/token arriving at your listener, or the XSS firing — report the chain, not the redirect.
+
+## Triage reality
+
+- Many programs list open redirect as out of scope or low unless chained (OAuth token theft, SSRF allowlist bypass, XSS via `javascript:`).
+- Redirects that require a POST or a logged-in session, or that show an interstitial "you are leaving" page, are usually rejected.
+
 ## Summary
 
 Redirection is safe only when the final destination is constrained after canonicalization. Enforce exact origins, verify per hop, and treat client-provided destinations as untrusted across every stack.

@@ -176,6 +176,56 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 9. Validate on production-like latency; some races only appear under real load
 10. Document minimal, repeatable request sets that demonstrate durable impact
 
+## Probe → signal
+
+| Target | Probe | Vulnerable signal |
+|---|---|---|
+| Limit overrun (coupon, gift card, vote, invite, withdrawal, transfer) | 20–30 identical requests released together (HTTP/2 single-packet or last-byte sync) | more successes than the limit / balance goes negative / item used N times |
+| Multi-endpoint | `apply_coupon` and `checkout` (or `change_email` and `confirm_email`) in the same burst | state mixes two flows (e.g. confirmation sent for one address, applied to another) |
+| Partial construction | create object + immediately use it before its permissions/owner are set | access to an object in a half-initialised state |
+| TOCTOU on auth | revoke/downgrade and use in parallel | action succeeds after revocation |
+| Rate limits | burst of OTP/login attempts in one packet | more attempts processed than the limit |
+
+Single-packet attack (HTTP/2): pre-warm the connection, send all requests' headers
+and all but the last byte of each body, then the final bytes in one TCP packet —
+all requests arrive within ~1 ms. In the sandbox, Python with `httpx`/`h2` (both
+installed) or Turbo Intruder's `race-single-packet-attack.py` logic; for HTTP/1.1
+use last-byte synchronisation over N connections.
+
+```python
+import asyncio, httpx
+async def main():
+    async with httpx.AsyncClient(http2=True, cookies={"session": "A"}) as c:
+        await c.get("https://target.com/")  # warm connection
+        reqs = [c.post("https://target.com/api/redeem", json={"code": "GIFT-123"}) for _ in range(25)]
+        res = await asyncio.gather(*reqs)
+        print(sorted(r.status_code for r in res), sum(r.status_code == 200 for r in res), "successes")
+asyncio.run(main())
+```
+
+(`asyncio.gather` over one HTTP/2 connection is close to, not exactly, a
+single-packet attack — if it shows nothing, use a true single-packet implementation
+before concluding.)
+
+## Real-world patterns
+
+`search_disclosed_reports(query="race condition <feature>", vuln_class="race_conditions")`:
+
+- Reverb #759247 — gift cards redeemed multiple times.
+- Shopify #300305 — race to bypass partner email confirmation and take over stores ($15,250).
+- HackerOne #429026 — duplicated retest payments; #604534 — undeletable group member.
+- Vend #331940 — loyalty claim raced for extra rewards.
+
+## Proof standard (Baz)
+
+- The burst script, the per-request results, and the resulting state (balance, count of redemptions) compared with the single-request baseline.
+- Repeat 3 times and report the success ratio; races are probabilistic.
+
+## Triage reality
+
+- Rejected: duplicate likes/follows/votes with no business impact, races that only create duplicate harmless rows.
+- Paid: money/credit duplication, limit bypass on paid features, auth/verification bypass, 2FA/OTP rate-limit bypass.
+
 ## Summary
 
 Concurrency safety is a property of every path that mutates state. If any path lacks atomicity, proper isolation, or idempotency, parallel requests will eventually break invariants.

@@ -182,6 +182,41 @@ Do not assign Confidentiality Low merely because information helps reconnaissanc
 6. Mine observability endpoints last; they are noisy but high-yield in misconfigured setups
 7. Chain quickly to a concrete risk and stop—proof should be minimal and reversible
 
+## Probe → signal
+
+| Probe | Vulnerable signal |
+|---|---|
+| API responses vs UI: diff JSON fields against what the page shows | extra fields (email, phone, internal ids, tokens, `is_admin`, hashes) returned to other users |
+| Other users' profiles/objects via public endpoints, GraphQL types, search/autocomplete | PII of users who never made it public |
+| Error triggering: bad types, missing params, invalid JSON, very long input | stack traces with secrets, SQL, internal hosts (low unless secrets) |
+| Debug/ops endpoints: `/actuator/env`, `/debug`, `/_profiler`, `/server-status`, `/metrics`, `/.env`, `/config.json`, `/phpinfo.php`, `/graphql` introspection | config, credentials, internal topology |
+| Source/artifact exposure: `/.git/HEAD`, `/.svn/entries`, `/.DS_Store`, `*.map`, `backup.zip`, `*.bak`, `~` files | source code, secrets (`reconnaissance/javascript_analysis`, `secret_validation`) |
+| Storage: public buckets/blobs, signed URLs that never expire, directory listings | customer files |
+| Caching: authenticated responses cached publicly (`Cache-Control` missing, `cache_poisoning` deception) | another user's data served to you |
+| Third parties: tokens/PII in URLs leaking via `Referer`, analytics, logs | token at a third party |
+
+Quick wordlist pass for exposed files:
+`ffuf -u https://target/FUZZ -w /opt/wordlists/discovery/quickhits.txt -mc 200,206 -fs <404 size>`.
+
+## Real-world patterns
+
+`search_disclosed_reports(query="<data> exposed via <feature>", vuln_class="information_disclosure")`:
+
+- HackerOne #489146 — confidential user data via GraphQL; #2032716 — any hacker's email via a GraphQL mutation ($12,500); #807448 — emails of users invited by username ($7,500).
+- GitLab #509924 — model serialization exposing all runner tokens ($12,000); #850447 — workhorse bypass reading allowed-path files ($10,000).
+- Starbucks #716292, Snapchat #396467 — API keys and tokens leaked through public repositories.
+
+## Proof standard (Baz)
+
+- The exact field and whose data it is (your second account's, or redacted samples), the request that returns it, and why it's not intended to be visible.
+- For secrets: validate per `reconnaissance/secret_validation` and show the identity/privilege, never use it.
+- Counts over content: "endpoint returns email+phone for any of ~N users" with one redacted example.
+
+## Triage reality
+
+- Informative: versions, stack traces without secrets, internal IPs, `robots.txt`, usernames/emails already public, "verbose headers".
+- Paid: PII of other users, credentials/tokens/API keys that work, source code with secrets, other tenants' data.
+
 ## Summary
 
 Information disclosure is an amplifier. Convert leaks into precise, minimal exploits or clear architectural risks.

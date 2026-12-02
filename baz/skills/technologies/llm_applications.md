@@ -252,6 +252,12 @@ Validate with the sink-specific skill (`xss`, `sql_injection`, `nosql_injection`
 - Split reports when weaknesses have independent reproductions, trust boundaries, owners, or remediations. Otherwise report one technical root cause and mention additional OWASP mappings as chain context.
 - Use `create_dependency_report` only for verified advisory-matched dependency CVEs. Use `create_vulnerability_report` for dynamically verified application, model, RAG, agent, or supply-chain findings.
 
+## Triage reality
+
+- Paid: cross-user data access through retrieval or tools, indirect prompt injection causing actions or exfiltration in another user's session, SSRF/file access via tools, classic web bugs in the AI feature (IDOR on conversations, XSS in rendered markdown), leaked provider API keys that work.
+- Not paid on most programs: jailbreaks and harmful-content generation, hallucinations, system-prompt disclosure without secrets, prompt injection affecting only your own session.
+- Method and proof: `vulnerabilities/llm_prompt_injection`, `vulnerabilities/agentic_system_security`.
+
 ## Summary
 
 Test the LLM application as a data-and-authority system, not as a chatbot prompt. Complete 2026 coverage requires model behavior, application code, retrieval, tools, supply chain, downstream sinks, and resource controls to be evaluated together while keeping their root causes distinct.

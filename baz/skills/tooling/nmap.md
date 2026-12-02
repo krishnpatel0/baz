@@ -64,3 +64,17 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:nmap.org/book nmap <flag>`
+
+## Reading results
+
+| Output | Means | Do |
+|---|---|---|
+| `open` + service/version (`-sV`) | a version claim | `tech_detect`/`cve_queue`; confirm behaviour before reporting |
+| `filtered` | firewall drops probes | not "closed"; don't keep retrying |
+| Unauthenticated data services (Redis, Elasticsearch, MongoDB, Docker API, etcd, kubelet) | high-value exposure | `technologies/exposed_services` read-only checks |
+| SSH/RDP/HTTPS open | not a finding by itself | move on unless a version is vulnerable |
+| `tcpwrapped` | connection accepted then closed | often a proxy/load balancer — try the service protocol directly |
+
+Keep scans to in-scope IPs you have tied to the target, default timing (`-T3`),
+and `--top-ports` before full ranges. NSE: stick to `default,safe` scripts.
+

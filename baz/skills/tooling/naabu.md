@@ -66,3 +66,11 @@ Failure recovery:
 
 If uncertain, query web_search with:
 `site:docs.projectdiscovery.io naabu <flag> usage`
+
+## Reading results
+
+- Naabu finds open ports fast; it doesn't identify services. Pipe results to `httpx` (web) and `nmap -sV -p <ports>` (everything else).
+- Hosts with many unusual open ports on cloud IPs may be shared infrastructure or honeypots — confirm ownership before testing (`reconnaissance/asset_discovery`).
+- Use `-exclude-cdn` (`-ec`) so CDN edges don't flood the results with 80/443 hits that aren't the target's own servers.
+- Follow-ups for data services: `technologies/exposed_services`.
+

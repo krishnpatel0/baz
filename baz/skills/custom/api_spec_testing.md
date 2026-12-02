@@ -59,3 +59,14 @@ success.
 - For Postman collections, saved example values and environment variables are
   strong hints for valid inputs — use them to get past validation quickly.
 - Keep a running coverage table so no operation in the inventory is skipped.
+
+## Real-world patterns
+
+- Adobe #1736378, Ionity #2534300 — DOM XSS / HTML injection in outdated Swagger UI via `configUrl`/`url`.
+- Cloudflare #2174818 — YAML schema injection risk in Swagger UI via `schema_url`.
+- Starbucks #275714 — subdomain takeover of an OpenAPI developer portal.
+
+## Triage reality
+
+- An exposed OpenAPI/Swagger document is a **map**, not a finding — test what it reveals (`idor`, `broken_function_level_authorization`, `mass_assignment`). Old Swagger UI versions with the `?url=`/`configUrl` XSS are reportable when reachable on the main origin.
+

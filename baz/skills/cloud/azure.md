@@ -257,6 +257,12 @@ prowler azure --az-cli-auth --subscription-ids <subscription-id>
 
 Other documented modes include service-principal, browser, and managed-identity authentication. Use a dedicated read-only audit principal with only the documented tenant/subscription permissions. Scope subscription IDs explicitly, protect reports as sensitive asset/identity inventories, account for API volume/throttling, and do not enable cloud upload for assessment data unless approved. Prowler findings are configuration leads; trace effective principal/action/resource paths before treating them as exploitable.
 
+## Triage reality
+
+- Paid: SAS tokens with write/list on containers holding customer data, storage accounts with anonymous container listing of sensitive blobs, managed-identity tokens reached via SSRF (stop at the token's identity — never redeem it), dangling `*.azurewebsites.net` / `*.cloudapp.net` / Traffic Manager records (`subdomain_takeover`), Entra app registrations with leaked client secrets that work (`reconnaissance/secret_validation`).
+- Not a finding: publicly readable blobs that are meant to be public (images, downloads), tenant ID disclosure, user enumeration on login.microsoftonline.com.
+- Search `search_disclosed_reports(query="azure blob")` and `query="sas token"` for current patterns — public Azure reports are fewer than AWS ones.
+
 ## Summary
 
 Azure security is an identity-and-scope graph across Entra and ARM. Test directory roles, Azure RBAC, PIM, Conditional Access, service principals, managed identities, delegated storage access, workload control, and service data planes as one system while preserving the distinction between each control plane.

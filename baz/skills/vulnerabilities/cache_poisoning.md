@@ -134,3 +134,20 @@ curl -s https://target/page | grep -c evil.tld     # >0 on a second fetch = cach
 - Reporting "X-Forwarded-Host reflected" without showing it cached
 - WCD without the unauthenticated confirmation fetch
 - Leaving a poisoned entry live through report writing
+
+## Real-world patterns
+
+`search_disclosed_reports(query="cache poisoning <header>")`, `query="cache deception"`:
+
+- Shopify #1695604 — cache-poisoning DoS on cdn.shopify.com ($3,800); #1096609 — Host-header cache poisoning DoS ($2,900).
+- HackerOne #409370, #1181946 — DoS of static files through cache poisoning ($2,500).
+- Expedia #1698316 — cache deception leading to account takeover; #1760213 — cache poisoning to stored XSS via a cookie parameter.
+- Automattic #591302 — cached CORS header taking down the WP-JSON API.
+- X/Twitter #84601 — XSS and cache poisoning via upload.twitter.com.
+
+## Triage reality
+
+- Many programs exclude cache-poisoning **DoS** or cap it at low/medium; poisoning that serves XSS, redirects or another user's data is high.
+- Deception: the cached page must contain another user's sensitive data and be fetchable unauthenticated — show both.
+- Always use a cache buster on your own tests and purge/expire what you poisoned.
+

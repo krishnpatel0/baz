@@ -55,23 +55,10 @@ WAF blocked against the origin, and check paths the edge denies (`/admin`, `/int
 
 ## 3. When you must go through the WAF
 
-Confirm first that the block is the WAF (edge block page, Ray ID) and not the app.
-Then change the **shape** of the payload, not its meaning:
-
-| Technique | Example |
-|---|---|
-| Alternative content types | same parameters as JSON, multipart, `text/plain`, XML — many WAF rules only parse urlencoded |
-| Encoding layers the app decodes | double URL-encoding, Unicode/overlong forms where the app normalizes, HTML entities in HTML contexts, JSON `\u` escapes |
-| Equivalent syntax | SQL: `/**/` for spaces, `SELECT` → `sElEcT`, `UNION ALL SELECT` → `UNION%0aSELECT`, scientific notation `1e0UNION`; XSS: uncommon tags/events (`<svg/onload>`, `<details open ontoggle>`), `javascript:` with tabs/newlines; command injection: `${IFS}`, `$@`, quotes inside words (`w'h'o'am'i`) |
-| Body size | pad the body past the inspection limit (Cloudflare and AWS WAF inspect only the first 8–16 KB of a body; Akamai similar) with a large dummy parameter before the payload |
-| Parameter pollution | split the payload across duplicate parameters the app joins (`parameter_discovery` HPP table) |
-| Location | move the payload into a header, cookie, path segment or JSON key the WAF ignores |
-| HTTP version / verbs | HTTP/2-only features, `PUT`/`PATCH` where rules cover `POST` |
-
-Tool help: `sqlmap --tamper=space2comment,between,charunicodeencode`, `dalfox` with
-`--waf-evasion`, and `search_payload_reference(query="waf bypass <class>")` for
-class-specific evasions. Keep request rates low — WAFs ban IPs and that ends
-the test for everyone in the run.
+Load `exploitation/waf_bypass`: confirm the block is the WAF, bisect the token
+that trips it, then change the payload's shape (body size, content type,
+encoding, parser differentials, per-class syntax). Keep request rates low —
+WAFs ban IPs and that ends the test for everyone in the run.
 
 ## Real-world patterns
 

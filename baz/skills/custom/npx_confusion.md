@@ -228,6 +228,18 @@ Deduplicate by root cause, affected asset/workflow, and remediation. Combine cal
 - Pin package versions and lockfiles in privileged workflows.
 - Replace bare `npx -y <name>` agent launchers with reviewed, publisher-qualified, version-pinned package specs.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="dependency confusion")`:
+
+- Mail.ru #1104693 — RCE in CI/CD via dependency confusion.
+- Basecamp #1104874 — insecure bundler configuration fetching internal gems from rubygems.org ($5,000).
+- Sifchain #1187816, Hyperledger #1763343 — unclaimed npm package names referenced by projects.
+
+## Triage reality
+
+- Proof must be a **callback-only** package (DNS beacon with hostname/user, no data exfiltration, no persistence), published only where the program allows it — many programs require prior approval. Unclaimed internal names without evidence they're resolved from the public registry: low.
+
 ## Summary
 
 Treat package-runner confusion as an identity and execution-context bug. Prove the runner-specific transition, distinguish binary names from package names, verify registry and publisher state without equating absence with eligibility, and report only a complete execution path under the affected workflow's actual authority.

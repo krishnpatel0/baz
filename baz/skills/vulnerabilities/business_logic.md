@@ -173,6 +173,46 @@ Business logic flaws exploit intended functionality to violate domain invariants
 9. Chain with authorization tests (IDOR/Function-level access) to magnify impact
 10. When in doubt, map the state machine; gaps appear where transitions lack server-side guards
 
+## Probe → signal
+
+Map the flow first (browser tools + `list_requests`), write the invariants in
+notes ("a coupon applies once", "price is set server-side", "step 3 requires
+step 2"), then break each one.
+
+| Invariant attacked | Probe | Vulnerable signal |
+|---|---|---|
+| Server owns the price | change `price`, `amount`, `total`, `currency`, `unit_price` in the cart/checkout request | order created at your price |
+| Quantities are positive integers | `quantity=-1`, `0`, `0.01`, `1e-9`, `2147483648`, `NaN` | negative total, credit, free item, overflow |
+| Currency/rounding consistent | switch currency mid-flow, tiny amounts that round to 0 | pay 0 / gain on conversion |
+| One use per coupon/gift card/referral | replay, apply twice in one request (`codes=["X","X"]`), parallel apply (`race_conditions`) | discount stacked |
+| Steps happen in order | call the final step (`/checkout/confirm`, `/verify/complete`) directly, skip payment/verification | completed without the required step |
+| State transitions are guarded | cancel after shipping, refund twice, reopen closed items, edit after approval | illegal transition accepted |
+| Limits enforced server-side | exceed trial/seat/storage/API limits by direct API calls or by downgrading after using premium | premium features without paying |
+| Ownership survives changes | remove a member then reuse their invite/API key/session | access persists |
+| Feature flags are server-side | call APIs behind disabled UI features | feature works |
+
+## Real-world patterns
+
+`search_disclosed_reports(query="<feature> <abuse>", vuln_class="business_logic")`, e.g. `query="coupon"`, `query="negative quantity"`, `query="gift card"`:
+
+- Stripe #1849626 — fee discounts redeemable many times → unlimited fee-free transactions ($5,000).
+- Valve #1295844 — modifying in-flight data to a payment provider ($7,500).
+- Semrush #771694 — negative quantities lowering marketplace prices.
+- Reverb #759247 — race to redeem gift cards repeatedly.
+- GitLab #894569 — running pipeline jobs as an arbitrary user ($12,000).
+- HackerOne #999789 — receiving new invitations without leaving programs.
+
+## Proof standard (Baz)
+
+- Before/after state from the product's own UI or API (balance, order total, plan, invoice) on accounts you own.
+- For money: a real transaction only if the program allows test purchases; otherwise stop at the server's accepted quote/invoice and say so.
+- Undo what you can (cancel orders, refund) and record it.
+
+## Triage reality
+
+- Rejected: client-side-only effects (UI shows a discount the server recomputes), abuse that needs many real accounts or real payment fraud, "could" scenarios without the server accepting them.
+- Paid: server-confirmed financial impact, entitlement bypass, workflow skips on security-relevant steps (verification, approval, payment).
+
 ## Summary
 
 Business logic security is the enforcement of domain invariants under adversarial sequencing, timing, and inputs. If any step trusts the client or prior steps, expect abuse.

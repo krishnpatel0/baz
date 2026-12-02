@@ -207,6 +207,18 @@ A valid confusion finding should include:
 6. Distinguish presence, reachability, and impact. Each needs separate evidence.
 7. Generalize a finding by naming the disagreement class, not by copying its final payload.
 
+## Real-world patterns
+
+`search_disclosed_reports(query="parser differential")`, `query="unicode normalization bypass"`:
+
+- Twitter Digits #114169 — host validation bypassed with parameter pollution.
+- Lovable #3599248 — open-redirect fix bypassed via `/..//` path normalisation.
+- Android host-validation bypass catalogue (#431002) — URL parser differentials between validator and consumer.
+
+## Triage reality
+
+- The differential itself is not the finding; what it bypasses is (auth check, allowlist, sanitizer). Report it under that impact, with the two parsers named.
+
 ## Summary
 
 Semantic confusion exists when a security decision and a privileged consumer disagree about the meaning of the same attacker-influenced data. Model the entire transformation lifecycle, isolate one disagreement at a time, and prove both interpretations. The reusable unit is the boundary and its invariant—not a CVE-specific string.

@@ -70,3 +70,30 @@ ships with curated wordlists, sane defaults, and built-in recursion. Reach
 for ffuf when you need surgical fuzzing of any input position (header,
 body, vhost) or precise filter control; reach for dirsearch for a quick
 broad sweep with no setup.
+
+## Wordlists in the Baz sandbox
+
+| Job | `-w` |
+|---|---|
+| Directories | `/opt/wordlists/discovery/short.txt` → `medium.txt` → `large.txt` |
+| Files | `/opt/wordlists/discovery/files.txt`, `quickhits.txt`, `backup.txt` |
+| APIs | `/opt/wordlists/discovery/api.txt`, `api-endpoints.txt`, `graphql.txt`, `spring-boot.txt` |
+| Parameters | `/opt/wordlists/params/all.txt` (prefer `arjun`/`x8` for parameter discovery) |
+| Vhosts | `/opt/wordlists/dns/small.txt` with `-H 'Host: FUZZ.target.com'` |
+| Payloads | `/opt/wordlists/fuzz/` (LFI, XSS, SQLi, special chars) |
+
+## Reading results
+
+| You see | Means | Do |
+|---|---|---|
+| Hundreds of hits with the same size/words | soft-404 / catch-all (SPA, wildcard vhost) | `-ac`, or `-fs <size>` / `-fw <words>` / `-fr 'Not Found'` from a random baseline request |
+| Sizes vary by a few bytes on every hit | reflected path or timestamp in the page | filter on words/lines (`-fw`, `-fl`) instead of size |
+| Everything 403 | WAF or path-level deny | check one hit manually; see `reconnaissance/origin_and_waf`, `vulnerabilities/proxy_path_confusion` |
+| 429s / sudden 0-byte responses | rate limited or banned | stop, lower `-rate`, never rotate IPs |
+| 301 to the same path + `/` | directory exists | recurse there |
+| 200 on `.git/`, `.env`, `backup.zip` | a lead, not a finding | fetch and confirm content (`information_disclosure`) |
+
+Every hit is a lead: open it (`curl`/browser tool), confirm content, then test it
+with the relevant class skill. Traffic goes through the scan proxy automatically
+(`http_proxy` is set), so hits are in `list_requests`.
+
