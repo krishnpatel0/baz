@@ -324,6 +324,8 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "end_time": None,
         "auth_mode": codex.auth_mode(load_settings().llm.model),
         "targets_info": args.targets_info,
+        # The --program scope rules: --resume restores them with the targets.
+        "program": getattr(args, "program_info", None),
         "scan_mode": args.scan_mode,
         "instruction": args.instruction,
         # Kept apart from instruction, which carries the diff-scope preamble: the

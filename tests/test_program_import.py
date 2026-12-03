@@ -1,0 +1,599 @@
+"""--program: platform imports, scope rules, the brief, and the account/mail tools."""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+from agents.tool_context import ToolContext
+
+from baz.interface import program_import as pi
+from baz.recon import inventory, matrix
+from baz.tools.accounts import tools as accounts
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _settings(**overrides: Any) -> Any:
+    values = {
+        "hackerone_username": "krishnn",
+        "hackerone_api_token": "token",
+        "bugcrowd_username": None,
+        "bugcrowd_session": None,
+        "intigriti_username": None,
+        "intigriti_api_token": None,
+        "yeswehack_username": None,
+        "yeswehack_token": None,
+        "mail_user": "me@gmail.com",
+        "mail_app_password": "app-password",
+        "mail_imap_host": "imap.gmail.com",
+        "research_email": None,
+        "research_email_app_password": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _client(routes: dict[str, Any]) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        for prefix, body in routes.items():
+            if url.startswith(prefix):
+                if isinstance(body, str):
+                    return httpx.Response(200, text=body)
+                return httpx.Response(200, json=body)
+        return httpx.Response(404, json={})
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_state() -> None:
+    inventory.reset()
+    accounts._handed_out.clear()
+
+
+# --- program URLs ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://hackerone.com/whatnot?type=team", ("hackerone", "whatnot")),
+        ("hackerone.com/whatnot/policy_scopes", ("hackerone", "whatnot")),
+        ("https://bugcrowd.com/engagements/openai", ("bugcrowd", "openai")),
+        ("https://bugcrowd.com/tesla", ("bugcrowd", "tesla")),
+        (
+            "https://app.intigriti.com/programs/intigriti/intigriti/detail",
+            ("intigriti", "intigriti/intigriti"),
+        ),
+        (
+            "https://app.intigriti.com/researcher/programs/acme/acmebb/detail",
+            ("intigriti", "acme/acmebb"),
+        ),
+        ("https://yeswehack.com/programs/decathlon", ("yeswehack", "decathlon")),
+    ],
+)
+def test_program_urls_are_recognised(url: str, expected: tuple[str, str]) -> None:
+    assert pi.parse_program_url(url) == expected
+
+
+def test_unknown_program_url_is_refused() -> None:
+    with pytest.raises(pi.ProgramImportError):
+        pi.parse_program_url("https://example.com/bounty")
+
+
+# --- identifiers ----------------------------------------------------------------------
+
+
+def test_alternation_groups_expand_into_hosts() -> None:
+    candidates = pi.expand_identifier("https://(navigate|api).shoppingapp.example.com/*")
+    assert [pi.target_for(c) for c in candidates] == [
+        "navigate.shoppingapp.example.com",
+        "api.shoppingapp.example.com",
+    ]
+
+
+def test_bracket_list_with_spaces_and_ellipsis() -> None:
+    candidates = pi.expand_identifier("https://[it | fr | …].example.com")
+    targets = [pi.target_for(c) for c in candidates]
+    assert targets[:2] == ["it.example.com", "fr.example.com"]
+    assert targets[2] is None  # "…": the asset is also listed for the agents
+
+
+@pytest.mark.parametrize(
+    ("identifier", "expected"),
+    [
+        ("*.whatnot.com", "*.whatnot.com"),
+        ("https://*.openai.org", "*.openai.org"),
+        ("www.whatnot.com", "www.whatnot.com"),
+        ("https://vpn.example.rocks/*", "vpn.example.rocks"),
+        ("https://chatgpt.com/dots/", "https://chatgpt.com/dots/"),
+        ("10.1.2.3", "10.1.2.3"),
+        ("Whatnot: Shop, Sell, Connect", None),
+        ("com.whatnot_mobile", None),
+        ("any CTF or challenge", None),
+    ],
+)
+def test_target_for(identifier: str, expected: str | None) -> None:
+    assert pi.target_for(identifier) == expected
+
+
+def test_most_specific_scope_rule_wins() -> None:
+    includes = ["it.example.com", "*.api.example.com", "*.example.se"]
+    excludes = ["*.example.com", "careers.example.se", "*.tv.example.se"]
+    assert not inventory.excluded_by("it.example.com", includes, excludes)
+    assert not inventory.excluded_by("x.api.example.com", includes, excludes)
+    assert inventory.excluded_by("shop.example.com", includes, excludes)
+    assert inventory.excluded_by("careers.example.se", includes, excludes)
+    assert inventory.excluded_by("a.tv.example.se", includes, excludes)
+    assert not inventory.excluded_by("www.example.se", includes, excludes)
+    # the same pattern on both sides: out of scope
+    assert inventory.excluded_by("a.b.com", ["*.b.com"], ["*.b.com"])
+
+
+# --- platforms --------------------------------------------------------------------------
+
+
+def _h1_scope(asset_type: str, identifier: str, **kw: Any) -> dict[str, Any]:
+    attrs = {
+        "asset_type": asset_type,
+        "asset_identifier": identifier,
+        "eligible_for_bounty": kw.get("bounty", True),
+        "eligible_for_submission": kw.get("submission", True),
+        "max_severity": kw.get("severity", "critical"),
+        "instruction": kw.get("instruction", ""),
+    }
+    return {"id": identifier, "type": "structured-scope", "attributes": attrs}
+
+
+def test_hackerone_import_follows_pagination() -> None:
+    base = "https://api.hackerone.com/v1/hackers/programs/whatnot"
+    client = _client(
+        {
+            f"{base}/structured_scopes?page%5Bsize%5D=100": {
+                "data": [
+                    _h1_scope("URL", "www.whatnot.com"),
+                    _h1_scope("WILDCARD", "*.whatnot.com", severity="high"),
+                ],
+                "links": {"next": f"{base}/structured_scopes?page%5Bnumber%5D=2"},
+            },
+            f"{base}/structured_scopes?page%5Bnumber%5D=2": {
+                "data": [
+                    _h1_scope("GOOGLE_PLAY_APP_ID", "com.whatnot_mobile"),
+                    _h1_scope("URL", "blog.whatnot.com", submission=False),
+                    _h1_scope("URL", "docs.whatnot.com", bounty=False),
+                ],
+                "links": {},
+            },
+            base: {
+                "attributes": {"name": "Whatnot", "offers_bounties": True, "policy": "# Rules"},
+            },
+        }
+    )
+    program = pi.fetch_program("https://hackerone.com/whatnot", _settings(), client)
+    assert program.name == "Whatnot"
+    assert pi.scan_targets(program) == ["www.whatnot.com", "*.whatnot.com"]
+    assert pi.exclusion_patterns(program) == ["blog.whatnot.com"]
+    rest = {(a.kind, a.identifier) for a in pi.unresolved_assets(program)}
+    assert rest == {("android", "com.whatnot_mobile"), ("web", "docs.whatnot.com")}
+
+
+def test_hackerone_without_credentials_says_what_to_set() -> None:
+    settings = _settings(hackerone_username=None, hackerone_api_token=None)
+    with pytest.raises(pi.ProgramImportError, match="H1_API_TOKEN"):
+        pi.fetch_program("https://hackerone.com/whatnot", settings, _client({}))
+
+
+def test_bugcrowd_import_reads_the_brief_json() -> None:
+    endpoints = {
+        "engagementBriefApi": {"getBriefVersionDocument": "/engagements/acme/changelog/v1"}
+    }
+    page = f'<div data-api-endpoints="{html.escape(json.dumps(endpoints))}"></div>'
+    paid = {"p1MaxCents": 100000, "p1MinCents": 50000}
+    brief = {
+        "data": {
+            "brief": {"name": "Acme", "description": "<p>Be <b>nice</b></p>"},
+            "scope": [
+                {
+                    "name": "Core",
+                    "inScope": True,
+                    "rewardRange": paid,
+                    "targets": [
+                        {"uri": "https://app.acme.com", "name": "App", "category": "website"},
+                        {"uri": None, "name": "*.acme.com", "category": "website"},
+                        {"uri": "", "name": "Acme Android", "category": "android"},
+                    ],
+                },
+                {
+                    "name": "Excluded",
+                    "inScope": False,
+                    "rewardRange": {},
+                    "targets": [{"uri": "https://status.acme.com", "category": "website"}],
+                },
+            ],
+        }
+    }
+    client = _client(
+        {
+            "https://bugcrowd.com/engagements/acme/changelog/v1.json": brief,
+            "https://bugcrowd.com/engagements/acme": page,
+        }
+    )
+    program = pi.fetch_program("https://bugcrowd.com/engagements/acme", _settings(), client)
+    assert program.offers_bounty
+    assert pi.scan_targets(program) == ["app.acme.com", "*.acme.com"]
+    assert pi.exclusion_patterns(program) == ["status.acme.com"]
+    assert "Be nice" in program.policy
+
+
+def test_intigriti_import_uses_latest_versions_and_bounty_tiers() -> None:
+    data = {
+        "name": "Acme",
+        "description": "About",
+        "bountyTables": [
+            {"createdAt": 1, "content": {"bountyRows": [{"bountyTierId": 9}]}},
+            {"createdAt": 2, "content": {"bountyRows": [{"bountyTierId": 3}]}},
+        ],
+        "assetsCollection": [
+            {
+                "createdAt": 5,
+                "content": {
+                    "assetsAndGroups": [
+                        {"discriminator": 1, "typeId": 7, "name": "*.acme.io", "bountyTierId": 3},
+                        {
+                            "discriminator": 1,
+                            "typeId": 1,
+                            "name": "free.acme.io",
+                            "bountyTierId": 4,
+                        },
+                        {"discriminator": 1, "typeId": 2, "name": "io.acme.app", "bountyTierId": 3},
+                        {
+                            "discriminator": 2,
+                            "name": "Out of scope",
+                            "assets": [
+                                {"discriminator": 1, "typeId": 1, "name": "kb.acme.io"},
+                            ],
+                        },
+                    ]
+                },
+            }
+        ],
+        "rulesOfEngagements": [
+            {
+                "createdAt": 3,
+                "content": {
+                    "content": {
+                        "description": "Rules",
+                        "testingRequirements": {
+                            "requestHeader": "X-Intigriti-Username:{Username}",
+                            "intigritiMe": True,
+                        },
+                    }
+                },
+            }
+        ],
+        "inScopes": [],
+        "outOfScopes": [],
+    }
+    client = _client({"https://app.intigriti.com/api/core/public/programs/acme/acmebb": data})
+    program = pi.fetch_program(
+        "https://app.intigriti.com/programs/acme/acmebb/detail", _settings(), client
+    )
+    assert pi.scan_targets(program) == ["*.acme.io"]
+    assert pi.exclusion_patterns(program) == ["kb.acme.io"]
+    assert "Send this header on every request: X-Intigriti-Username:krishnn" in program.requirements
+    assert "Accounts must use an @intigriti.me email alias." in program.requirements
+    free = next(a for a in program.assets if a.identifier == "free.acme.io")
+    assert free.in_scope and not free.bounty
+
+
+def test_yeswehack_import() -> None:
+    data = {
+        "title": "Acme",
+        "bounty": True,
+        "rules": "Rules",
+        "account_access": "Use your yeswehack alias",
+        "non_qualifying_vulnerability": ["Clickjacking"],
+        "user_agent": "acme-ywh",
+        "scopes": [
+            {"scope": "https://www.acme.(fr|de)", "scope_type": "web-application"},
+            {"scope": "*.api.acme.com", "scope_type": "api"},
+            {
+                "scope": "https://play.google.com/store/apps/details?id=com.acme",
+                "scope_type": "mobile-application-android",
+            },
+        ],
+        "out_of_scope": ["All domains not listed in-scope", "*.acme.com"],
+    }
+    client = _client({"https://api.yeswehack.com/programs/acme": data})
+    program = pi.fetch_program("https://yeswehack.com/programs/acme", _settings(), client)
+    assert pi.scan_targets(program) == ["www.acme.fr", "www.acme.de", "*.api.acme.com"]
+    assert pi.exclusion_patterns(program) == ["*.acme.com"]
+    assert "## Non-qualifying vulnerabilities\n- Clickjacking" in program.policy
+    assert program.requirements == ["User agent / header: acme-ywh"]
+
+
+# --- brief and CLI ------------------------------------------------------------------
+
+
+def _program() -> pi.Program:
+    return pi.Program(
+        platform="hackerone",
+        handle="whatnot",
+        name="Whatnot",
+        url="https://hackerone.com/whatnot",
+        offers_bounty=True,
+        policy="# Policy",
+        assets=[
+            pi.Asset("web", "www.whatnot.com", severity="critical"),
+            pi.Asset("wildcard", "*.whatnot.com", severity="high"),
+            pi.Asset("android", "com.whatnot_mobile"),
+            pi.Asset("web", "blog.whatnot.com", in_scope=False),
+        ],
+    )
+
+
+def test_brief_lists_targets_other_assets_and_exclusions() -> None:
+    brief = pi.program_brief(_program(), _settings())
+    assert brief.startswith("BUG BOUNTY PROGRAM: Whatnot on HackerOne")
+    assert "| www.whatnot.com | web | critical |" in brief
+    assert "[android, bounty] com.whatnot_mobile: download the APK" in brief
+    assert "- blog.whatnot.com" in brief
+
+
+def test_identities_note_names_aliases_and_mailboxes_but_no_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        mail_user="me@gmail.com",
+        mail_app_password="secret-app-pw",  # noqa: S106 - a fake value for the test
+        research_email="research@gmail.com",
+        research_email_app_password=None,
+    )
+    monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
+    note = accounts.identities_note({"email_alias": "krishnn@wearehackerone.com"})
+    assert "krishnn+1@wearehackerone.com" in note
+    assert "forwarding to me@gmail.com" in note
+    assert "research mailbox research@gmail.com" in note
+    assert "read_mail reads me@gmail.com." in note
+    assert "secret-app-pw" not in note
+    assert accounts.identities_note({}).startswith("RESEARCH IDENTITIES")
+
+
+def test_mail_to_a_mailbox_is_read_there_and_alias_mail_everywhere() -> None:
+    boxes = [("me@gmail.com", "a"), ("research@gmail.com", "b")]
+    assert accounts.mailboxes_for("research+3@gmail.com", boxes) == [("research@gmail.com", "b")]
+    assert accounts.mailboxes_for("ME@gmail.com", boxes) == [("me@gmail.com", "a")]
+    assert accounts.mailboxes_for("krishnn+1@wearehackerone.com", boxes) == boxes
+    assert accounts.mailboxes_for("", boxes) == boxes
+
+
+def test_apply_program_merges_targets_files_and_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pi, "PROGRAMS_DIR", tmp_path)
+    monkeypatch.setattr(pi, "fetch_program", lambda *_args: _program())
+    monkeypatch.setattr(pi, "load_settings", lambda: SimpleNamespace(integrations=_settings()))
+    args = argparse.Namespace(
+        program="https://hackerone.com/whatnot",
+        target=["www.whatnot.com", "extra.example.com"],
+        instruction="focus on payments",
+        workspace_files=[],
+    )
+    pi.apply_program(args)
+    assert args.target == ["www.whatnot.com", "extra.example.com", "*.whatnot.com"]
+    assert args.instruction.startswith("BUG BOUNTY PROGRAM: Whatnot")
+    assert args.instruction.endswith("focus on payments")
+    placed = {f["workspace_path"] for f in args.workspace_files}
+    assert placed == {
+        "/workspace/program/policy.md",
+        "/workspace/program/scope.json",
+        "/workspace/program/exclusions.txt",
+    }
+    exclusions = (tmp_path / "hackerone-whatnot" / "exclusions.txt").read_text("utf-8")
+    assert exclusions == "blog.whatnot.com\n"
+    info = args.program_info
+    assert info["excludes"] == ["blog.whatnot.com"]
+    assert info["email_alias"] == "krishnn@wearehackerone.com"
+    saved = json.loads((tmp_path / "hackerone-whatnot" / "scope.json").read_text("utf-8"))
+    assert saved["scan_targets"] == ["www.whatnot.com", "*.whatnot.com"]
+
+
+# --- out-of-scope enforcement ---------------------------------------------------------
+
+
+def test_wildcard_target_as_the_scan_spells_it_is_a_domain_scope() -> None:
+    scope = matrix.scope_from_targets(["https://*.whatnot.com", "https://www.whatnot.com"])
+    assert scope == [
+        {"kind": "domain", "host": "whatnot.com", "apex": "whatnot.com"},
+        {"kind": "url", "host": "www.whatnot.com", "apex": "whatnot.com"},
+    ]
+
+
+def test_excluded_hosts_are_never_probed_or_tested() -> None:
+    inventory.set_scope_rules(["*.whatnot.com"], ["blog.whatnot.com"])
+    record = inventory.upsert_host("blog.whatnot.com", tier="app")
+    assert record is not None and record["tier"] == "out_of_scope" and record["probed"]
+    assert inventory.upsert_endpoint("https://blog.whatnot.com/post?id=1") is None
+    inventory.upsert_host("shop.whatnot.com")
+    ledger = matrix.build([], matrix.scope_from_targets(["*.whatnot.com"]))
+    assert ledger["untiered_hosts"] == ["shop.whatnot.com"]
+    assert all(g["host"] != "blog.whatnot.com" for g in ledger["host_class_gaps"])
+
+
+# --- accounts and mail -------------------------------------------------------------------
+
+
+def _ctx(name: str, args: dict[str, Any], context: dict[str, Any]) -> ToolContext:
+    return ToolContext(
+        context=context, tool_name=name, tool_call_id="t1", tool_arguments=json.dumps(args)
+    )
+
+
+async def _call(tool: Any, args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    raw = await tool.on_invoke_tool(_ctx(tool.name, args, context), json.dumps(args))
+    return json.loads(raw)
+
+
+@pytest.mark.asyncio
+async def test_accounts_identity_save_and_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(research_email="research@gmail.com")
+    monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
+    context = {
+        "program": {"dir": str(tmp_path), "email_alias": "krishnn@wearehackerone.com"},
+        "agent_id": "a1",
+    }
+    identity = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
+    assert identity["email"] == "krishnn+1@wearehackerone.com"
+    assert identity["alternate_email"] == "research+1@gmail.com"
+    assert len(identity["password"]) >= 12
+    saved = await _call(
+        accounts.test_accounts,
+        {
+            "action": "save",
+            "site": "https://www.whatnot.com/login",
+            "email_address": identity["email"],
+            "password": identity["password"],
+            "role": "attacker",
+        },
+        context,
+    )
+    assert saved["site"] == "www.whatnot.com"
+    second = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
+    assert second["email"] == "krishnn+2@wearehackerone.com"
+    # handed out but not saved yet: the next caller still gets a new one
+    third = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
+    assert third["email"] == "krishnn+3@wearehackerone.com"
+    assert third["alternate_email"] == "research+3@gmail.com"
+    listed = await _call(
+        accounts.test_accounts, {"action": "list", "site": "www.whatnot.com"}, context
+    )
+    assert [a["role"] for a in listed["accounts"]] == ["attacker"]
+    assert (tmp_path / "accounts.json").exists()
+
+
+def _mail(to: str, subject: str, body: str, html_body: str = "") -> EmailMessage:
+    message = EmailMessage()
+    message["From"] = "Whatnot <no-reply@whatnot.com>"
+    message["To"] = to
+    message["Subject"] = subject
+    message["Date"] = "Thu, 03 Dec 2026 10:00:00 +0000"
+    message.set_content(body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+    return message
+
+
+@pytest.mark.parametrize(
+    ("subject", "body", "expected"),
+    [
+        ("Hello", "Your verification code is 482913. It expires in 10 minutes.", ["482913"]),
+        ("Hello", "Use OTP: AB12CD to sign in", ["AB12CD"]),
+        ("Your code: 7731", "Welcome", ["7731"]),
+        ("Hello", "Your code:\n\n  509112\n\nThanks", ["509112"]),
+        ("Hello", "Order total $1234.50 on 12/2026, ref 2026-12-03", []),
+        (
+            "Security alert",
+            "New sign-in to 0xhunter.research@example.com\nVerification of your account\n"
+            "Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043 (c) 2026",
+            [],
+        ),
+    ],
+)
+def test_codes_come_from_the_subject_or_a_line_that_names_them(
+    subject: str, body: str, expected: list[str]
+) -> None:
+    assert accounts.find_codes(subject, body) == expected
+
+
+def test_tracked_link_behind_a_confirm_button_comes_first() -> None:
+    html_body = (
+        '<a href="https://www.example.com/help">Help</a>'
+        '<a href="https://u123.ct.sendgrid.net/ls/click?upn=abc">Confirm your email</a>'
+    )
+    assert accounts.find_links("", html_body)[0] == "https://u123.ct.sendgrid.net/ls/click?upn=abc"
+
+
+def test_extract_finds_the_code_and_the_confirmation_link() -> None:
+    message = _mail(
+        "krishnn+1@wearehackerone.com",
+        "Your verification code",
+        "Your verification code is 482913. It expires in 10 minutes.",
+        '<a href="https://www.whatnot.com/help">Help</a>'
+        '<a href="https://www.whatnot.com/verify?token=abc&amp;u=1">Confirm</a>',
+    )
+    found = accounts.extract(message)
+    assert found["codes"] == ["482913"]
+    assert found["links"][0] == "https://www.whatnot.com/verify?token=abc&u=1"
+
+
+class _FakeImap:
+    """Just enough IMAP for _fetch_mail: one inbox, PEEK fetches only."""
+
+    def __init__(self, messages: list[bytes]) -> None:
+        self.messages = messages
+        self.fetch_specs: list[str] = []
+
+    def __call__(self, *_args: object, **_kwargs: object) -> _FakeImap:
+        return self
+
+    def login(self, *_args: str) -> tuple[str, list[bytes]]:
+        return "OK", [b""]
+
+    def select(self, folder: str, **_kwargs: object) -> tuple[str, list[bytes]]:
+        return ("OK", [b"1"]) if folder == '"INBOX"' else ("NO", [b""])
+
+    def uid(self, command: str, *args: str) -> tuple[str, list[Any]]:
+        if command == "SEARCH":
+            return "OK", [" ".join(str(i + 1) for i in range(len(self.messages))).encode()]
+        self.fetch_specs.append(args[1])
+        raw = self.messages[int(args[0]) - 1]
+        return "OK", [(b"1 (BODY[] {n}", raw), b")"]
+
+    def logout(self) -> None:
+        return None
+
+
+def test_fetch_mail_filters_by_alias_and_never_marks_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    wanted = _mail("krishnn+2@wearehackerone.com", "Confirm your email", "Code: 771204")
+    other = _mail("someone@else.com", "Newsletter", "Nothing here")
+    fake = _FakeImap([bytes(wanted), bytes(other)])
+    monkeypatch.setattr(accounts.imaplib, "IMAP4_SSL", fake)
+    monkeypatch.setattr(
+        accounts, "load_settings", lambda: SimpleNamespace(integrations=_settings())
+    )
+    criteria = {
+        "cutoff": datetime(2026, 12, 3, 9, 0, tzinfo=UTC),
+        "to": "krishnn+2@wearehackerone.com",
+        "subject": "",
+        "sender": "",
+    }
+    found = accounts._fetch_mail(criteria, "me@gmail.com", "app-password")
+    assert [m["subject"] for m in found] == ["Confirm your email"]
+    assert found[0]["codes"] == ["771204"]
+    assert set(fake.fetch_specs) == {"(BODY.PEEK[])"}
+
+
+@pytest.mark.asyncio
+async def test_read_mail_without_a_mailbox_says_what_to_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        accounts,
+        "load_settings",
+        lambda: SimpleNamespace(integrations=_settings(mail_user=None, mail_app_password=None)),
+    )
+    result = await _call(accounts.read_mail, {"wait_seconds": 0}, {})
+    assert "BAZ_MAIL_APP_PASSWORD" in result["error"]

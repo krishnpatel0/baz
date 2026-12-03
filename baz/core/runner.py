@@ -497,6 +497,10 @@ async def run_baz_scan(
     from baz.recon import inventory as surface_inventory
 
     surface_inventory.hydrate(state_dir)
+    program = scan_config.get("program") or {}
+    surface_inventory.set_scope_rules(
+        list(program.get("includes") or []), list(program.get("excludes") or [])
+    )
 
     root_id: str | None = None
     if is_resume:
@@ -560,6 +564,19 @@ async def run_baz_scan(
 
     sandbox_session = bundle["session"]
 
+    # Recon data lives in the shared volume: link this run's folder (and the
+    # target's earlier recon) into /workspace before any agent starts.
+    from baz.memory.store import target_key as _target_key
+    from baz.runtime import data_volume
+
+    data_key = _target_key(
+        {
+            "program": scan_config.get("program") or {},
+            "scan_targets": build_scan_targets(scan_config),
+        }
+    )
+    data_state = await data_volume.link_run(sandbox_session, scan_id, data_key)
+
     # Expose the sandbox browser to the viewer. The TUI launches the viewer but
     # has no session handle, so the registration seam lives here, where the
     # session exists. Absent a browser the grabber simply returns no frames.
@@ -601,6 +618,17 @@ async def run_baz_scan(
         is_diff_scoped = bool(isinstance(diff_scope, dict) and diff_scope.get("active"))
         skills = list(scan_config.get("skills") or [])
         root_task = build_root_task(scan_config)
+        from baz.tools.accounts.tools import identities_note
+
+        if note := identities_note(scan_config.get("program") or {}):
+            root_task = f"{root_task}\n\n{note}"
+        with contextlib.suppress(Exception):
+            from baz.memory.store import note_for_task
+
+            if memory_note := note_for_task(data_key):
+                root_task = f"{root_task}\n\n{memory_note}"
+        if recon_note := data_volume.task_note(data_state):
+            root_task = f"{root_task}\n\n{recon_note}"
         model_settings = make_model_settings(
             settings.llm.reasoning_effort,
             model_name=resolved_model,
@@ -783,6 +811,9 @@ async def run_baz_scan(
             "interactive": interactive,
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
+            # --program: platform, handle, email alias and the directory that
+            # keeps the program's test accounts (read by the account tools).
+            "program": scan_config.get("program") or None,
             "scan_mode": scan_mode,
             "max_turns": max_turns,
             "is_whitebox": is_whitebox,
@@ -945,6 +976,10 @@ async def run_baz_scan(
                 sandbox_session=sandbox_session,
                 verify=verify_findings_on_exit,
             )
+        # Before the container goes: keep finished recon for the next scan of
+        # this target.
+        with contextlib.suppress(BaseException):
+            await asyncio.wait_for(data_volume.finish_run(sandbox_session, scan_id, data_key), 120)
         await _run_to_completion(
             _teardown(
                 scan_id=scan_id,
@@ -955,5 +990,16 @@ async def run_baz_scan(
                 cleanup_on_exit=cleanup_on_exit,
             )
         )
+        # Self-measurement: where the steps and tokens went (run_stats.md).
+        with contextlib.suppress(Exception):
+            from baz.report.run_stats import write as write_run_stats
+
+            stats = await asyncio.to_thread(write_run_stats, run_dir)
+            logger.info(
+                "Run stats: %d steps, target share %.0f%%, %d input tokens",
+                stats["totals"]["steps"],
+                stats["totals"]["target_share"] * 100,
+                stats["totals"]["input_tokens"],
+            )
         logger.info("Baz scan %s done", scan_id)
         teardown_logging()

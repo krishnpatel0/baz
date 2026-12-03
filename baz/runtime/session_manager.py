@@ -21,6 +21,7 @@ from baz.config import load_settings
 from baz.runtime.backends import backend_supports_bind_mounts, get_backend
 from baz.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from baz.runtime.caido_handle import CaidoBootstrapHandle
+from baz.runtime.data_volume import volume_mount
 from baz.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
 
 
@@ -69,6 +70,19 @@ def _host_identity_env() -> dict[str, str]:
     # Bind-mount ownership only needs mapping on Linux, where the container uid
     # must match the host's.
     return {"BAZ_HOST_UID": str(os.getuid()), "BAZ_HOST_GID": str(os.getgid())}
+
+
+def _recon_keys_env() -> dict[str, str]:
+    """Recon API keys the agents use from the sandbox shell (only those configured)."""
+    integrations = getattr(load_settings(), "integrations", None)
+    key = (getattr(integrations, "shodan_api_key", None) or "").strip()
+    return {"SHODAN_API_KEY": key} if key else {}
+
+
+def _data_mounts(backend_name: str) -> list[dict[str, Any]]:
+    """The shared recon volume, so recon outlives the container (baz.runtime.data_volume)."""
+    mount = volume_mount() if backend_name == "docker" else None
+    return [mount] if mount else []
 
 
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -308,7 +322,7 @@ async def create_or_reuse(
     backend = get_backend(backend_name)
 
     if backend_supports_bind_mounts(backend_name):
-        bind_mounts = build_bind_mounts(local_sources)
+        bind_mounts = [*build_bind_mounts(local_sources), *_data_mounts(backend_name)]
         entries: dict[str | Path, BaseEntry] = {}
     else:
         bind_mounts = []
@@ -327,6 +341,7 @@ async def create_or_reuse(
                 "PYTHONUNBUFFERED": "1",
                 "HOST_GATEWAY": "host.docker.internal",
                 **_host_identity_env(),
+                **_recon_keys_env(),
                 "http_proxy": container_caido_url,
                 "https_proxy": container_caido_url,
                 "ALL_PROXY": container_caido_url,
@@ -343,6 +358,8 @@ async def create_or_reuse(
                     "services.nvd.nist.gov,"
                     "www.cisa.gov,"
                     "api.osv.dev,"
+                    "api.shodan.io,"
+                    "internetdb.shodan.io,"
                     "api.github.com,"
                     "registry.npmjs.org,"
                     "pypi.org,"

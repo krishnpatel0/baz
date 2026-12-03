@@ -34,7 +34,7 @@ async def list_surfaces(
     classes their shape suggests (``category``: sensitive_file, js, api, auth,
     upload, params, redirect, ssrf, lfi, sqli, xss, idor, rce, ssti, debug).
     Leads are things to verify (archived sensitive files, secrets, dork hits).
-    ``summary`` gives counts by tier, category and lead kind, and recon done per domain.
+    ``summary`` gives counts by tier, category and lead kind.
 
     Args:
         kind: ``host``, ``endpoint``, ``lead`` or ``summary``.
@@ -70,35 +70,63 @@ async def list_surfaces(
 async def record_surface(
     ctx: RunContextWrapper,
     kind: str,
-    value: str,
+    values: list[str],
+    tier: str = "",
     categories: list[str] | None = None,
     detail: str = "",
+    source: str = "",
 ) -> str:
-    """Add something you found to the inventory so it gets tested and tracked.
+    """Record what recon found, so it gets tested and tracked (many values at once).
 
-    Use it for a host, endpoint or lead the recon tools did not record: a
-    vhost from a TLS certificate, an API route from documentation, an admin
-    panel you stumbled on, a credential in a public repo.
+    Record every in-scope host you discover (subdomains, vhosts, hosts from
+    JavaScript or certificates) with its tier once probed, endpoints worth
+    testing, and leads to verify (leaked files, secrets, dork hits, buckets).
+    Hosts the program puts out of scope are refused automatically.
 
     Args:
-        kind: ``host``, ``endpoint``, ``lead`` or ``summary``.
-        value: Hostname, URL, or the lead itself (URL, key, path).
-        categories: For endpoints: bug classes its shape suggests (see list_surfaces).
-        detail: For leads: what it is and where it was found.
+        kind: ``host``, ``endpoint`` or ``lead``.
+        values: Hostnames, URLs, or the leads themselves (URL, key, path); up to 500.
+        tier: For hosts: ``app`` (serves an application: owes every bug class),
+            ``static`` (static/marketing: owes a baseline), ``redirect``, ``dead``.
+            Leave empty until probed.
+        categories: For endpoints: bug classes their shape suggests (api, auth, upload,
+            redirect, ssrf, lfi, sqli, xss, idor, rce, ssti, debug, js, sensitive_file).
+        detail: What it is and where it was found (leads; optional for others).
+        source: The tool or method that found it (subfinder, crt.sh, httpx, katana, dork, ...).
     """
-    if kind == "host":
-        record = inventory.upsert_host(value, sources=["agent"])
-    elif kind == "endpoint":
-        record = inventory.upsert_endpoint(
-            value, categories=list(categories or []), sources=["agent"]
-        )
-    elif kind == "lead":
-        record = inventory.add_lead("agent_lead", value, detail=detail, source="agent")
-    else:
+    if kind not in ("host", "endpoint", "lead"):
         return json.dumps({"error": "kind must be host, endpoint or lead"})
-    if record is None:
-        return json.dumps({"error": "not recorded (invalid value or inventory full)"})
-    return json.dumps({"recorded": record}, default=str)
+    if tier and tier not in inventory.TIERS:
+        return json.dumps({"error": f"tier must be one of {list(inventory.TIERS)}"})
+    origin = [source or "agent"]
+    recorded = refused = 0
+    for value in [v for v in values if str(v).strip()][:500]:
+        if kind == "host":
+            fields: dict[str, Any] = {"sources": origin}
+            if tier:
+                fields.update(tier=tier, tier_reason=detail or f"set by agent ({source})")
+            record = inventory.upsert_host(value, persist=False, **fields)
+            if record is not None and inventory.is_excluded(record["host"]):
+                refused += 1
+                continue
+        elif kind == "endpoint":
+            record = inventory.upsert_endpoint(
+                value, persist=False, categories=list(categories or []), sources=origin
+            )
+        else:
+            record = inventory.add_lead(
+                f"{source or 'agent'}_lead", value, detail=detail, source=source, persist=False
+            )
+        if record is None:
+            refused += 1
+        else:
+            recorded += 1
+    inventory.flush()
+    result: dict[str, Any] = {"kind": kind, "recorded": recorded}
+    if refused:
+        result["refused"] = refused
+        result["note"] = "refused: invalid, out of scope for the program, or inventory full"
+    return json.dumps(result)
 
 
 @function_tool(timeout=30)
@@ -146,12 +174,13 @@ async def update_lead(ctx: RunContextWrapper, values: list[str], status: str, no
 async def coverage_matrix(ctx: RunContextWrapper, max_hosts: int = 30) -> str:
     """What is still untested: the root agent's dispatch list.
 
-    For every in-scope domain, the recon steps not yet run; hosts never
-    probed or crawled; JavaScript never mined; open leads; and, per live host,
-    the core bug classes with no coverage row (``app`` hosts owe all 15,
-    ``static`` hosts a baseline). The scan is complete — and ``finish_scan``
-    will accept — only when this is empty. Dispatch specialists for the gaps
-    (batch several hosts per agent for one class), and re-check.
+    Recorded hosts with no tier yet; open leads; and, per live host, the core
+    bug classes with no coverage row (``app`` hosts owe all 15, ``static``
+    hosts a baseline). The scan is complete — and ``finish_scan`` will accept —
+    only when this is empty. Dispatch specialists for the gaps (batch several
+    hosts per agent for one class), and re-check. Recon completeness is the
+    recon agents' job (asset_discovery skill): what they did not record is not
+    listed here.
 
     Args:
         max_hosts: How many hosts with gaps to list in detail.

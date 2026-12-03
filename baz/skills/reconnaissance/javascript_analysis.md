@@ -13,7 +13,7 @@ other skills.
 
 ## Collect
 
-Start with `js_harvest(domain)` (repeat until `remaining` is 0): it fetches every collected script at a low rate, records the endpoints it references for testing and the secrets it contains as leads. Then go deeper by hand where a bundle matters (source maps, chunks, sinks).
+Collect every script URL from the URL history and the crawl (`urls/js.txt`, `katana -jc` output), keep the live ones (`httpx -l js.txt -mc 200 -silent`), and download them at a low rate into `/workspace/recon/<domain>/js/`. Mine the whole folder at once: endpoints (`grep -ohE "[\"'](/[A-Za-z0-9_./?=&-]{3,})[\"']" js/* | sort -u`), full URLs and internal hosts, and secrets (`trufflehog filesystem js/ --no-update`, `jsniper.sh`, JS-Snooper). Record new endpoints and hosts with `record_surface`, and secrets as leads for `secret_validation`. Then go deeper by hand where a bundle matters (source maps, chunks, sinks).
 
 
 | Source | How |

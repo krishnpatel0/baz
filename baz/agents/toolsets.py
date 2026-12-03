@@ -8,8 +8,6 @@ that job can use:
 * **browser** (21 tools, ~4k tokens) — web/client-side work only.
 * **proxy history** (``list_requests`` & co., ~3k) — anything that talks HTTP.
 * **dependency reports** (~3k) — source, dependency and version work.
-* **recon** (subdomains, probing, URL history, crawling, JavaScript, dorks, buckets) — recon
-  and cloud work.
 * ``save_threat_model`` (~1.5k) — root only; children amend.
 
 A group is dropped only when *every* skill the child was given clearly does not
@@ -40,19 +38,6 @@ PROXY_TOOLS = frozenset(
     }
 )
 DEPENDENCY_TOOLS = frozenset({"create_dependency_report"})
-RECON_TOOLS = frozenset(
-    {
-        "dork_search",
-        "dork_stats",
-        "dork_run",
-        "bucket_hunt",
-        "recon_subdomains",
-        "probe_hosts",
-        "url_harvest",
-        "crawl_hosts",
-        "js_harvest",
-    }
-)
 ROOT_ONLY_TOOLS = frozenset({"save_threat_model"})
 
 # Skill categories / skills whose work never drives a browser.
@@ -67,6 +52,7 @@ _NO_BROWSER_SKILLS = frozenset(
         "reconnaissance/secret_validation",
         "reconnaissance/version_hunting",
         "reconnaissance/parameter_discovery",
+        "reconnaissance/shodan",
         "custom/dependency_cve_scanning",
         "custom/source_aware_sast",
         "custom/npx_confusion",
@@ -127,9 +113,6 @@ _NO_PROXY_SKILLS = frozenset(
         "tooling/hypothesis",
     }
 )
-# Work that uses passive recon (dorks, bucket guessing).
-_RECON_CATEGORIES = frozenset({"reconnaissance", "cloud"})
-_RECON_SKILLS = frozenset({"technologies/firebase", "technologies/supabase"})
 # Work that can turn up a known-CVE dependency or component.
 _DEPENDENCY_CATEGORIES = frozenset({"custom", "frameworks", "technologies", "web3", "mobile"})
 _DEPENDENCY_SKILLS = frozenset(
@@ -198,8 +181,6 @@ def dropped_groups(
         and not _any_inside(names, _DEPENDENCY_CATEGORIES, _DEPENDENCY_SKILLS)
     ):
         drop["dependency reports"] = DEPENDENCY_TOOLS
-    if names and not _any_inside(names, _RECON_CATEGORIES, _RECON_SKILLS):
-        drop["recon"] = RECON_TOOLS
     return drop
 
 

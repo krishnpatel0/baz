@@ -100,7 +100,10 @@ _RUNNING_RESULT = (
 def test_wrap_exec_command_describes_the_yield_cap() -> None:
     wrapped = factory._wrap_exec_command(_running_exec_tool("ok"))
 
-    assert wrapped.description.startswith("Runs a command. The wait for output is capped at 30 s")
+    assert wrapped.description.startswith(
+        "Runs a command. Commands run with tty=true unless you pass tty=false. "
+        "The wait for output is capped at 30 s"
+    )
     assert "cannot be read later" in wrapped.description
     assert "tty=true" in wrapped.description
 
@@ -110,7 +113,8 @@ async def test_wrap_exec_command_flags_a_running_non_tty_process() -> None:
     wrapped = factory._wrap_exec_command(_running_exec_tool(_RUNNING_RESULT))
 
     result = await wrapped.on_invoke_tool(
-        cast("Any", None), json.dumps({"cmd": "sleep 60; curl x", "yield_time_ms": 90000})
+        cast("Any", None),
+        json.dumps({"cmd": "sleep 60; curl x", "yield_time_ms": 90000, "tty": False}),
     )
 
     assert result == (
@@ -126,10 +130,25 @@ async def test_wrap_exec_command_flags_a_running_non_tty_process() -> None:
 async def test_wrap_exec_command_flags_a_running_non_tty_process_within_the_cap() -> None:
     wrapped = factory._wrap_exec_command(_running_exec_tool(_RUNNING_RESULT))
 
-    result = await wrapped.on_invoke_tool(cast("Any", None), json.dumps({"cmd": "sleep 60"}))
+    result = await wrapped.on_invoke_tool(
+        cast("Any", None), json.dumps({"cmd": "sleep 60", "tty": False})
+    )
 
     assert "Note: this non-TTY process cannot be polled" in result
     assert "was capped" not in result
+
+
+@pytest.mark.asyncio
+async def test_wrap_exec_command_defaults_to_a_tty_and_strips_its_codes() -> None:
+    captured: dict[str, str] = {}
+    wrapped = factory._wrap_exec_command(_capturing_exec_tool(captured))
+    await wrapped.on_invoke_tool(cast("Any", None), json.dumps({"cmd": "cat /etc/hosts"}))
+    assert json.loads(captured["raw_input"])["tty"] is True
+
+    colored = "Process exited with code 0\nOutput:\n\x1b[32m[200]\x1b[0m https://a.example.com\r\n"
+    wrapped = factory._wrap_exec_command(_running_exec_tool(colored))
+    result = await wrapped.on_invoke_tool(cast("Any", None), json.dumps({"cmd": "httpx"}))
+    assert result == "Process exited with code 0\nOutput:\n[200] https://a.example.com\n"
 
 
 @pytest.mark.asyncio

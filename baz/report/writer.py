@@ -601,6 +601,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
         ("What Would Change This Severity", report.get("severity_change_conditions")),
         ("Contextual CVSS", dep_meta.get("contextual_cvss_reasoning")),
         ("Fix Verification", report.get("fix_verification")),
+        ("Cold Review", _review_text(report)),
     ]
     if any(value for _, value in notes):
         lines += ["## Analyst Notes", "", "_Internal — remove before submitting._", ""]
@@ -609,6 +610,27 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
                 lines += [f"### {label}", "", str(value), ""]
 
     lines.extend(render_update_history(report.get("update_history")))
+    return "\n".join(lines)
+
+
+def _review_text(report: dict[str, Any]) -> str:
+    """The two independent reviewers' verdicts, for the analyst notes."""
+    reviews = report.get("reviews")
+    if not isinstance(reviews, list) or not reviews:
+        return ""
+    lines = [f"Status: **{report.get('review_status', 'unreviewed')}**", ""]
+    for review in reviews:
+        if not isinstance(review, dict):
+            continue
+        name = review.get("reviewer", "reviewer")
+        if review.get("error"):
+            lines.append(f"- {name}: could not run ({review['error']})")
+            continue
+        lines.append(
+            f"- {name}: {review.get('verdict')} (severity {review.get('severity') or 'n/a'})"
+        )
+        lines += [f"  - {reason}" for reason in review.get("reasons") or []]
+        lines += [f"  - missing: {item}" for item in review.get("missing") or []]
     return "\n".join(lines)
 
 

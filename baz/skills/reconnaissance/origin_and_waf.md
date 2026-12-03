@@ -33,7 +33,7 @@ curl -sI https://target.com | grep -iE 'server|cf-ray|x-amz-cf|x-akamai|x-sucuri
 
 | Technique | How | Signal |
 |---|---|---|
-| DNS history | historical A records (SecurityTrails, ViewDNS, `dork_search` for the domain on passive-DNS sites) from before the CDN was added | IPs outside CDN ranges |
+| DNS history | historical A records (SecurityTrails, ViewDNS, `web_search` for the domain on passive-DNS sites) from before the CDN was added | IPs outside CDN ranges |
 | Other records | `dig +short MX/TXT/SPF target.com`, `mail.`, `ftp.`, `cpanel.`, `direct.`, `origin.`, `dev.` subdomains (`subfinder` + `httpx -ip`) | mail/SPF IPs in the same netblock as the web origin |
 | Certificates | search Censys/Shodan for the cert SHA-256 or `services.tls.certificates.leaf_data.subject.common_name: target.com` | hosts presenting the target's cert on raw IPs |
 | Favicon hash | `python3 -c "import mmh3,requests,codecs;print(mmh3.hash(codecs.encode(requests.get('https://target.com/favicon.ico').content,'base64')))"` then Shodan `http.favicon.hash:<n>` | same favicon on a non-CDN IP |

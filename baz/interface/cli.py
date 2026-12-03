@@ -99,6 +99,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
         "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+        "program": getattr(args, "program_info", None),
     }
 
     report_state = ReportState(args.run_name)

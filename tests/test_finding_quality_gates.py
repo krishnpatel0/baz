@@ -32,7 +32,7 @@ async def test_autopilot_resumes_a_root_that_still_owes_work() -> None:
     note = await execution._autopilot_note(coordinator, "root", context)
     assert note is not None
     assert note.startswith("[AUTOPILOT]")
-    assert "Recon has not started" in note
+    assert "Recon has not recorded anything" in note
 
     coordinator.statuses["root"] = "completed"
     assert await execution._autopilot_note(coordinator, "root", context) is None

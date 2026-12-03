@@ -21,6 +21,7 @@ from baz.agents import toolsets
 from baz.agents.prompt import render_system_prompt
 from baz.config import load_settings
 from baz.config.tool_call_arguments import describe_malformed_arguments
+from baz.tools.accounts import read_mail, test_accounts
 from baz.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -45,6 +46,7 @@ from baz.tools.mcp import (
     list_mcps,
     search_mcp_tools,
 )
+from baz.tools.memory import memory
 from baz.tools.notes.tools import (
     create_note,
     delete_note,
@@ -62,18 +64,7 @@ from baz.tools.proxy.tools import (
     view_request,
     view_sitemap_entry,
 )
-from baz.tools.recon import (
-    bucket_hunt,
-    crawl_hosts,
-    cve_queue,
-    dork_run,
-    dork_search,
-    js_harvest,
-    probe_hosts,
-    recon_subdomains,
-    tech_detect,
-    url_harvest,
-)
+from baz.tools.recon import cve_queue, tech_detect
 from baz.tools.reporting.tool import (
     capture_evidence,
     create_dependency_report,
@@ -472,6 +463,7 @@ def _apply_shell_output_cap(parsed: dict[str, Any]) -> None:
 _EXEC_YIELD_CAP_S = PTY_YIELD_TIME_MS_MAX // 1000
 
 _EXEC_COMMAND_DESCRIPTION_NOTE = (
+    "Commands run with tty=true unless you pass tty=false. "
     f"The wait for output is capped at {_EXEC_YIELD_CAP_S} s whatever yield_time_ms says. "
     "A non-TTY command still running at the yield cannot be read later (write_stdin fails "
     "on it and its output is lost): run anything longer in the background with its output "
@@ -526,9 +518,16 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             parsed = json.loads(raw_input)
         except (json.JSONDecodeError, TypeError):
             parsed = None
+        forced_tty = False
         if isinstance(parsed, dict):
             if "shell" not in parsed:
                 parsed["shell"] = "bash"
+            if "tty" not in parsed:
+                # Without a TTY the Docker exec stream can close before the
+                # output arrives: a 40 ms `cat` came back as "process running,
+                # output lost" on every call of a live scan, and the agents
+                # wasted turns re-running it. With a TTY it is read reliably.
+                parsed["tty"] = forced_tty = True
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
             _log_shell_command(ctx, parsed)
@@ -543,12 +542,22 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
+        if forced_tty and isinstance(result, str):
+            result = _strip_terminal_codes(result)
         if isinstance(parsed, dict):
             return _annotate_running_non_tty(parsed, result)
         return result
 
     tool.on_invoke_tool = invoke
     return tool
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[@-Z\\-_]")
+
+
+def _strip_terminal_codes(text: str) -> str:
+    """Drop the colour codes and carriage returns a TTY adds (tools colour TTY output)."""
+    return _ANSI_RE.sub("", text).replace("\r\n", "\n").replace("\r", "")
 
 
 def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
@@ -708,14 +717,6 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     repeat_request,
     list_sitemap,
     view_sitemap_entry,
-    recon_subdomains,
-    probe_hosts,
-    url_harvest,
-    crawl_hosts,
-    js_harvest,
-    dork_run,
-    dork_search,
-    bucket_hunt,
     cve_queue,
     search_disclosed_reports,
     get_disclosed_report,
@@ -726,6 +727,9 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     set_host_tier,
     update_lead,
     coverage_matrix,
+    test_accounts,
+    read_mail,
+    memory,
     scope_rules,
     list_mcps,
     search_mcp_tools,
@@ -781,6 +785,30 @@ def register_agent_tools(*tools: Tool) -> None:
 def registered_agent_tools() -> tuple[Tool, ...]:
     """Return the currently registered scan-agent tools."""
     return tuple(_EXTRA_TOOLS)
+
+
+def _tool_size(tool: Tool) -> int:
+    """Characters a tool adds to every model call: its description and schema."""
+    schema = getattr(tool, "params_json_schema", None) or {}
+    try:
+        schema_text = json.dumps(schema, separators=(",", ":"))
+    except (TypeError, ValueError):
+        schema_text = str(schema)
+    return len(getattr(tool, "description", "") or "") + len(schema_text)
+
+
+def _log_prompt_size(name: str, instructions: str, tools: Sequence[Tool]) -> None:
+    """Log what every call of this agent resends, read back by ``baz.report.run_stats``."""
+    sizes = sorted(((getattr(t, "name", "?"), _tool_size(t)) for t in tools), key=lambda x: -x[1])
+    largest = ",".join(f"{n}={s}" for n, s in sizes[:6])
+    logger.info(
+        "Prompt size for '%s': system=%d tools=%d count=%d largest=%s",
+        name,
+        len(instructions),
+        sum(s for _, s in sizes),
+        len(sizes),
+        largest,
+    )
 
 
 def build_baz_agent(
@@ -881,6 +909,7 @@ def build_baz_agent(
         scan_mode,
         is_whitebox,
     )
+    _log_prompt_size(name, instructions, tools)
 
     return SandboxAgent(
         name=name,

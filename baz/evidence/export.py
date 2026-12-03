@@ -181,6 +181,23 @@ def render_hackerone(report: dict[str, Any]) -> PlatformView:
         lines.append(f"- Verification: **{verification.get('outcome')}**")
         if verification.get("outcome") == "not_reproduced":
             warnings.append("did not survive fresh-sandbox re-verification; expect a dispute")
+    review_status = report.get("review_status")
+    if review_status in {"rejected", "needs_work"}:
+        missing = [
+            m
+            for r in report.get("reviews") or []
+            if isinstance(r, dict)
+            for m in r.get("missing") or []
+        ]
+        detail = f": {'; '.join(missing[:3])}" if missing else ""
+        warnings.append(
+            (
+                "both cold reviewers rejected it"
+                if review_status == "rejected"
+                else "cold review asks for more"
+            )
+            + detail
+        )
     return PlatformView("hackerone", "hackerone.md", "\n".join(lines).rstrip() + "\n", warnings)
 
 

@@ -33,7 +33,8 @@ RUN for pkg in \
         github.com/projectdiscovery/mapcidr/cmd/mapcidr@latest \
         github.com/projectdiscovery/alterx/cmd/alterx@latest \
         github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest \
-        github.com/sensepost/gowitness@latest; do \
+        github.com/sensepost/gowitness@latest \
+        github.com/bitquark/shortscan/cmd/shortscan@latest; do \
         go install -v "$pkg" || echo "WARNING: $pkg not installed"; \
     done
 # pspy is uploaded to targets during privilege-escalation work, never run here;
@@ -661,6 +662,11 @@ RUN set -eu; cd /opt/privesc; \
     get PrivescCheck.ps1 https://github.com/itm4n/PrivescCheck/releases/latest/download/PrivescCheck.ps1; \
     chmod -R a+rX /opt/privesc; chmod a+x /opt/privesc/*.sh /opt/privesc/cdk /opt/privesc/pspy64 2>/dev/null || true; \
     ls -la /opt/privesc
+# apkeep: downloads an in-scope Android app by package id (--program targets).
+RUN (curl -fsSL --retry 3 -o /usr/local/bin/apkeep \
+        https://github.com/EFForg/apkeep/releases/download/1.1.0/apkeep-x86_64-unknown-linux-gnu \
+        && chmod a+x /usr/local/bin/apkeep) \
+    || { rm -f /usr/local/bin/apkeep; echo "WARNING: apkeep not installed"; }
 
 USER pentester
 # mobile (frida/objection/apkleaks), web3 static analysis (slither, solc-select)

@@ -16,7 +16,7 @@ messages, public buckets — goes through this procedure.
 |---|---|
 | Files you downloaded (JS, APK contents, configs, dumps) | `trufflehog filesystem <dir> --only-verified --json` (verifies many detectors itself), `gitleaks detect --no-git -s <dir> -r leaks.json` |
 | Git history (exposed `.git`, public repos of the org/employees) | `trufflehog git file://<repo> --only-verified`, `gitleaks detect -s <repo>` |
-| Public code search | `dork_search` (GitHub/Google dorks for the org), then fetch and scan |
+| Public code search | GitHub and Google dorks for the org (`search_dorks`), then fetch and scan |
 | Live responses | grep proxy history: `list_requests` then `view_request` on responses with `key|token|secret|password` |
 
 ## Identify → validate (read-only, minimal)

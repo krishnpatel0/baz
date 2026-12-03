@@ -278,7 +278,8 @@ class BazDockerSandboxClient(DockerSandboxClient):
                     DockerSDKMount(
                         target=spec["target"],
                         source=spec["source"],
-                        type="bind",
+                        # "volume" for the shared recon volume (baz.runtime.data_volume).
+                        type=spec.get("type", "bind"),
                         read_only=spec.get("read_only", False),
                     )
                 )

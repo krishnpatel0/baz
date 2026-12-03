@@ -9,22 +9,94 @@ Most engagements start from a small seed (one domain, one org name) but the real
 
 Only use this skill when all subdomains and related assets of the target are in scope — broad discovery pulls in hosts far beyond the seed.
 
-## Baz recon pipeline (run this first)
+## Full recon checklist
 
-The tools do the bulk work at low rates and write everything into the surface inventory; the techniques below are for going further by hand.
+Recon is done when every line below has run for every in-scope apex (or has a stated reason it cannot). Keep files in `/workspace/recon/<domain>/` and never delete them (raw tool output included: testers read them), run long commands in the background with output to a file (`cmd > out.txt 2>&1 &`, then read the file), and stay at the program's rate limits (about 5-10 requests/second per host by default).
 
-| Step | Tool | Repeat until |
-|---|---|---|
-| Subdomains (subfinder, crt.sh, optional brute force) and DNS | `recon_subdomains(domain, bruteforce=…)` | once per apex |
-| Live hosts, status, title, tech+versions, CDN, tier | `probe_hosts(domain)` | `remaining` is 0 |
-| Known CVEs for the versions | `cve_queue(components_json=<versioned_components>)` | once |
-| URL history (Wayback, Common Crawl, OTX, urlscan), classified | `url_harvest(domain)` | once per apex |
-| GitHub leaks and search dorks | `dork_run(domain, brand=…)`, `bucket_hunt(brand)` | once per apex |
-| Crawl app hosts | `crawl_hosts(domain)` | `remaining` is 0 |
-| Endpoints and secrets in JavaScript | `js_harvest(domain)` | `remaining` is 0 |
-| Anything found by hand | `record_surface`, `set_host_tier` | — |
+On a bug bounty program, filter every host list through the exclusions before probing: `grep -v -F -f /workspace/program/exclusions.txt`.
 
-Read the results with `list_surfaces` (`kind="summary"` for counts); `coverage_matrix` shows what recon is still missing. Files live in `/workspace/recon/<domain>/` (`names.txt`, `resolved.jsonl`, `urls/*.txt`, `crawl/*.txt`).
+Keep one layout so every tester finds things without asking:
+
+```
+/workspace/recon/<domain>/
+  subs/        subfinder.txt crtsh.txt archive.txt brute.txt all.txt
+  dns/         resolved.jsonl resolved.txt ips.txt cnames.txt
+  live/        httpx.jsonl (status, title, tech, server, cdn, tls) live.txt
+  shodan/      internetdb.jsonl hosts/ searches/ summary.md
+  ports/       naabu.txt nmap/
+  urls/        all.txt and the per-class files below
+  js/          files, endpoints.txt, secrets.txt, sourcemaps/
+  crawl/       katana and gospider output
+  params/      arjun output
+  screens/     gowitness
+  leaks/       dork hits, GitHub, buckets (the leak hunter)
+  SUMMARY.md   what was found and what looks interesting (below)
+```
+
+`/workspace/recon` lives in a Docker volume, not in the container: it survives
+the scan and comes back on `--resume`, so check what is already there before
+running a checklist line again. `/workspace/known/<domain>/` (when present) is
+the last complete recon of this target from an earlier scan: start from its
+`SUMMARY.md` and lists, then refresh (new subdomains, newly live hosts, new URL
+history, new Shodan data, changed versions) and write the full current result
+to `/workspace/recon/<domain>/` as usual, marking in `SUMMARY.md` what is new
+since the earlier scan. Do not write into `/workspace/known`.
+
+| What | How |
+|---|---|
+| Passive subdomains | `subfinder -d D -all -silent` (see `subfinder`) |
+| Certificate transparency | `curl -s --retry 3 -m 120 "https://crt.sh/?q=%25.D&output=json" \| jq -r '.[].name_value' \| sed 's/^\*\.//' \| sort -u` |
+| Archive hostnames | hosts in the URL history (below): `cut -d/ -f3 \| cut -d: -f1 \| sort -u` |
+| Permutations (deep) | `alterx -l names.txt -silent \| dnsx -silent -rl 50`; skip when a random name resolves (wildcard DNS) |
+| Brute force (deep) | `dnsx -d D -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt -silent -rl 50` |
+| Resolution and CNAMEs | `dnsx -l names.txt -a -cname -resp -json -silent -rl 50 -o resolved.jsonl` |
+| Takeover candidates | CNAMEs to third-party services that do not resolve, and `subzy run --targets resolved.txt --hide_fails`: hand them to the takeover agent |
+| Live hosts, tech, versions | `httpx` with status, title, tech, server, CDN, redirect, TLS grab (see `httpx`) |
+| TLS SANs | `tlsx -l resolved.txt -san -cn -silent -resp-only`: new names go back through resolution |
+| Shodan | every resolved IP through InternetDB (free), banners of the non-CDN ones, certificate/org/favicon searches, exposed services, origin IPs behind the CDN (see `shodan`; `$SHODAN_API_KEY` is set when a key is configured) |
+| Ports | `naabu -list resolved.txt -top-ports 100 -exclude-cdn -rate 100` where the program allows it (see `naabu`), `nmap -sV` on what answers |
+| URL history | `gau --subs --providers wayback,commoncrawl,otx,urlscan D` and `waybackurls D`, merged, `uro` to de-duplicate |
+| Crawl | `katana` on every app host, JavaScript parsing on (see `katana`); `gospider` as a second crawler |
+| JavaScript | every script from history and crawl: endpoints, secrets, source maps (see `javascript_analysis`) |
+| Hidden parameters | `arjun` on the main pages and API routes (see `parameter_discovery`) |
+| Screenshots | `gowitness` over live hosts to triage at a glance (`vhost_and_visual_recon`) |
+| Versions to CVEs | `tech_detect` on captured responses, then `cve_queue` |
+| Leaks | dorks, GitHub, pastes, buckets: the leak hunter (`search_dorks`) |
+
+**Sort URLs by bug class** (from history and crawl, after `uro`), one file each, and hand each file to the matching tester:
+
+```bash
+U=urls_all.txt; O=/workspace/recon/D/urls; mkdir -p $O
+grep -iE '\.(env|sql|bak|old|backup|orig|swp|zip|tar|t?gz|rar|7z|log|conf|cfg|ini|ya?ml|toml|db|sqlite3?|mdb|pem|key|p12|pfx|jks|ovpn|kdbx|htpasswd|xlsx?|csv|dump|properties)(\?|$)|/\.(git|svn|env|aws|npmrc)|web\.config|wp-config|phpinfo|server-status|/actuator|heapdump|id_rsa|docker-compose|elmah\.axd|trace\.axd' $U > $O/sensitive_file.txt
+grep -iE '\.js(\?|$)' $U > $O/js.txt
+grep -iE '/api/|/v[0-9]+/|/rest/|/graphql|/gql|swagger|openapi|api-docs|/wp-json/|/odata|/rpc|\.wsdl' $U > $O/api.txt
+grep -iE 'login|signin|sso|saml|oauth|oidc|authorize|/token|register|signup|password|reset|forgot|/admin|/account|/mfa|/2fa' $U > $O/auth.txt
+grep -iE 'upload|import|attachment' $U > $O/upload.txt
+grep -iE '[?&](url|uri|redirect|redirect_uri|redirect_url|return|return_to|returnurl|next|goto|dest|destination|continue|redir|forward|success_url|callback_url|r|u)=' $U > $O/redirect.txt
+grep -iE '[?&](url|uri|host|domain|site|feed|fetch|proxy|callback|webhook|image|img|image_url|src|source|load|link|request|remote|endpoint|server|target|file_url|pdf_url|avatar_url)=' $U > $O/ssrf.txt
+grep -iE '[?&](file|path|page|template|include|inc|doc|document|folder|dir|download|filename|filepath|lang|view|layout|style)=' $U > $O/lfi.txt
+grep -iE '[?&](id|select|report|query|search|cat|category|sort|order|orderby|column|col|table|pid|page_id|product|product_id|num|year|month|type|where|filter)=' $U > $O/sqli.txt
+grep -iE '[?&](q|s|search|query|keyword|term|name|message|msg|comment|title|text|callback|jsonp|error|err|description|html|body)=' $U > $O/xss.txt
+grep -iE '[?&](id|uid|user_id|userid|account|account_id|order_id|invoice|invoice_id|doc_id|document_id|file_id|profile_id|customer_id|member_id|report_id|ticket_id)=' $U > $O/idor.txt
+grep -iE '[?&](cmd|exec|command|execute|ping|ip|daemon|process|run|code|shell|func|function|arg|payload)=' $U > $O/rce.txt
+grep -iE '[?&](template|tpl|preview|content|render)=' $U > $O/ssti.txt
+grep -iE '[?&](debug|test|dev|env|config|verbose|trace|show_errors|mode)=' $U > $O/debug.txt
+```
+
+Check `sensitive_file.txt` live (`httpx -l ... -mc 200 -cl`) and, for what is gone, the archived copy (`https://web.archive.org/web/2id_/<url>`): each real one is a lead.
+
+**Record as you go** (`record_surface`, up to 500 values per call): every in-scope host with its tier once probed (`app` serves an application, `static` is static or marketing content, `redirect` goes to another host, `dead` does not answer), the endpoints worth testing with their categories, and every lead (live sensitive file, secret, takeover candidate, open bucket). Testers and `coverage_matrix` only see what is recorded. Tell root when each checklist line is done, with counts.
+
+**End with `SUMMARY.md`.** Counts per checklist line, then the things that look
+interesting, each with its file and why: hosts named `admin`, `staging`, `dev`,
+`internal`, `old`, `v1`, `beta`, `jenkins`, `grafana`, `kibana`; hosts that
+answer 401/403 or a login on the root; default pages and directory listings;
+non-standard ports and exposed services (Shodan, naabu); origin IPs; old
+framework or server versions; API docs (`swagger`, `openapi`, `graphql`);
+sensitive files still live or archived; JavaScript with internal hosts, keys or
+admin routes; parameters that take URLs, paths or templates. Record each as a
+lead (`record_surface(kind="lead")`). This list is what the access agent and
+the testers start from.
 
 ## Attack Surface
 

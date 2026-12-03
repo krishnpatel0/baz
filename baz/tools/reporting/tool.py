@@ -1889,10 +1889,29 @@ async def create_vulnerability_report(
             ctx.context.get("browser_runtime") if isinstance(ctx.context, dict) else None
         ),
     )
+    await _attach_review(result, ctx)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 
-@function_tool(timeout=60, strict_mode=False)
+async def _attach_review(result: dict[str, Any], ctx: RunContextWrapper) -> None:
+    """Two cold reviewers judge a filed or revised finding; their verdict joins the result."""
+    report_id = str(result.get("report_id") or "")
+    if not result.get("success") or not report_id:
+        return
+    try:
+        from baz.evidence.review import review_report
+
+        review = await review_report(
+            report_id, ctx.context if isinstance(ctx.context, dict) else {}
+        )
+    except Exception:  # noqa: BLE001 - a review failure never fails the filing
+        logger.warning("review of %s failed", report_id, exc_info=True)
+        return
+    if review is not None:
+        result["review"] = review
+
+
+@function_tool(timeout=300, strict_mode=False)
 async def update_vulnerability_report(
     ctx: RunContextWrapper,
     report_id: str,
@@ -2058,6 +2077,7 @@ async def update_vulnerability_report(
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    await _attach_review(result, ctx)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 

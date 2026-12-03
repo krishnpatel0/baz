@@ -4,8 +4,7 @@ Baz's job is to find bugs, so the root agent does not get to decide it is done.
 On a standard or deep scan of live targets, ``finish_scan`` refuses while the
 coverage matrix (``baz.recon.matrix``) shows remaining work:
 
-- a recon step that has not run for an in-scope domain (subdomains, probing,
-  URL history, dorks) or a host never probed, crawled, or a script never mined;
+- no host recorded at all (recon never ran), or a recorded host with no tier;
 - an ``app`` host with a core bug class nobody covered (or marked
   ``not_applicable`` with a reason), or a ``static`` host with no baseline;
 - an open lead (archived sensitive file, secret, dork hit) nobody checked;
@@ -50,8 +49,8 @@ def depth_gaps(context: dict[str, Any], coverage: list[dict[str, Any]]) -> list[
     gaps: list[str] = []
     if not inventory.hosts():
         gaps.append(
-            "Recon has not started: run recon_subdomains, probe_hosts, url_harvest, "
-            "crawl_hosts, js_harvest and dork_run for every in-scope domain."
+            "Recon has not recorded anything: spawn the recon agents (asset_discovery skill) "
+            "and have them record every host they find with record_surface."
         )
         missing = missing_classes(coverage)
         if missing:

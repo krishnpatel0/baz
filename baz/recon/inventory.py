@@ -38,11 +38,12 @@ TESTED_TIERS = ("app", "static")
 
 _lock = threading.RLock()
 _items: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in KINDS}
-# Recon steps completed per apex domain ("subdomains", "probe", "urls", "dorks", ...).
-_recon: dict[str, list[str]] = {}
 _path: Path | None = None
 _MAX_ENDPOINTS = 20_000
 _MAX_LEADS = 5_000
+# Program scope rules (``--program``): host patterns (``host`` or ``*.domain``).
+_includes: list[str] = []
+_excludes: list[str] = []
 
 
 def _now() -> str:
@@ -68,6 +69,50 @@ def apex_of(host: str) -> str:
     return ".".join(parts[-2:])
 
 
+# --- program scope rules ----------------------------------------------------------
+
+
+def _rule_score(pattern: str, host: str) -> int:
+    """How specifically ``pattern`` names ``host``; -1 when it does not match.
+
+    An exact host beats any wildcard; a longer wildcard beats a shorter one.
+    """
+    if pattern.startswith("*."):
+        base = pattern[2:]
+        return len(base) if host == base or host.endswith("." + base) else -1
+    return 1000 + len(pattern) if host == pattern else -1
+
+
+def host_pattern(value: str) -> str:
+    """``host`` or ``*.domain`` for a host, wildcard or URL; "" when it names no host."""
+    raw = value.strip().lower()
+    wildcard = raw.startswith("*.") or "://*." in raw
+    name = host_of(raw)
+    return f"*.{name}" if wildcard and name else name
+
+
+def excluded_by(host: str, includes: list[str], excludes: list[str]) -> bool:
+    """Whether the most specific rule naming ``host`` puts it out of scope (ties exclude)."""
+    name = host_of(host)
+    best_exclude = max((_rule_score(host_pattern(p), name) for p in excludes), default=-1)
+    if best_exclude < 0:
+        return False
+    best_include = max((_rule_score(host_pattern(p), name) for p in includes), default=-1)
+    return best_exclude >= best_include
+
+
+def set_scope_rules(includes: list[str], excludes: list[str]) -> None:
+    """Install the program's in-scope and out-of-scope host patterns for this scan."""
+    with _lock:
+        _includes[:] = [p for p in (host_pattern(v) for v in includes) if p]
+        _excludes[:] = [p for p in (host_pattern(v) for v in excludes) if p]
+
+
+def is_excluded(host: str) -> bool:
+    with _lock:
+        return bool(_excludes) and excluded_by(host, _includes, _excludes)
+
+
 # --- persistence --------------------------------------------------------------
 
 
@@ -77,7 +122,6 @@ def hydrate(state_dir: Path) -> None:
     with _lock:
         for kind in KINDS:
             _items[kind].clear()
-        _recon.clear()
         if not _path.exists():
             return
         try:
@@ -89,9 +133,6 @@ def hydrate(state_dir: Path) -> None:
             entries = data.get(kind) if isinstance(data, dict) else None
             if isinstance(entries, dict):
                 _items[kind].update({k: v for k, v in entries.items() if isinstance(v, dict)})
-        recon = data.get("recon") if isinstance(data, dict) else None
-        if isinstance(recon, dict):
-            _recon.update({k: list(v) for k, v in recon.items() if isinstance(v, list)})
 
 
 def reset() -> None:
@@ -100,7 +141,8 @@ def reset() -> None:
     with _lock:
         for kind in KINDS:
             _items[kind].clear()
-        _recon.clear()
+        _includes.clear()
+        _excludes.clear()
         _path = None
 
 
@@ -110,7 +152,7 @@ def _persist() -> None:
         return
     try:
         with _lock:
-            payload = json.dumps({**_items, "recon": _recon}, ensure_ascii=False, default=str)
+            payload = json.dumps(_items, ensure_ascii=False, default=str)
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", dir=str(path.parent), prefix=".surfaces.", delete=False
@@ -158,6 +200,11 @@ def upsert_host(host: str, *, persist: bool = True, **fields: Any) -> dict[str, 
             }
             _items["host"][name] = record
         _merge(record, fields)
+        if is_excluded(name):
+            # The program puts it out of scope: it is never probed or tested.
+            record["tier"] = "out_of_scope"
+            record["probed"] = True
+            record.setdefault("tier_reason", "out of scope in the program rules")
     if persist:
         _persist()
     return record
@@ -166,7 +213,7 @@ def upsert_host(host: str, *, persist: bool = True, **fields: Any) -> dict[str, 
 def upsert_endpoint(url: str, *, persist: bool = True, **fields: Any) -> dict[str, Any] | None:
     key = url.strip()
     host = host_of(key)
-    if not host:
+    if not host or is_excluded(host):
         return None
     with _lock:
         record = _items["endpoint"].get(key)
@@ -233,23 +280,6 @@ def set_lead_status(value: str, status: str, note: str = "") -> int:
     return changed
 
 
-def mark_recon(apex: str, step: str) -> None:
-    """Record that a recon step ran for an apex domain."""
-    with _lock:
-        steps = _recon.setdefault(apex.lower().removeprefix("*.").strip("."), [])
-        if step not in steps:
-            steps.append(step)
-    _persist()
-
-
-def recon_done(apex: str | None = None) -> dict[str, list[str]]:
-    with _lock:
-        if apex is None:
-            return {k: list(v) for k, v in _recon.items()}
-        key = apex.lower().removeprefix("*.").strip(".")
-        return {key: list(_recon.get(key, []))}
-
-
 def flush() -> None:
     _persist()
 
@@ -313,5 +343,4 @@ def summary() -> dict[str, Any]:
             "endpoint_categories": categories,
             "leads": len(_items["lead"]),
             "lead_kinds": lead_kinds,
-            "recon_done": {k: list(v) for k, v in _recon.items()},
         }

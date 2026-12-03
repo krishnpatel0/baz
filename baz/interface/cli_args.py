@@ -11,6 +11,7 @@ from typing import cast
 from baz.config import apply_config_override
 from baz.config.settings import DEFAULT_MAX_TURNS
 from baz.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
+from baz.interface.program_import import ProgramImportError, apply_program
 from baz.interface.scan_setup import attach_workspace_mount, build_targets_info
 from baz.interface.update_check import self_update
 from baz.interface.utils import (
@@ -142,6 +143,16 @@ Examples:
         metavar="PATH",
         help="Path to a file containing targets, one per non-empty, non-comment line. "
         "Can be specified multiple times and combined with --target.",
+    )
+    parser.add_argument(
+        "--program",
+        type=str,
+        metavar="URL",
+        help="Bug bounty program page (HackerOne, Bugcrowd, Intigriti or YesWeHack). Baz "
+        "imports its rules and scope: in-scope, bounty-eligible web assets become targets "
+        "(combined with --target), apps/contracts/other assets and the full policy go to "
+        "the agents, out-of-scope hosts are never tested. HackerOne needs H1_API_USERNAME "
+        "and H1_API_TOKEN.",
     )
     parser.add_argument(
         "--instruction",
@@ -335,6 +346,7 @@ Examples:
     args.local_sources = []
     args.diff_scope = {"active": False}
     args.run_name = None
+    args.program_info = None
 
     if args.config:
         apply_config_override(validate_config_file(args.config))
@@ -403,6 +415,17 @@ Examples:
     # transcript shows as their opening message.
     args.user_instruction = args.instruction or None
 
+    if args.program:
+        if args.resume is not None:
+            parser.error(
+                "Cannot combine --resume with --program: the resumed run keeps the program "
+                "it was started with."
+            )
+        try:
+            apply_program(args)
+        except (ProgramImportError, ValueError) as error:
+            parser.error(f"--program: {error}")
+
     if args.resume is not None:
         if args.target or args.target_list:
             parser.error(
@@ -426,7 +449,7 @@ Examples:
         except ResumeError as exc:
             parser.error(str(exc))
     else:
-        if not args.target and not args.target_list:
+        if not args.target and not args.target_list and not args.program:
             if args.non_interactive:
                 parser.error(
                     "the following arguments are required: -t/--target or --target-list "
@@ -504,6 +527,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
         raise ResumeError(f"--resume {args.resume}: run.json unreadable: {exc}") from exc
 
     args.targets_info = state.get("targets_info") or []
+    program = state.get("program")
+    args.program_info = program if isinstance(program, dict) else None
     # A target-less run has no targets_info at all. It is driven by its
     # instruction, over a mounted working directory or over nothing when the
     # mount was declined, so either of those is enough to resume it.

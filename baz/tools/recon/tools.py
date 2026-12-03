@@ -1,14 +1,11 @@
-"""Recon tools — the corpus, exposed where agents can actually reach it.
+"""Intel lookups agents cannot do from a prose skill.
 
-Two things an agent needs at recon time that prose skills cannot give:
-
-- **`dork_search`** — the right query for the current phase, rendered against
-  the target, rather than a list to read.
+- **`tech_detect`** — the software stack and versions in a response.
 - **`cve_queue`** — components already fingerprinted, matched to CVEs and
   ordered by what is exploitable now.
 
-Both return compact, ordered data. The reasoning lives in the skills; these are
-the lookups.
+Recon itself (subdomains, probing, URL history, crawling, dorks) is run by the
+agents with the sandbox tools, from the reconnaissance skills.
 """
 
 from __future__ import annotations
@@ -27,90 +24,7 @@ from baz.intel.cve_match import (
 )
 from baz.intel.fingerprint import Component, Source
 from baz.intel.tech import detect, summary, to_components
-from baz.recon.dorks import Phase, all_dorks, plan_for, search
 from baz.tools.recon.sandbox import sandbox_exec
-
-
-@function_tool(timeout=15)
-async def dork_search(
-    ctx: RunContextWrapper,
-    domain: str,
-    phase: str | None = None,
-    min_value: str | None = None,
-    brand: str | None = None,
-    keywords: str | None = None,
-    limit: int = 25,
-) -> str:
-    """Get recon search-engine queries for a target, ordered by phase and value.
-
-    Passive: this returns the queries to run, it does not run them. Nothing here
-    touches the target, which makes dorking safe before anything else.
-
-    Phase order matters — start at ``secrets``. A hit there is an access
-    primitive and reshapes the engagement; a hit at ``tech`` is a version string
-    you could have read from a header.
-
-    Args:
-        domain: Target apex, e.g. ``example.com``.
-        phase: One of ``secrets``, ``storage``, ``panels``, ``surface``,
-            ``tech``, ``errors``. Omit for all phases in order.
-        min_value: Floor on what a hit is worth — ``high``, ``medium``, ``low``.
-            Use ``high`` when turns are tight.
-        brand: Company name without the TLD; used by bucket-naming dorks.
-        keywords: Product or technology words, e.g. ``invoice api``.
-        limit: Maximum queries returned.
-
-    Returns the queries plus, for each, what a hit means and the next action.
-    """
-    tokens: dict[str, str] = {"domain": domain}
-    if brand:
-        tokens["brand"] = brand
-    if keywords:
-        tokens["keywords"] = keywords
-
-    if phase:
-        try:
-            Phase(phase)
-        except ValueError:
-            return json.dumps(
-                {
-                    "error": f"unknown phase {phase!r}",
-                    "valid": [p.value for p in Phase],
-                }
-            )
-
-    plan = plan_for(**tokens)
-    if phase:
-        plan = [p for p in plan if p["phase"] == phase]
-    if min_value:
-        order = {"high": 0, "medium": 1, "low": 2}
-        floor = order.get(str(min_value).lower(), 2)
-        plan = [p for p in plan if order.get(p["value"], 2) <= floor]
-
-    # Unresolved tokens mean the query would run half-rendered; drop them so an
-    # agent does not paste `site:s3.amazonaws.com "{brand}"` into an engine.
-    usable = [p for p in plan if not p["missing_tokens"]]
-    skipped = [p["id"] for p in plan if p["missing_tokens"]]
-
-    payload: dict[str, Any] = {
-        "domain": domain,
-        "count": len(usable[:limit]),
-        "dorks": [
-            {
-                "id": p["id"],
-                "query": p["rendered"],
-                "value": p["value"],
-                "means": p["description"],
-                "next": p["action"] or p["description"],
-                "engine": p["engine"],
-            }
-            for p in usable[:limit]
-        ],
-    }
-    if skipped:
-        payload["skipped_missing_tokens"] = skipped
-        payload["hint"] = "pass brand=/keywords= to enable those queries"
-    return json.dumps(payload, ensure_ascii=False)
 
 
 @function_tool(timeout=20)
@@ -178,23 +92,6 @@ _REMEMBERED: list[dict[str, str]] = []
 
 Process-local and append-only; a scan is one process, so its lifetime is right.
 """
-
-
-@function_tool(timeout=15)
-async def dork_stats(ctx: RunContextWrapper) -> str:
-    """Summarise the dork arsenal: counts by phase, and how many hit secrets."""
-    dorks = all_dorks()
-    by_phase: dict[str, int] = {}
-    for dork in dorks:
-        by_phase[str(dork.phase)] = by_phase.get(str(dork.phase), 0) + 1
-    return json.dumps(
-        {
-            "total": len(dorks),
-            "by_phase": by_phase,
-            "secret_hitting": sum(1 for d in dorks if d.hits_secret),
-            "high_value": len(search(min_value="high")),
-        }
-    )
 
 
 @function_tool(timeout=20)

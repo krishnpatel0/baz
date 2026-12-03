@@ -20,7 +20,7 @@ inputs the pipeline trusts (PR titles, branch names, issue comments, forked code
 | Others | Travis/CircleCI public logs, TeamCity (`/guestAuth/`), Argo CD (`/api/v1/applications`), Drone, Buildkite, Bamboo, Spinnaker, Tekton dashboards |
 | Artifact/registry | Artifactory/Nexus anonymous access, container registries, npm/PyPI org packages (`custom/npx_confusion`) |
 
-Find hosts with `subfinder`/`httpx` and `dork_search`; find workflows by
+Find hosts with `subfinder`/`httpx` and the `search_dorks` queries; find workflows by
 cloning the org's public repos.
 
 ## Detection — exposed infrastructure

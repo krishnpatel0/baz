@@ -24,12 +24,12 @@ testing.
 | Acquisitions and brands | Crunchbase/Wikipedia/press releases via `web_search`; "© <brand>" footers; WHOIS org/registrant email reverse lookups | more root domains |
 | Certificates | crt.sh by org name (`O=`), not just domain | subsidiaries' domains |
 | ASN / IP space | `asset_discovery` (bgp.he.net, RIR whois) | owned netblocks |
-| GitHub / GitLab | `dork_search` code dorks (`"target.com" password`, `org:<org> filename:.env`), org members' public repos referencing internal hosts; `trufflehog github --org=<org> --only-verified` | secrets, internal hostnames, API paths |
+| GitHub / GitLab | code dorks from `search_dorks` (`"target.com" password`, `org:<org> filename:.env`), org members' public repos referencing internal hosts; `trufflehog github --org=<org> --only-verified` | secrets, internal hostnames, API paths |
 | Postman public workspaces | search the org/domain on postman.com/explore | collections with live tokens and internal endpoints |
 | Docker Hub / GHCR / npm / PyPI | org namespaces; `docker pull` + `trufflehog docker --image org/app` | secrets baked into images, internal package names (`custom/npx_confusion`) |
 | SwaggerHub / ReadMe / Stoplight | API definitions published by mistake | internal APIs |
 | Archives | `gau`, `waybackurls`, Common Crawl | old endpoints, leaked tokens in URLs |
-| Paste / code search | `dork_search` (pastebin, gist, sourcegraph) | credential dumps, configs |
+| Paste / code search | paste and code dorks from `search_dorks` (pastebin, gist, sourcegraph) | credential dumps, configs |
 | SaaS tenants | `<org>.atlassian.net` (public Jira/Confluence spaces), `<org>.zendesk.com`, `<org>.slack.com`, `<org>.okta.com`, `<org>.my.salesforce.com` / Salesforce Experience sites, `<org>.sharepoint.com`, `<org>.service-now.com`, `<org>.freshdesk.com` | public spaces/tickets/knowledge bases, misconfigured guest access |
 | Cloud storage | `search_dorks` storage section, bucket-name permutations | public buckets (`cloud/*`) |
 | Mobile apps | Play Store / App Store developer pages | apps in scope → `mobile/*` |

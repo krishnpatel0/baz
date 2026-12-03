@@ -52,8 +52,9 @@ def _resolve_skills(
     2. ``scan_modes/<mode>`` (always), plus ``scan_modes/diff`` when the
        run is scoped to a change set — diff scope overlays the depth
        mode rather than replacing it.
-    3. ``tooling/agent_browser`` (always — every agent has shell + the
-       agent-browser CLI).
+    3. ``tooling/chrome_devtools`` (always). Browser work goes through the
+       ``browser_*`` tools; the agent-browser CLI guide (``tooling/agent_browser``)
+       is the fallback and loads on demand.
     4. ``tooling/python`` (always — Python runs through ``exec_command``;
        sandbox scripts can import ``caido_api`` for Caido automation).
     5. ``analysis/counterevidence`` and ``analysis/severity_calibration``
@@ -74,12 +75,10 @@ def _resolve_skills(
     # every model call to every agent. The skill is discoverable by name in
     # the index and `load_skill` pulls it in when the agent actually opens a
     # page — which is the only moment it can matter.
-    # The browser *core* loop is always loaded (2.5 KB) because a screenshot
-    # reaches the model only through view_image and that guidance has to be
-    # present before an agent decides to take one. The 20 KB CLI reference
-    # rides behind tooling/agent_browser_reference, loaded when a page is
-    # actually being driven — a live recon scan never opened one.
-    ordered.append("tooling/agent_browser")
+    # The agent-browser CLI guide is not always loaded either: agents drive pages
+    # with the browser_* tools, and an always-loaded CLI guide made them use the
+    # CLI instead, then mix its element refs with browser_fill_form (a live
+    # signup failed that way). load_skill("tooling/agent_browser") is the fallback.
     ordered.append("tooling/chrome_devtools")
     ordered.append("tooling/python")
     # Version hunting is the recon-phase bridge into the 1-day engine: it
@@ -190,6 +189,7 @@ def render_system_prompt(
             include_scope=include_scope,
             report_tool=report_tool,
             coverage_tools=coverage_tools,
+            supports_images=supports_images,
             **skill_content,
         )
     except Exception:

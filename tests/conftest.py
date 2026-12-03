@@ -46,6 +46,20 @@ def _isolate_model_limits(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_learning_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep the cold reviewers off the network and shared memory out of ``~/.baz``.
+
+    Every filed finding is reviewed by two model calls; a test filing findings
+    would otherwise call the developer's configured model. Tests of the
+    reviewers turn them back on themselves.
+    """
+    monkeypatch.setenv("BAZ_REVIEW", "off")
+    monkeypatch.setenv("BAZ_MEMORY_DIR", str(tmp_path_factory.mktemp("memory")))
+
+
+@pytest.fixture(autouse=True)
 def _plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Rich output identical on every developer's machine.
 

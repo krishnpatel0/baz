@@ -227,6 +227,29 @@ class IntegrationSettings(BaseSettings):
         alias="POSTMAN_API_KEY",
         repr=False,
     )
+    # Bug bounty platforms (--program). The username also builds the platform's
+    # research email alias (krishnn@wearehackerone.com and the like).
+    hackerone_username: str | None = Field(default=None, alias="H1_API_USERNAME")
+    hackerone_api_token: str | None = Field(default=None, alias="H1_API_TOKEN", repr=False)
+    bugcrowd_username: str | None = Field(default=None, alias="BUGCROWD_USERNAME")
+    bugcrowd_session: str | None = Field(default=None, alias="BUGCROWD_SESSION", repr=False)
+    intigriti_username: str | None = Field(default=None, alias="INTIGRITI_USERNAME")
+    intigriti_api_token: str | None = Field(default=None, alias="INTIGRITI_API_TOKEN", repr=False)
+    yeswehack_username: str | None = Field(default=None, alias="YESWEHACK_USERNAME")
+    yeswehack_token: str | None = Field(default=None, alias="YESWEHACK_TOKEN", repr=False)
+    # Mailbox that receives the alias mail (signup OTPs and confirmation links).
+    mail_user: str | None = Field(default=None, alias="BAZ_MAIL_USER")
+    mail_app_password: str | None = Field(default=None, alias="BAZ_MAIL_APP_PASSWORD", repr=False)
+    mail_imap_host: str = Field(default="imap.gmail.com", alias="BAZ_MAIL_IMAP_HOST")
+    # A second mailbox used directly for signups (its own +N tags), for targets
+    # without a platform alias and for a second identity next to the alias.
+    research_email: str | None = Field(default=None, alias="BAZ_RESEARCH_EMAIL")
+    research_email_app_password: str | None = Field(
+        default=None, alias="BAZ_RESEARCH_EMAIL_APP_PASSWORD", repr=False
+    )
+    # Shodan API key, exported into the sandbox as SHODAN_API_KEY for recon
+    # (host, port, banner and certificate search; see skill asset_discovery).
+    shodan_api_key: str | None = Field(default=None, alias="SHODAN_API_KEY", repr=False)
 
 
 class ViewerSettings(BaseSettings):

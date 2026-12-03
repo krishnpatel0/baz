@@ -1,13 +1,13 @@
-"""What is left to do: the scope x recon-step and host x bug-class ledgers.
+"""What is left to do: the host x bug-class ledger.
 
-Baz's goal is that nothing in scope is missed. This module computes, from the
-inventory and the coverage ledger, exactly what has not been done yet:
+Baz's goal is that nothing in scope is missed. Recon agents record every host
+they find (``record_surface`` with its tier) and every lead; this module
+computes, from that inventory and the coverage ledger, what has not been done:
 
-- **recon** — per in-scope domain, the recon steps that have not run
-  (subdomains, probe, URL history, crawl, JavaScript, dorks);
-- **hosts** — per live host, the bug classes with no coverage row: an ``app``
-  host owes every core class, a ``static`` host a baseline review;
-- **leads** — archived sensitive files, secrets, dork hits nobody closed.
+- **hosts** — a recorded host with no tier yet (probe it and set one), and per
+  live host the bug classes with no coverage row: an ``app`` host owes every
+  core class, a ``static`` host a baseline review;
+- **leads** — leaked files, secrets, dork hits nobody closed.
 
 The root agent reads it through ``coverage_matrix`` to decide what to dispatch
 next; ``finish_scan`` refuses while it is not empty.
@@ -55,9 +55,6 @@ _ALL = re.compile(r"\ball (bug |vulnerability )?classes\b|\bentire host\b", re.I
 _IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 _PATH_LIKE = re.compile(r"^(/|[a-zA-Z]:[\\/]|\./|\.\./|~)")
 
-DOMAIN_STEPS = ("subdomains", "probe", "urls", "dorks")
-URL_STEPS = ("probe", "urls")
-
 
 def scope_from_targets(targets: list[str]) -> list[dict[str, str]]:
     """Classify scan targets into wildcard/apex domains, single hosts and IPs."""
@@ -73,7 +70,11 @@ def scope_from_targets(targets: list[str]) -> list[dict[str, str]]:
             continue
         if _IP_RE.match(host):
             scope.append({"kind": "ip", "host": host, "apex": host})
-        elif value.lstrip().startswith("*.") or ("://" not in value and "/" not in value):
+        elif (
+            value.startswith("*.")
+            or "://*." in value  # a wildcard target as the scan spells it: https://*.example.com
+            or ("://" not in value and "/" not in value)
+        ):
             scope.append({"kind": "domain", "host": host, "apex": host})
         else:
             scope.append({"kind": "url", "host": host, "apex": inventory.apex_of(host)})
@@ -107,33 +108,11 @@ def _in_scope(host: str, scope: list[dict[str, str]]) -> bool:
     return False
 
 
-def recon_gaps(scope: list[dict[str, str]]) -> list[str]:
-    gaps: list[str] = []
-    done = inventory.recon_done()
-    for item in scope:
-        if item["kind"] == "domain":
-            missing = [s for s in DOMAIN_STEPS if s not in done.get(item["apex"], [])]
-            if missing:
-                gaps.append(f"{item['host']}: recon steps not run: {', '.join(missing)}")
-        elif item["kind"] == "url":
-            record = inventory.get_host(item["host"]) or {}
-            missing = []
-            if not record.get("probed"):
-                missing.append("probe")
-            if "urls" not in done.get(item["apex"], []):
-                missing.append("urls")
-            if missing:
-                gaps.append(f"{item['host']}: recon steps not run: {', '.join(missing)}")
-        elif not (inventory.get_host(item["host"]) or {}).get("probed"):
-            gaps.append(f"{item['host']}: not probed")
-    return gaps
-
-
 def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[str, Any]:
     """The full ledger of remaining work."""
     covered = covered_classes(coverage)
     hosts = [h for h in inventory.hosts() if _in_scope(h["host"], scope)]
-    unprobed = [h["host"] for h in hosts if h.get("tier", "unknown") == "unknown"]
+    untiered = [h["host"] for h in hosts if h.get("tier", "unknown") == "unknown"]
     host_gaps: list[dict[str, Any]] = []
     for h in hosts:
         tier = h.get("tier", "unknown")
@@ -146,21 +125,12 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
         missing = [c for c in required if c not in covered.get(h["host"], set())]
         if missing:
             host_gaps.append({"host": h["host"], "tier": tier, "missing": missing})
-    uncrawled = [h["host"] for h in hosts if h.get("tier") == "app" and not h.get("crawled")]
-    unmined_js = [
-        e["url"]
-        for e in inventory.endpoints(category="js")
-        if not e.get("mined") and _in_scope(e["host"], scope)
-    ]
     open_leads = [
         x for x in inventory.leads(status="open") if not x["host"] or _in_scope(x["host"], scope)
     ]
     cells_missing = sum(len(g["missing"]) for g in host_gaps)
     return {
-        "recon_gaps": recon_gaps(scope),
-        "unprobed_hosts": unprobed,
-        "uncrawled_app_hosts": uncrawled,
-        "unmined_js": len(unmined_js),
+        "untiered_hosts": untiered,
         "host_class_gaps": host_gaps,
         "missing_cells": cells_missing,
         "open_leads": open_leads,
@@ -170,25 +140,17 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
 
 
 def is_complete(ledger: dict[str, Any]) -> bool:
-    return not (
-        ledger["recon_gaps"]
-        or ledger["unprobed_hosts"]
-        or ledger["uncrawled_app_hosts"]
-        or ledger["unmined_js"]
-        or ledger["host_class_gaps"]
-        or ledger["open_leads"]
-    )
+    return not (ledger["untiered_hosts"] or ledger["host_class_gaps"] or ledger["open_leads"])
 
 
 def gap_lines(ledger: dict[str, Any], max_hosts: int = 15) -> list[str]:
     """Human-readable remaining work, most important first."""
-    lines: list[str] = list(ledger["recon_gaps"])
-    if ledger["unprobed_hosts"]:
-        lines.append(f"{len(ledger['unprobed_hosts'])} host(s) never probed: probe_hosts")
-    if ledger["uncrawled_app_hosts"]:
-        lines.append(f"{len(ledger['uncrawled_app_hosts'])} app host(s) never crawled: crawl_hosts")
-    if ledger["unmined_js"]:
-        lines.append(f"{ledger['unmined_js']} JavaScript file(s) never mined: js_harvest")
+    lines: list[str] = []
+    if ledger["untiered_hosts"]:
+        lines.append(
+            f"{len(ledger['untiered_hosts'])} recorded host(s) with no tier: probe them (httpx) "
+            "and record_surface(kind=host, values=[...], tier=app|static|redirect|dead)"
+        )
     if ledger["open_leads"]:
         kinds: dict[str, int] = {}
         for lead in ledger["open_leads"]:
