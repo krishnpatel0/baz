@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""poc-vet: check a downloaded proof of concept before anything in it runs.
+
+About one in ten GitHub "PoC" repositories for CVEs is malware aimed at the
+people who run them (Leiden University, 47,313 repositories studied): hidden
+backdoors, decode-and-exec droppers, code pushed off-screen with whitespace,
+install hooks, binaries posing as exploits. This lists what a reviewer must
+look at, file by file and line by line, and gives a verdict:
+
+  REJECT  something no honest PoC needs (do not run anything from it)
+  REVIEW  things to read and understand before deciding
+  CLEAN   nothing suspicious found: still read the code before running it
+
+Usage: poc-vet <dir-or-file> [--target example.com] [--json]
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+
+TEXT_LIMIT = 2_000_000
+BINARY_MAGIC = {b"\x7fELF": "ELF executable", b"MZ": "Windows executable", b"\xcf\xfa\xed\xfe": "Mach-O"}
+BINARY_EXT = {".exe", ".dll", ".so", ".dylib", ".bin", ".scr", ".msi", ".deb", ".rpm", ".apk", ".pyc"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+
+# (severity, label, pattern). REJECT: no honest PoC does this. REVIEW: read it.
+RULES: list[tuple[str, str, re.Pattern[str]]] = [
+    ("REJECT", "decode-and-execute", re.compile(
+        r"(exec|eval|compile)\s*\(\s*(base64|b64decode|codecs\.decode|bytes\.fromhex|zlib\.decompress|"
+        r"marshal\.loads|__import__\(['\"](base64|zlib|marshal))", re.I)),
+    ("REJECT", "decode-and-execute", re.compile(r"(exec|eval)\s*\(.{0,80}(b64decode|fromhex|decompress|rot13|\[::-1\])", re.I)),
+    ("REJECT", "pipe remote script to a shell", re.compile(r"(curl|wget)[^\n|;]{0,200}\|\s*(ba|z|k)?sh\b", re.I)),
+    ("REJECT", "encoded PowerShell", re.compile(r"powershell[^\n]{0,80}-(e|en|enc|encodedcommand)\b|\bIEX\s*\(|Invoke-Expression", re.I)),
+    ("REJECT", "persistence on the runner's machine", re.compile(
+        r"crontab\s+-|/etc/cron|authorized_keys|\.bashrc|\.zshrc|\.profile|systemctl\s+enable|"
+        r"/etc/rc\.local|LaunchAgents|CurrentVersion\\\\Run", re.I)),
+    ("REJECT", "credential or wallet theft", re.compile(
+        r"\.ssh/id_|\.aws/credentials|\.kube/config|\.docker/config|Login Data|Local State|"
+        r"wallet\.dat|\.gnupg|/etc/shadow|browser_cookie|keychain", re.I)),
+    ("REJECT", "exfiltration channel", re.compile(
+        r"discord(app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com/raw|transfer\.sh|"
+        r"ngrok\.io|requestbin|webhook\.site", re.I)),
+    ("REJECT", "destructive command", re.compile(r"rm\s+-rf\s+(/|~|\$HOME)(\s|$)|mkfs\.|dd\s+if=.+of=/dev/sd", re.I)),
+    ("REVIEW", "downloads and runs something", re.compile(
+        r"(curl|wget|Invoke-WebRequest|urlretrieve|requests\.get)[^\n]{0,200}(chmod\s+\+x|&&\s*\./|subprocess|os\.system)", re.I)),
+    ("REVIEW", "spawns a shell or process", re.compile(r"os\.system|subprocess\.|child_process|Runtime\.getRuntime|popen\(|pty\.spawn", re.I)),
+    ("REVIEW", "reverse shell", re.compile(r"/dev/tcp/|nc\s+-e|bash\s+-i\s+>&|socket\.socket\(.{0,80}connect", re.I)),
+    ("REVIEW", "installs packages", re.compile(r"pip3?\s+install|npm\s+(i|install)\b|go\s+get|gem\s+install|apt(-get)?\s+install", re.I)),
+    ("REVIEW", "dynamic import or eval", re.compile(r"__import__\(|importlib\.import_module|\beval\(|\bexec\(|new Function\(", re.I)),
+    ("REVIEW", "long encoded blob", re.compile(r"['\"][A-Za-z0-9+/=]{240,}['\"]|['\"](\\x[0-9a-fA-F]{2}){60,}['\"]|['\"][0-9a-fA-F]{400,}['\"]")),
+]
+INSTALL_HOOKS = {
+    "setup.py": re.compile(r"cmdclass|class\s+\w+\((install|develop|egg_info)\)", re.I),
+    "package.json": re.compile(r'"(preinstall|install|postinstall|prepare)"\s*:', re.I),
+    "requirements.txt": re.compile(r"git\+|https?://|--index-url|--extra-index-url", re.I),
+}
+# Zero-width and bidirectional-override characters (U+200B-200F, 202A-202E, 2066-2069),
+# built from code points so this file stays plain ASCII.
+INVISIBLE = re.compile(
+    "[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in ((0x200B, 0x200F), (0x202A, 0x202E), (0x2066, 0x2069))) + "]"
+)
+URL_RE = re.compile(r"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+IP_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+BENIGN_HOSTS = ("example.com", "localhost", "github.com", "githubusercontent.com", "nvd.nist.gov",
+                "cve.mitre.org", "mitre.org", "python.org", "w3.org", "apache.org", "schemas.")
+
+
+def files_of(root: Path) -> list[Path]:
+    if root.is_file():
+        return [root]
+    return [p for p in sorted(root.rglob("*")) if p.is_file() and not (set(p.parts) & SKIP_DIRS)]
+
+
+def vet(root: Path, target: str = "") -> dict:
+    findings: list[dict] = []
+    hosts: dict[str, str] = {}
+
+    def add(sev: str, label: str, path: Path, line: int = 0, text: str = "") -> None:
+        rel = str(path.relative_to(root)) if root.is_dir() else path.name
+        findings.append({"severity": sev, "issue": label, "file": rel, "line": line, "text": text[:160]})
+
+    for path in files_of(root):
+        try:
+            head = path.read_bytes()[:4]
+        except OSError:
+            continue
+        magic = next((name for sig, name in BINARY_MAGIC.items() if head.startswith(sig)), "")
+        if magic or path.suffix.lower() in BINARY_EXT:
+            add("REJECT", f"ships a binary ({magic or path.suffix})", path)
+            continue
+        if path.stat().st_size > TEXT_LIMIT:
+            add("REVIEW", "very large file", path)
+            continue
+        text = path.read_text("utf-8", errors="replace")
+        if hook := INSTALL_HOOKS.get(path.name):
+            for m in hook.finditer(text):
+                add("REVIEW", f"install hook or remote dependency in {path.name}", path, text[: m.start()].count("\n") + 1, m.group(0))
+        for n, line in enumerate(text.splitlines(), 1):
+            stripped = line.rstrip()
+            if len(stripped) - len(stripped.lstrip()) > 150 or re.search(r"\S\s{150,}\S", stripped):
+                hidden = re.split(r"\s{150,}", stripped.strip())[-1]
+                add("REJECT", "code hidden off-screen behind whitespace", path, n, "hidden: " + hidden)
+            elif len(stripped) > 1500:
+                add("REVIEW", "very long line (minified or obfuscated)", path, n, stripped[:120])
+            if INVISIBLE.search(line):
+                add("REJECT", "invisible or bidirectional unicode", path, n, line.strip())
+            for sev, label, rule in RULES:
+                if rule.search(line):
+                    add(sev, label, path, n, line.strip())
+            for host in URL_RE.findall(line):
+                if not any(b in host for b in BENIGN_HOSTS) and (not target or target not in host):
+                    hosts.setdefault(host, f"{path.name}:{n}")
+            for ip in IP_RE.findall(line):
+                if not ip.startswith(("127.", "0.", "10.", "192.168.", "255.")) and ip != "1.1.1.1":
+                    hosts.setdefault(ip, f"{path.name}:{n}")
+
+    for host, where in sorted(hosts.items()):
+        findings.append({"severity": "REVIEW", "issue": "contacts a host other than the target",
+                         "file": where.split(":")[0], "line": int(where.split(":")[1]), "text": host})
+    verdict = "REJECT" if any(f["severity"] == "REJECT" for f in findings) else (
+        "REVIEW" if findings else "CLEAN")
+    return {"path": str(root), "verdict": verdict, "files": len(files_of(root)),
+            "findings": findings[:200], "hosts": sorted(hosts)}
+
+
+def main(argv: list[str]) -> int:
+    args = [a for a in argv if not a.startswith("--")]
+    if not args:
+        print(__doc__)
+        return 2
+    target = ""
+    if "--target" in argv:
+        i = argv.index("--target")
+        target = argv[i + 1] if i + 1 < len(argv) else ""
+        args = [a for a in args if a != target]
+    report = vet(Path(args[0]), target)
+    if "--json" in argv:
+        print(json.dumps(report, indent=1))
+    else:
+        print(f"{report['verdict']}  {report['path']}  ({report['files']} files)")
+        for f in report["findings"]:
+            print(f"  {f['severity']:6} {f['issue']}: {f['file']}:{f['line']}  {f['text']}")
+        if report["verdict"] == "CLEAN":
+            print("  nothing suspicious found; read the code before running it anyway")
+    return {"REJECT": 3, "REVIEW": 1, "CLEAN": 0}[report["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

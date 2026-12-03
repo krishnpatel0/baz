@@ -42,6 +42,12 @@ class CveRecord:
     has_poc: bool = False
     kev: bool = False
     """In CISA's Known Exploited Vulnerabilities catalog."""
+    poc_count: int = 0
+    """How many public PoCs vulnx knows of."""
+    template: bool = False
+    """A nuclei template exists: `nuclei -id <cve>` checks it in one request."""
+    poc_urls: tuple[str, ...] = ()
+    """Where the public PoCs are (GitHub, Exploit-DB, Packet Storm, writeups)."""
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -54,6 +60,9 @@ class CveRecord:
             "references": list(self.references)[:5],
             "has_poc": self.has_poc,
             "kev": self.kev,
+            "poc_count": self.poc_count,
+            "nuclei_template": self.template,
+            "poc_urls": list(self.poc_urls)[:6],
         }
 
 
@@ -137,11 +146,24 @@ def parse_cvemap_output(text: str) -> list[CveRecord]:
                 references=tuple(
                     str(r) for r in (item.get("references") or item.get("urls") or [])[:10]
                 ),
-                has_poc=bool(item.get("is_poc") or item.get("poc")),
+                has_poc=bool(item.get("is_poc") or item.get("poc") or item.get("poc_count")),
                 kev=bool(item.get("is_kev") or item.get("kev")),
+                poc_count=int(_float(item.get("poc_count")) or 0),
+                template=bool(item.get("is_template")),
+                poc_urls=_poc_urls(item.get("pocs")),
             )
         )
     return records
+
+
+def _poc_urls(pocs: Any) -> tuple[str, ...]:
+    """PoC links from vulnx's ``pocs`` list, code repositories first."""
+    if not isinstance(pocs, list):
+        return ()
+    urls = [str(p.get("url") or "") for p in pocs if isinstance(p, dict)]
+    urls = [u for u in dict.fromkeys(urls) if u.startswith("http")]
+    code = ("github.com", "gitlab.com", "exploit-db.com", "packetstormsecurity")
+    return tuple(sorted(urls, key=lambda u: 0 if any(c in u for c in code) else 1))[:10]
 
 
 def _parse_cvemap_lines(text: str) -> list[CveRecord]:
@@ -243,16 +265,19 @@ def _strip_extras(version: str) -> str:
 def prioritise(matches: list[Match]) -> list[Match]:
     """Order the work queue: exploitable-now first.
 
-    KEV (actively exploited), then PoC availability, then EPSS, then CVSS. A
-    critical with no PoC and low EPSS loses to a medium with a public exploit
+    KEV (actively exploited), then a ready nuclei template (one request to
+    check), then PoC availability and how many PoCs exist, then EPSS, then CVSS.
+    A critical with no PoC and low EPSS loses to a medium with a public exploit
     and a 90 EPSS — that ordering is the difference between a queue and a list.
     """
 
-    def key(m: Match) -> tuple[int, int, float, float]:
+    def key(m: Match) -> tuple[int, int, int, int, float, float]:
         rec = m.record
         return (
             0 if rec.kev else 1,
+            0 if rec.template else 1,
             0 if rec.has_poc else 1,
+            -rec.poc_count,
             -(rec.epss or 0.0),
             -(rec.cvss or 0.0),
         )

@@ -121,6 +121,7 @@ _DEPENDENCY_SKILLS = frozenset(
         "reconnaissance/version_hunting",
         "reconnaissance/javascript_analysis",
         "exploitation/version_1day",
+        "exploitation/zero_day_hunting",
         "exploitation/product_exploits",
         "tooling/nuclei",
         "tooling/opengrep",

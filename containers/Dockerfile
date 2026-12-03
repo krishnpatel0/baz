@@ -153,6 +153,10 @@ RUN set -u; O=/out/assetnote; mkdir -p "$O/tech" "$O/kite"; cd "$O"; \
         tar -xzf "kite/${k}.kite.tar.gz" -C kite && rm -f "kite/${k}.kite.tar.gz"; \
     done; \
     rm -f index.txt; ls -la "$O" "$O/kite"; du -sh "$O"
+# Exploit-DB's index (skill version_1day): CVE -> exploit file, fetched raw on demand.
+RUN mkdir -p /out/exploitdb && curl -fsSL --retry 3 -o /out/exploitdb/files_exploits.csv \
+        https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv \
+    || echo "WARNING: exploit-db index not fetched"
 
 # ---------------------------------------------------------------------------
 # Caido stage: install the PINNED Caido CLI (containers/caido.version), verified
@@ -745,6 +749,9 @@ RUN for tool in xnLinkFinder waymore cewler; do \
     rm -rf /home/pentester/.cache
 COPY --from=surfacebuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/bin/
 COPY --from=assetnote --chown=pentester:pentester /out/assetnote/ /opt/wordlists/assetnote/
+# 1-day engine (skill version_1day): PoC vetting and the Exploit-DB index.
+COPY --from=assetnote --chown=pentester:pentester /out/exploitdb/ /opt/exploitdb/
+COPY --chmod=755 containers/poc-vet /usr/local/bin/poc-vet
 
 USER root
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

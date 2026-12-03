@@ -155,10 +155,13 @@ async def cve_queue(components_json: str = "", use_detected: bool = True) -> str
             "components": [c.to_wire() for c in components],
             "matches": [m.to_wire() for m in matches],
             "next": (
-                "run `vulnx -l <product> -json` in the sandbox for each component, then "
-                "confirm the range and preconditions from the advisory before testing"
+                "run `vulnx search --json 'affected_products.product:<product>'` in the "
+                "sandbox for each component, then confirm the range and preconditions "
+                "from the advisory before testing"
                 if not matches
-                else "confirm preconditions per match, then adapt a PoC"
+                else "per match, in order: confirm range and preconditions; `nuclei -id <cve>` "
+                "when nuclei_template is true; otherwise `poc_sources <cve>`, `poc_fetch`, "
+                "`poc-vet` and adapt the PoC (skill version_1day)"
             ),
         },
         ensure_ascii=False,
