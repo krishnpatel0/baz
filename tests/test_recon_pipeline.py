@@ -223,7 +223,12 @@ def test_gate_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_recon_and_learning_skills_can_be_given_to_agents() -> None:
     from baz.skills import validate_requested_skills  # noqa: PLC0415 - keep import local
 
-    assert validate_requested_skills(["shodan", "forbidden_and_hidden", "shared_memory"]) is None
+    assert (
+        validate_requested_skills(
+            ["shodan", "forbidden_and_hidden", "shared_memory", "hidden_surface"]
+        )
+        is None
+    )
 
 
 def test_shodan_key_reaches_the_sandbox_only_when_set(monkeypatch: pytest.MonkeyPatch) -> None:

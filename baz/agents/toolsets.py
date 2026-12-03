@@ -53,6 +53,7 @@ _NO_BROWSER_SKILLS = frozenset(
         "reconnaissance/version_hunting",
         "reconnaissance/parameter_discovery",
         "reconnaissance/shodan",
+        "reconnaissance/hidden_surface",
         "custom/dependency_cve_scanning",
         "custom/source_aware_sast",
         "custom/npx_confusion",

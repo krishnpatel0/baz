@@ -101,6 +101,60 @@ RUN set -eu; \
     du -sh "$O"
 
 # ---------------------------------------------------------------------------
+# Hidden-surface stage (skill reconnaissance/hidden_surface): content-discovery
+# tools and Assetnote's wordlists, built from real-world crawl data. Assetnote
+# renames its files on every refresh, so the current names come from its index;
+# each list lands under a stable name in /out/assetnote. Kept in its own stages
+# and copied in at the end of the image so changes here rebuild only that layer.
+# ---------------------------------------------------------------------------
+FROM kalilinux/kali-rolling:latest AS surfacebuilder
+RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
+    apt-get install -y --no-install-recommends golang-go git ca-certificates gcc libc6-dev
+ENV GOBIN=/out/bin
+RUN mkdir -p /out/bin && for pkg in \
+        github.com/assetnote/kiterunner/cmd/kiterunner@latest \
+        github.com/tomnomnom/anew@latest \
+        github.com/tomnomnom/unfurl@latest \
+        github.com/tomnomnom/qsreplace@latest \
+        github.com/denandz/sourcemapper@latest \
+        github.com/003random/getJS/v2@latest \
+        github.com/lc/subjs@latest; do \
+        CGO_ENABLED=0 go install -v "$pkg" || echo "WARNING: $pkg not installed"; \
+    done; \
+    # jsluice parses JavaScript with tree-sitter, which needs cgo.
+    CGO_ENABLED=1 go install -v github.com/BishopFox/jsluice/cmd/jsluice@latest \
+        || echo "WARNING: jsluice not installed"; \
+    [ -x /out/bin/kiterunner ] && ln -s kiterunner /out/bin/kr || true; \
+    rm -rf /root/go /root/.cache
+
+FROM kalilinux/kali-rolling:latest AS assetnote
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+RUN set -u; O=/out/assetnote; mkdir -p "$O/tech" "$O/kite"; cd "$O"; \
+    for f in automated kiterunner technologies manual; do \
+        curl -fsSL --retry 3 "https://wordlists.assetnote.io/data/$f.json"; echo; \
+    done | grep -oE "https://wordlists-cdn\.assetnote\.io/(\./)?(raw)?data/[a-z]+/[A-Za-z0-9_.-]+" \
+         | sed 's#/\./#/#' | sort -u > index.txt; \
+    get() { url=$(grep -E "$1" index.txt | head -1); \
+        if [ -n "$url" ]; then curl -fsSL --retry 3 -o "$2" "$url" || echo "WARNING: $2"; else echo "WARNING: no $1"; fi; }; \
+    for pair in apiroutes:apiroutes directories_1m:directories parameters_top_1m:parameters php:php \
+                aspx_asp_cfm_svc_ashx_asmx:aspx jsp_jspa_do_action:jsp cgi_pl:cgi txt:txt xml:xml; do \
+        get "/automated/httparchive_${pair%%:*}_[0-9_]+\.txt$" "${pair##*:}.txt"; \
+    done; \
+    for tech in adobe_experience_manager apache cherrypy coldfusion django express flask laravel rails spring symfony tomcat yii zend; do \
+        get "/technologies/httparchive_${tech}_[0-9_]+\.txt$" "tech/${tech}.txt"; \
+    done; \
+    for m in bak dot_filenames raft-large-directories raft-large-files raft-large-words do cfm; do \
+        get "/manual/${m}\.txt$" "${m}.txt"; \
+    done; \
+    get "/kiterunner/swagger-wordlist\.txt$" swagger-wordlist.txt; \
+    for k in routes-small routes-large; do \
+        get "/kiterunner/${k}\.kite\.tar\.gz$" "kite/${k}.kite.tar.gz" && \
+        tar -xzf "kite/${k}.kite.tar.gz" -C kite && rm -f "kite/${k}.kite.tar.gz"; \
+    done; \
+    rm -f index.txt; ls -la "$O" "$O/kite"; du -sh "$O"
+
+# ---------------------------------------------------------------------------
 # Caido stage: install the PINNED Caido CLI (containers/caido.version), verified
 # against Caido's published SHA-512. The binary comes from containers/vendor/,
 # filled on the host by `bash scripts/fetch-caido.sh`, because the build network
@@ -682,6 +736,15 @@ RUN (curl -fsSL https://foundry.paradigm.xyz | bash && /home/pentester/.foundry/
 ENV PATH="/home/pentester/.foundry/bin:$PATH"
 RUN echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.profile
+# Hidden-surface discovery (skill reconnaissance/hidden_surface): link and word
+# mining from JavaScript and archives, target wordlist generation, and
+# Assetnote's real-world route, directory, parameter and per-technology lists.
+RUN for tool in xnLinkFinder waymore cewler; do \
+        pipx install "$tool" || echo "WARNING: $tool not installed"; \
+    done; \
+    rm -rf /home/pentester/.cache
+COPY --from=surfacebuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/bin/
+COPY --from=assetnote --chown=pentester:pentester /out/assetnote/ /opt/wordlists/assetnote/
 
 USER root
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

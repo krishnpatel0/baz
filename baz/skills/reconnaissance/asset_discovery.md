@@ -59,6 +59,7 @@ since the earlier scan. Do not write into `/workspace/known`.
 | Crawl | `katana` on every app host, JavaScript parsing on (see `katana`); `gospider` as a second crawler |
 | JavaScript | every script from history and crawl: endpoints, secrets, source maps (see `javascript_analysis`) |
 | Hidden parameters | `arjun` on the main pages and API routes (see `parameter_discovery`) |
+| Hidden endpoints | the continuous hidden-surface hunter: target-built and generated wordlists, technology and Assetnote lists, kiterunner, source maps and every JS chunk (see `hidden_surface`) |
 | Screenshots | `gowitness` over live hosts to triage at a glance (`vhost_and_visual_recon`) |
 | Versions to CVEs | `tech_detect` on captured responses, then `cve_queue` |
 | Leaks | dorks, GitHub, pastes, buckets: the leak hunter (`search_dorks`) |
