@@ -1595,7 +1595,7 @@ async def test_text_only_filter_scrubs_images_then_chains_existing_filter() -> N
 
     result = await scrub.call_model_input_filter(data)
     assert result is seen[0]
-    assert result.input[0]["output"] == [
-        {"type": "input_text", "text": execution._TEXT_ONLY_IMAGE_TEXT}
-    ]
-    assert data.model_data.input[0]["output"] == [image]
+    scrubbed: Any = result.input[0]
+    original: Any = data.model_data.input[0]
+    assert scrubbed["output"] == [{"type": "input_text", "text": execution._TEXT_ONLY_IMAGE_TEXT}]
+    assert original["output"] == [image]

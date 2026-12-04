@@ -28,11 +28,11 @@ def _clear_extra_dirs() -> Iterator[None]:
         skills_mod._EXTRA_SKILL_DIRS[:] = original
 
 
-
-def _listed(skills: list[dict]) -> list[dict]:
+def _listed(skills: list[dict[str, object]]) -> list[dict[str, object]]:
     """Name and description only; the operator-skill ``priority`` flag is
     covered in tests/test_cli_skills.py."""
     return [{k: v for k, v in skill.items() if k != "priority"} for skill in skills]
+
 
 def _write_skill(root: Path, category: str, name: str, body: str) -> None:
     category_dir = root / category

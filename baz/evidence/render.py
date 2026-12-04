@@ -147,7 +147,7 @@ def _png(image: Image.Image) -> bytes:
 
 
 def _hit(line: str, expect: str | None) -> bool:
-    return bool(expect) and expect.lower() in line.lower()
+    return expect is not None and expect != "" and expect.lower() in line.lower()
 
 
 # -- terminal ------------------------------------------------------------------

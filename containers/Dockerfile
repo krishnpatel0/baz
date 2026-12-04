@@ -743,7 +743,7 @@ RUN echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.
 # Hidden-surface discovery (skill reconnaissance/hidden_surface): link and word
 # mining from JavaScript and archives, target wordlist generation, and
 # Assetnote's real-world route, directory, parameter and per-technology lists.
-RUN for tool in xnLinkFinder waymore cewler; do \
+RUN for tool in xnLinkFinder waymore cewler clairvoyance; do \
         pipx install "$tool" || echo "WARNING: $tool not installed"; \
     done; \
     rm -rf /home/pentester/.cache
@@ -754,6 +754,12 @@ COPY --from=assetnote --chown=pentester:pentester /out/exploitdb/ /opt/exploitdb
 COPY --chmod=755 containers/poc-vet /usr/local/bin/poc-vet
 
 USER root
+# Tools skills call directly: lsof (agentic_system_security). Orange's hurl is
+# not shipped: its binaries need libxml2.so.2, and Kali only has libxml2.so.16
+# (tooling/hurl uses a Python session script instead).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends lsof || echo "WARNING: lsof not installed"; \
+    rm -rf /var/lib/apt/lists/*
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

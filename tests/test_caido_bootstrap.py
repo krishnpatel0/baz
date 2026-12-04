@@ -145,7 +145,7 @@ async def test_bootstrap_creates_when_no_project_exists() -> None:
     from baz.runtime.caido_bootstrap import _select_or_create_project
 
     projects = _FakeProjectSdk([])
-    resolved = await _select_or_create_project(_FakeProjectClient(projects))  # type: ignore[arg-type]
+    resolved = await _select_or_create_project(_FakeProjectClient(projects))
 
     assert projects.created == 1
     assert resolved.id == "created"

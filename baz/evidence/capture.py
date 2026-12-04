@@ -294,7 +294,7 @@ async def _run_http(bundle: Any, step: dict[str, Any], result: StepResult, sessi
         result.ok = _passed(response_text, result.expect, None)
     else:
         status = re.match(r"HTTP/[\d.]+\s+(\d+)", headers)
-        result.ok = bool(status) and status.group(1)[0] in "23"
+        result.ok = status is not None and status.group(1)[0] in "23"
     result.observed = excerpt(response_text, result.expect)
     stem = _stem(result)
     image = render.render_http_pair(

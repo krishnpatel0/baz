@@ -11,6 +11,7 @@ from baz.llm import context_budget, model_limits
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -18,7 +19,7 @@ _REAL_FETCH = model_limits._fetch_provider
 
 
 @pytest.fixture(autouse=True)
-def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     store = tmp_path / "models.json"
     monkeypatch.setenv("BAZ_MODELS_FILE", str(store))
     monkeypatch.delenv("BAZ_MODEL_LIMITS", raising=False)

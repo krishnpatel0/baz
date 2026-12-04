@@ -362,7 +362,7 @@ async def test_summary_retries_rate_limits(monkeypatch: pytest.MonkeyPatch) -> N
         return None
 
     monkeypatch.setattr(compaction, "BazProvider", _Provider)
-    monkeypatch.setattr(compaction.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr("baz.llm.compaction.asyncio.sleep", _no_sleep)
     assert await compaction._summarize("m", "p", 64) == "OK"
     assert calls["n"] == 3
 

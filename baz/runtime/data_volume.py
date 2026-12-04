@@ -1,17 +1,22 @@
-"""One Docker volume for every scan's recon data, so it outlives the container.
+"""One Docker volume for every scan's workspace data, so it outlives the container.
 
 Every sandbox mounts the shared volume ``baz-data`` at ``/baz-data``:
 
 ```
 /baz-data/
-  runs/<run>/recon/      this run's recon; /workspace/recon links here
+  runs/<run>/recon/       this run's recon;            /workspace/recon links here
+  runs/<run>/pocs/        fetched public exploits;     /workspace/pocs links here
+  runs/<run>/zeroday/     product source for 0-days;   /workspace/zeroday links here
+  runs/<run>/apps/        downloaded mobile apps;      /workspace/apps links here
+  runs/<run>/extra/       every other file or folder agents left in /workspace,
+                          saved when the scan ends and put back on --resume
   targets/<key>/<domain>/ the last complete recon of each target domain;
                           /workspace/known links to targets/<key>
 ```
 
 The container is still deleted when a scan exits; the data stays in the
 volume. ``--resume`` starts a new container from the current image and links
-the same folder back, so every recon file is where the agents left it. A new
+the same folders back, so every file is where the agents left it. A new
 scan of the same target (same program, or same apex for ``--target``) finds
 the previous recon under ``/workspace/known`` and only refreshes what changed.
 
@@ -23,6 +28,7 @@ At the end of a scan, each domain whose recon finished (it has a
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -34,6 +40,12 @@ logger = logging.getLogger(__name__)
 
 DATA_ROOT = "/baz-data"
 DEFAULT_VOLUME = "baz-data"
+# Workspace folders that live in the volume (linked into /workspace):
+# recon output, fetched public exploits, product source for 0-day work, apps.
+LINKED_DIRS = ("recon", "pocs", "zeroday", "apps")
+# Top-level /workspace entries never copied as loose files: the links above,
+# the known-recon link, and the program files staged fresh on every run.
+_NOT_EXTRA = (*LINKED_DIRS, "known", "program")
 
 
 def volume_name() -> str | None:
@@ -64,22 +76,29 @@ def safe_name(value: str) -> str:
 
 
 def link_script(run_name: str, target_key: str, days: int) -> str:
-    """Create this run's folders, link them into /workspace, prune old runs."""
+    """Create this run's folders, link them into /workspace, restore loose files, prune."""
     run = f"{DATA_ROOT}/runs/{safe_name(run_name)}"
     target = f"{DATA_ROOT}/targets/{safe_name(target_key)}"
     q = shlex.quote
+    run_dirs = "".join(f" {q(run + '/' + d)}" for d in (*LINKED_DIRS, "extra"))
     return "\n".join(
         [
             "set -e",
-            f"sudo mkdir -p {q(run + '/recon')} {q(target)}",
+            f"sudo mkdir -p {q(target)}{run_dirs}",
             f'sudo chown "$(id -u):$(id -g)" {DATA_ROOT} {DATA_ROOT}/runs {DATA_ROOT}/targets '
-            f"{q(run)} {q(run + '/recon')} {q(target)}",
+            f"{q(run)} {q(target)}{run_dirs}",
             f"touch {q(run)}",
-            # A recon folder from the image or an earlier step moves into the volume.
-            "if [ -d /workspace/recon ] && [ ! -L /workspace/recon ]; then "
-            f"cp -a /workspace/recon/. {q(run + '/recon')}/ && rm -rf /workspace/recon; fi",
-            f"ln -sfn {q(run + '/recon')} /workspace/recon",
+            # Each linked folder lives in the volume; anything already in the
+            # container's copy moves there first.
+            f"for d in {' '.join(LINKED_DIRS)}; do "
+            '[ -d "/workspace/$d" ] && [ ! -L "/workspace/$d" ] && '
+            f'cp -a "/workspace/$d/." {q(run)}/"$d"/ && rm -rf "/workspace/$d"; '
+            f'ln -sfn {q(run)}/"$d" "/workspace/$d"; done',
             f"ln -sfn {q(target)} /workspace/known",
+            # Loose files agents left in /workspace on an earlier run come back,
+            # never over a file staged for this run.
+            f"cp -an {q(run + '/extra')}/. /workspace/ 2>/dev/null || true",
+            f"echo EXTRA $(ls -A {q(run + '/extra')} 2>/dev/null | wc -l)",
             f"find {DATA_ROOT}/runs -mindepth 1 -maxdepth 1 -type d -mtime +{int(days)} "
             f"! -name {q(safe_name(run_name))} -exec rm -rf {{}} + 2>/dev/null || true",
             # Report what earlier scans left: resumed recon and known target recon.
@@ -103,9 +122,29 @@ def save_script(run_name: str, target_key: str) -> str:
     )
 
 
+def extras_script(run_name: str) -> str:
+    """Copy the loose files and folders agents left in /workspace into the run's folder.
+
+    Skips the linked folders, the program files, symlinks and mount points
+    (local source trees mounted from the host are already on the host).
+    """
+    extra = f"{DATA_ROOT}/runs/{safe_name(run_name)}/extra"
+    skip = "|".join(_NOT_EXTRA)
+    q = shlex.quote
+    return (
+        f"mkdir -p {q(extra)}; n=0; for p in /workspace/* /workspace/.[!.]*; do "
+        '[ -e "$p" ] || continue; [ -L "$p" ] && continue; '
+        'b=$(basename "$p"); case "$b" in ' + skip + ") continue;; esac; "
+        'mountpoint -q "$p" 2>/dev/null && continue; '
+        f'rm -rf {q(extra)}/"$b" && cp -a "$p" {q(extra)}/"$b" && n=$((n+1)); '
+        "done; echo EXTRA_SAVED $n"
+    )
+
+
 def parse_link_output(text: str) -> dict[str, Any]:
     resumed: list[str] = []
     known: dict[str, str] = {}
+    extra = 0
     for line in text.splitlines():
         if line.startswith("RESUMED"):
             resumed = line.split()[1:]
@@ -113,7 +152,10 @@ def parse_link_output(text: str) -> dict[str, Any]:
             parts = line.split()
             if len(parts) >= 3:
                 known[parts[1]] = parts[2]
-    return {"resumed": resumed, "known": known}
+        elif line.startswith("EXTRA "):
+            with contextlib.suppress(ValueError, IndexError):
+                extra = int(line.split()[1])
+    return {"resumed": resumed, "known": known, "extra": extra}
 
 
 def task_note(state: dict[str, Any]) -> str:
@@ -124,6 +166,12 @@ def task_note(state: dict[str, Any]) -> str:
             "RESUMED RECON: /workspace/recon already holds this run's recon for "
             + ", ".join(state["resumed"])
             + ". Recon agents continue from those files and do not re-run finished checklist lines."
+        )
+    if state.get("resumed") or state.get("extra"):
+        lines.append(
+            "RESUMED WORKSPACE: /workspace/pocs (fetched exploits), /workspace/zeroday "
+            "(product source), /workspace/apps and the files agents left in /workspace "
+            "are back from the earlier session; continue from them."
         )
     if state.get("known"):
         known = ", ".join(f"{d} ({day})" for d, day in sorted(state["known"].items()))
@@ -165,11 +213,16 @@ async def link_run(session: Any, run_name: str, target_key: str) -> dict[str, An
 
 
 async def finish_run(session: Any, run_name: str, target_key: str) -> list[str]:
-    """Keep each finished domain's recon for the next scan of this target."""
+    """Save the loose workspace files for --resume, and finished recon for later scans."""
     if volume_name() is None:
         return []
     try:
-        saved = await _run(session, save_script(run_name, target_key), 110)
+        out = await _run(session, extras_script(run_name), 60)
+        logger.info("Workspace files kept for --resume: %s", out.strip())
+    except Exception as exc:  # noqa: BLE001 - the linked folders are in the volume anyway
+        logger.warning("could not keep loose workspace files: %s", exc)
+    try:
+        saved = await _run(session, save_script(run_name, target_key), 50)
     except Exception as exc:  # noqa: BLE001 - the run's own recon is still in the volume
         logger.warning("could not save target recon: %s", exc)
         return []

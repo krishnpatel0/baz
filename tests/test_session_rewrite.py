@@ -33,7 +33,8 @@ def _big(tag: str) -> str:
 
 
 def test_replace_is_one_transaction(tmp_path: Path) -> None:
-    session = open_agent_session("a1", tmp_path / "agents.db")
+    # Baz's session subclass; open_agent_session is typed as the SDK base class.
+    session: Any = open_agent_session("a1", tmp_path / "agents.db")
 
     async def scenario() -> list[Any]:
         await session.add_items([{"role": "user", "content": "keep me"}])

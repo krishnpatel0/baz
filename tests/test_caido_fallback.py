@@ -44,7 +44,7 @@ class _Session:
 
 
 async def test_fallback_script_binds_loopback_and_prefers_mitmdump() -> None:
-    session = _Session()
+    session: Any = _Session()  # a stand-in for the sandbox session
     assert await start_proxy_fallback(session, port=48080) is True
     script = session.calls[-1][2]
     assert "mitmdump -q --listen-host 127.0.0.1 -p 48080 --ignore-hosts '.*'" in script
@@ -56,7 +56,8 @@ async def test_fallback_script_binds_loopback_and_prefers_mitmdump() -> None:
 
 
 async def test_fallback_reports_a_proxy_that_did_not_start() -> None:
-    assert await start_proxy_fallback(_Session(script_ok=False), port=48080) is False
+    session: Any = _Session(script_ok=False)
+    assert await start_proxy_fallback(session, port=48080) is False
 
 
 async def test_bootstrap_fails_fast_when_the_entrypoint_already_fell_back(
@@ -67,7 +68,7 @@ async def test_bootstrap_fails_fast_when_the_entrypoint_already_fell_back(
     sdk.TokenAuthOptions = object  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "caido_sdk_client", sdk)
 
-    session = _Session(marker=True)
+    session: Any = _Session(marker=True)
     with pytest.raises(RuntimeError, match="pass-through"):
         await bootstrap_caido(
             session, host_url="http://h:1", container_url="http://127.0.0.1:48080"

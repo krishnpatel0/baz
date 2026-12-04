@@ -120,14 +120,17 @@ _PASSIVE_MARKERS = re.compile(
     r"api\.github\.com|github\.com/search|sourcegraph\.com|grep\.app|postman\.com|"
     r"hackertarget\.com|virustotal\.com|shodan|censys|commoncrawl|securitytrails|"
     r"\bsubfinder\b|\bgau\b|\bwaybackurls\b|\bamass\b|\bassetfinder\b|\bchaos\b|"
-    r"\btrufflehog\b|\bgitleaks\b|\bapkeep\b|\bwhois\b"
+    r"\btrufflehog\b|\bgitleaks\b|\bapkeep\b|\bwhois\b|\bwaymore\b|\bvulnx\b|"
+    r"nomi-sec|trickest/cve|exploit-?db|wordlists\.assetnote|\bpoc_sources\b|\bpoc_fetch\b|"
+    r"\bfresh\b|\bcves\b|\bkev\b|\bidb\b|\bsh_(count|search|host)\b"
 )
 # Tools that send requests to whatever host they are given.
 _TARGET_MARKERS = re.compile(
     r"\b(curl|wget|httpx|nuclei|ffuf|feroxbuster|gobuster|dirsearch|sqlmap|dalfox|"
     r"naabu|nmap|masscan|katana|hakrawler|gospider|arjun|x8|wpscan|tlsx|dnsx|"
     r"interactsh-client|nikto|commix|ghauri|jwt_tool|kiterunner|kr|testssl|"
-    r"subzy|nc|ncat|openssl\s+s_client|playwright|agent-browser)\b|"
+    r"subzy|nc|ncat|openssl\s+s_client|playwright|agent-browser|getJS|subjs|cewler|"
+    r"shortscan|xnLinkFinder|sourcemapper|hurl|clairvoyance|alterx|gowitness|smuggler)\b|"
     r"requests\.(get|post|put|delete|patch)|httpx\.(get|post|Client|AsyncClient)|"
     r"aiohttp|urllib\.request"
 )

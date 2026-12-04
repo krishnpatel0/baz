@@ -228,7 +228,7 @@ class IntegrationSettings(BaseSettings):
         repr=False,
     )
     # Bug bounty platforms (--program). The username also builds the platform's
-    # research email alias (krishnn@wearehackerone.com and the like).
+    # research email alias (username@wearehackerone.com and the like).
     hackerone_username: str | None = Field(default=None, alias="H1_API_USERNAME")
     hackerone_api_token: str | None = Field(default=None, alias="H1_API_TOKEN", repr=False)
     bugcrowd_username: str | None = Field(default=None, alias="BUGCROWD_USERNAME")
@@ -250,6 +250,13 @@ class IntegrationSettings(BaseSettings):
     # Shodan API key, exported into the sandbox as SHODAN_API_KEY for recon
     # (host, port, banner and certificate search; see skill asset_discovery).
     shodan_api_key: str | None = Field(default=None, alias="SHODAN_API_KEY", repr=False)
+    # Optional, exported into the sandbox: a GitHub token lifts the API limit from
+    # 60 to 5,000 requests an hour (leak hunting, trufflehog over org repos);
+    # a ProjectDiscovery key lifts vulnx's CVE-lookup rate limit. The GitHub token
+    # has its own name so an ambient GITHUB_TOKEN (CI runners set one with write
+    # access) never reaches the sandbox by accident; there it is GITHUB_TOKEN.
+    github_token: str | None = Field(default=None, alias="BAZ_GITHUB_TOKEN", repr=False)
+    pdcp_api_key: str | None = Field(default=None, alias="PDCP_API_KEY", repr=False)
 
 
 class ViewerSettings(BaseSettings):

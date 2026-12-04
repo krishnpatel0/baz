@@ -264,7 +264,7 @@ def test_narrow_terminals_never_wrap_a_row() -> None:
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX key reader")
 def test_posix_key_reader_handles_multibyte_and_arrows() -> None:
     tty = pytest.importorskip("tty")
-    master, slave = os.openpty()
+    master, slave = getattr(os, "openpty")()  # POSIX only; skipped on Windows  # noqa: B009
     # Without this the pty echoes the writes into an output queue nobody reads,
     # and read_raw_key's TCSADRAIN restore blocks forever on macOS.
     tty.setcbreak(slave)

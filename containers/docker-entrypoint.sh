@@ -259,13 +259,20 @@ echo "Caido is up — the project selected above is reused by the host SDK boots
 
 echo "Configuring system-wide proxy settings..."
 
+# Keep the bypass list the host passed in (intel and recon sources that are not
+# target traffic): agents' commands run in login shells, which read these files,
+# so a fixed "localhost,127.0.0.1" here silently sent every CVE lookup through
+# the proxy. Expanded now, written as a literal list.
+BYPASS="${NO_PROXY:-${no_proxy:-localhost,127.0.0.1}}"
+
 cat << EOF | sudo tee /etc/profile.d/proxy.sh
 export http_proxy=http://127.0.0.1:${CAIDO_PORT}
 export https_proxy=http://127.0.0.1:${CAIDO_PORT}
 export HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
 export HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
 export ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
-export NO_PROXY=localhost,127.0.0.1
+export NO_PROXY=${BYPASS}
+export no_proxy=${BYPASS}
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 EOF
@@ -276,7 +283,8 @@ https_proxy=http://127.0.0.1:${CAIDO_PORT}
 HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
 HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
 ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
-NO_PROXY=localhost,127.0.0.1
+NO_PROXY=${BYPASS}
+no_proxy=${BYPASS}
 EOF
 
 cat << EOF | sudo tee /etc/wgetrc

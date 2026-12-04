@@ -125,8 +125,14 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
         missing = [c for c in required if c not in covered.get(h["host"], set())]
         if missing:
             host_gaps.append({"host": h["host"], "tier": tier, "missing": missing})
+    # A lead on a bare IP (an origin behind the CDN, an exposed service Shodan
+    # found) was recorded after an ownership check and must be closed like any
+    # other; IP hosts themselves stay out of the host x class grid, because an
+    # origin is the same application as the hostname it serves.
     open_leads = [
-        x for x in inventory.leads(status="open") if not x["host"] or _in_scope(x["host"], scope)
+        x
+        for x in inventory.leads(status="open")
+        if not x["host"] or _IP_RE.match(x["host"]) or _in_scope(x["host"], scope)
     ]
     cells_missing = sum(len(g["missing"]) for g in host_gaps)
     return {

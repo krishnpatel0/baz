@@ -514,8 +514,9 @@ def test_each_agent_works_in_its_own_tab() -> None:
 
     async def scenario() -> list[Any]:
         loop = asyncio.get_running_loop()
-        runtime._task = loop.create_future()  # browser already up
-        runtime._task.set_result(SimpleNamespace())
+        ready: Any = loop.create_future()  # browser already up
+        ready.set_result(SimpleNamespace())
+        runtime._task = ready
         await runtime.call("alice", "browser_navigate", {"url": "https://a/"})
         await runtime.call("bob", "browser_navigate", {"url": "https://b/"})
         first = await runtime.call("alice", "browser_snapshot", {})

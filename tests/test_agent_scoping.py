@@ -56,6 +56,7 @@ def test_mobile_child_drops_browser_and_proxy() -> None:
     assert "browser_navigate" not in names
     assert "list_requests" not in names
     assert "create_dependency_report" in names
+    assert isinstance(agent.instructions, str)
     assert "<tool_scope>" in agent.instructions
 
 
@@ -118,7 +119,8 @@ def test_child_context_can_be_turned_off() -> None:
     assert condense_parent_history(_turn(1), max_tokens=0) == ""
 
 
-def _hooks_ctx(turn: int, last: int | None = None) -> SimpleNamespace:
+def _hooks_ctx(turn: int, last: int | None = None) -> Any:
+    """A stand-in for the run context wrapper: only ``.context`` is read."""
     ctx: dict[str, Any] = {hooks_mod.LLM_TURN_KEY: turn}
     if last is not None:
         ctx[hooks_mod._LAST_NOTE_TURN_KEY] = last

@@ -746,7 +746,13 @@ async def _autopilot_note(
         status = coordinator.statuses.get(agent_id)
         runtime = coordinator.runtimes.get(agent_id)
         gated = runtime.user_wake_required if runtime is not None else False
-    if status in ("completed", "stopped", "crashed", "failed") or gated:
+        # Agents still working will report back and wake the root themselves;
+        # waking it on a timer meanwhile only costs a full root turn and invites
+        # re-dispatching work that is already in progress.
+        others_working = any(
+            aid != agent_id and st == "running" for aid, st in coordinator.statuses.items()
+        )
+    if status in ("completed", "stopped", "crashed", "failed") or gated or others_working:
         return None
     if coordinator.budget_stopped or coordinator.reserve_stopped or coordinator.is_shutting_down:
         return None

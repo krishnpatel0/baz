@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 def _settings(**overrides: Any) -> Any:
     values = {
-        "hackerone_username": "krishnn",
+        "hackerone_username": "hunter42",
         "hackerone_api_token": "token",
         "bugcrowd_username": None,
         "bugcrowd_session": None,
@@ -291,7 +291,9 @@ def test_intigriti_import_uses_latest_versions_and_bounty_tiers() -> None:
     )
     assert pi.scan_targets(program) == ["*.acme.io"]
     assert pi.exclusion_patterns(program) == ["kb.acme.io"]
-    assert "Send this header on every request: X-Intigriti-Username:krishnn" in program.requirements
+    assert (
+        "Send this header on every request: X-Intigriti-Username:hunter42" in program.requirements
+    )
     assert "Accounts must use an @intigriti.me email alias." in program.requirements
     free = next(a for a in program.assets if a.identifier == "free.acme.io")
     assert free.in_scope and not free.bounty
@@ -361,8 +363,8 @@ def test_identities_note_names_aliases_and_mailboxes_but_no_password(
         research_email_app_password=None,
     )
     monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
-    note = accounts.identities_note({"email_alias": "krishnn@wearehackerone.com"})
-    assert "krishnn+1@wearehackerone.com" in note
+    note = accounts.identities_note({"email_alias": "hunter42@wearehackerone.com"})
+    assert "hunter42+1@wearehackerone.com" in note
     assert "forwarding to me@gmail.com" in note
     assert "research mailbox research@gmail.com" in note
     assert "read_mail reads me@gmail.com." in note
@@ -374,7 +376,7 @@ def test_mail_to_a_mailbox_is_read_there_and_alias_mail_everywhere() -> None:
     boxes = [("me@gmail.com", "a"), ("research@gmail.com", "b")]
     assert accounts.mailboxes_for("research+3@gmail.com", boxes) == [("research@gmail.com", "b")]
     assert accounts.mailboxes_for("ME@gmail.com", boxes) == [("me@gmail.com", "a")]
-    assert accounts.mailboxes_for("krishnn+1@wearehackerone.com", boxes) == boxes
+    assert accounts.mailboxes_for("hunter42+1@wearehackerone.com", boxes) == boxes
     assert accounts.mailboxes_for("", boxes) == boxes
 
 
@@ -404,7 +406,7 @@ def test_apply_program_merges_targets_files_and_instruction(
     assert exclusions == "blog.whatnot.com\n"
     info = args.program_info
     assert info["excludes"] == ["blog.whatnot.com"]
-    assert info["email_alias"] == "krishnn@wearehackerone.com"
+    assert info["email_alias"] == "hunter42@wearehackerone.com"
     saved = json.loads((tmp_path / "hackerone-whatnot" / "scope.json").read_text("utf-8"))
     assert saved["scan_targets"] == ["www.whatnot.com", "*.whatnot.com"]
 
@@ -442,7 +444,8 @@ def _ctx(name: str, args: dict[str, Any], context: dict[str, Any]) -> ToolContex
 
 async def _call(tool: Any, args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     raw = await tool.on_invoke_tool(_ctx(tool.name, args, context), json.dumps(args))
-    return json.loads(raw)
+    result: dict[str, Any] = json.loads(raw)
+    return result
 
 
 @pytest.mark.asyncio
@@ -452,11 +455,11 @@ async def test_accounts_identity_save_and_list(
     settings = _settings(research_email="research@gmail.com")
     monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
     context = {
-        "program": {"dir": str(tmp_path), "email_alias": "krishnn@wearehackerone.com"},
+        "program": {"dir": str(tmp_path), "email_alias": "hunter42@wearehackerone.com"},
         "agent_id": "a1",
     }
     identity = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert identity["email"] == "krishnn+1@wearehackerone.com"
+    assert identity["email"] == "hunter42+1@wearehackerone.com"
     assert identity["alternate_email"] == "research+1@gmail.com"
     assert len(identity["password"]) >= 12
     saved = await _call(
@@ -472,10 +475,10 @@ async def test_accounts_identity_save_and_list(
     )
     assert saved["site"] == "www.whatnot.com"
     second = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert second["email"] == "krishnn+2@wearehackerone.com"
+    assert second["email"] == "hunter42+2@wearehackerone.com"
     # handed out but not saved yet: the next caller still gets a new one
     third = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert third["email"] == "krishnn+3@wearehackerone.com"
+    assert third["email"] == "hunter42+3@wearehackerone.com"
     assert third["alternate_email"] == "research+3@gmail.com"
     listed = await _call(
         accounts.test_accounts, {"action": "list", "site": "www.whatnot.com"}, context
@@ -528,7 +531,7 @@ def test_tracked_link_behind_a_confirm_button_comes_first() -> None:
 
 def test_extract_finds_the_code_and_the_confirmation_link() -> None:
     message = _mail(
-        "krishnn+1@wearehackerone.com",
+        "hunter42+1@wearehackerone.com",
         "Your verification code",
         "Your verification code is 482913. It expires in 10 minutes.",
         '<a href="https://www.whatnot.com/help">Help</a>'
@@ -567,16 +570,16 @@ class _FakeImap:
 
 
 def test_fetch_mail_filters_by_alias_and_never_marks_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    wanted = _mail("krishnn+2@wearehackerone.com", "Confirm your email", "Code: 771204")
+    wanted = _mail("hunter42+2@wearehackerone.com", "Confirm your email", "Code: 771204")
     other = _mail("someone@else.com", "Newsletter", "Nothing here")
     fake = _FakeImap([bytes(wanted), bytes(other)])
-    monkeypatch.setattr(accounts.imaplib, "IMAP4_SSL", fake)
+    monkeypatch.setattr("baz.tools.accounts.tools.imaplib.IMAP4_SSL", fake)
     monkeypatch.setattr(
         accounts, "load_settings", lambda: SimpleNamespace(integrations=_settings())
     )
     criteria = {
         "cutoff": datetime(2026, 12, 3, 9, 0, tzinfo=UTC),
-        "to": "krishnn+2@wearehackerone.com",
+        "to": "hunter42+2@wearehackerone.com",
         "subject": "",
         "sender": "",
     }

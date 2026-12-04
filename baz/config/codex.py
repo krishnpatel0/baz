@@ -108,22 +108,33 @@ def _refresh_guard() -> Iterator[None]:
     """Serialize token refresh within (lock) and across (flock) Baz processes,
     so concurrent runs can't both spend the single-use refresh token."""
     with _refresh_lock:
+        # fcntl.flock does not exist on Windows, where the in-process lock above
+        # is all there is. Looked up at runtime so this type-checks on every OS.
         try:
             import fcntl
-
+        except ImportError:
+            yield
+            return
+        flock = getattr(fcntl, "flock", None)
+        lock_ex = getattr(fcntl, "LOCK_EX", None)
+        lock_un = getattr(fcntl, "LOCK_UN", None)
+        if flock is None or lock_ex is None or lock_un is None:
+            yield
+            return
+        try:
             lock_path = AUTH_PATH.with_suffix(".lock")
             lock_path.parent.mkdir(parents=True, exist_ok=True)
             handle = lock_path.open("w")
-        except (ImportError, OSError):
+        except OSError:
             yield
             return
         try:
             with contextlib.suppress(OSError):
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                flock(handle.fileno(), lock_ex)
             yield
         finally:
             with contextlib.suppress(OSError):
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                flock(handle.fileno(), lock_un)
             handle.close()
 
 

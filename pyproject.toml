@@ -141,6 +141,7 @@ module = [
     "pypdf.*",
     "yaml.*",
     "pygments.*",
+    "openpyxl.*",
 ]
 ignore_missing_imports = true
 disable_error_code = ["import-untyped"]

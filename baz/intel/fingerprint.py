@@ -64,7 +64,7 @@ _VERSION_HEADERS = (
 )
 
 # lockfiles map product -> JSON path of the version
-_LOCKFILE_PATTERNS: dict[str, str] = {
+_LOCKFILE_PATTERNS: dict[str, str | None] = {
     "composer.lock": "packages[].version",
     "package-lock.json": 'packages[""].version',
     "yarn.lock": None,  # format is not JSON; handled textually

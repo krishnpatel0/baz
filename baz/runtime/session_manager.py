@@ -65,18 +65,33 @@ def _host_identity_env() -> dict[str, str]:
     # type-checking: comparing sys.platform directly makes one of these branches
     # statically dead, and which one flips between Linux and macOS.
     platform_name: str = sys.platform
-    if platform_name != "linux":
+    # os.getuid/getgid do not exist on Windows; looked up so the module also
+    # type-checks there.
+    getuid = getattr(os, "getuid", None)
+    getgid = getattr(os, "getgid", None)
+    if platform_name != "linux" or getuid is None or getgid is None:
         return {}
     # Bind-mount ownership only needs mapping on Linux, where the container uid
     # must match the host's.
-    return {"BAZ_HOST_UID": str(os.getuid()), "BAZ_HOST_GID": str(os.getgid())}
+    return {"BAZ_HOST_UID": str(getuid()), "BAZ_HOST_GID": str(getgid())}
+
+
+_RECON_KEYS = {
+    "SHODAN_API_KEY": "shodan_api_key",
+    "GITHUB_TOKEN": "github_token",
+    "PDCP_API_KEY": "pdcp_api_key",
+}
 
 
 def _recon_keys_env() -> dict[str, str]:
     """Recon API keys the agents use from the sandbox shell (only those configured)."""
     integrations = getattr(load_settings(), "integrations", None)
-    key = (getattr(integrations, "shodan_api_key", None) or "").strip()
-    return {"SHODAN_API_KEY": key} if key else {}
+    env: dict[str, str] = {}
+    for var, field in _RECON_KEYS.items():
+        value = (getattr(integrations, field, None) or "").strip()
+        if value:
+            env[var] = value
+    return env
 
 
 def _data_mounts(backend_name: str) -> list[dict[str, Any]]:
@@ -360,6 +375,18 @@ async def create_or_reuse(
                     "api.osv.dev,"
                     "api.shodan.io,"
                     "internetdb.shodan.io,"
+                    # Recon and 1-day sources (third-party data, never the target):
+                    # kept out of the proxy history testers read for target traffic.
+                    "crt.sh,"
+                    "web.archive.org,"
+                    "otx.alienvault.com,"
+                    "urlscan.io,"
+                    "api.hackertarget.com,"
+                    "sourcegraph.com,"
+                    "raw.githubusercontent.com,"
+                    "wordlists-cdn.assetnote.io,"
+                    "wordlists.assetnote.io,"
+                    "www.wpvulnerability.net,"
                     "api.github.com,"
                     "registry.npmjs.org,"
                     "pypi.org,"

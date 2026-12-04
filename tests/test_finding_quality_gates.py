@@ -40,3 +40,8 @@ async def test_autopilot_resumes_a_root_that_still_owes_work() -> None:
     assert (
         await execution._autopilot_note(coordinator, "root", dict(context, parent_id="p")) is None
     )
+    # A child still working wakes the root itself; no timer meanwhile.
+    coordinator.statuses["child"] = "running"
+    assert await execution._autopilot_note(coordinator, "root", context) is None
+    coordinator.statuses["child"] = "completed"
+    assert await execution._autopilot_note(coordinator, "root", context) is not None

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +93,7 @@ def _isolate_wallet_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def configured_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+def configured_platform(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Configure a managed-platform URL the way a user would.
 
     Baz has no default (the inherited one pointed at a domain Baz does not

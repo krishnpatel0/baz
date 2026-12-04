@@ -27,18 +27,34 @@ def test_scripts_quote_and_scope_names() -> None:
     assert "/baz-data/runs/run-a-rm--rf/recon" in script
     assert "-mtime +30" in script
     assert "ln -sfn" in script
+    for folder in ("recon", "pocs", "zeroday", "apps", "extra"):
+        assert f"/baz-data/runs/run-a-rm--rf/{folder}" in script
+    assert "cp -an" in script
     assert "SUMMARY.md" in data_volume.save_script("r", "k")
+
+
+def test_extras_skip_linked_folders_program_and_mounts() -> None:
+    script = data_volume.extras_script("run")
+    assert "recon|pocs|zeroday|apps|known|program) continue" in script
+    assert "mountpoint -q" in script
+    assert '[ -L "$p" ] && continue' in script
+    assert "/baz-data/runs/run/extra" in script
 
 
 def test_link_output_becomes_a_task_note() -> None:
     state = data_volume.parse_link_output(
-        "RESUMED demo.com half.com\nKNOWN demo.com 2026-12-03\nnoise\n"
+        "RESUMED demo.com half.com\nEXTRA 3\nKNOWN demo.com 2026-12-03\nnoise\n"
     )
-    assert state == {"resumed": ["demo.com", "half.com"], "known": {"demo.com": "2026-12-03"}}
+    assert state == {
+        "resumed": ["demo.com", "half.com"],
+        "known": {"demo.com": "2026-12-03"},
+        "extra": 3,
+    }
     note = data_volume.task_note(state)
     assert "RESUMED RECON" in note and "demo.com, half.com" in note
+    assert "RESUMED WORKSPACE" in note
     assert "PREVIOUS RECON" in note and "demo.com (2026-12-03)" in note
-    assert data_volume.task_note({"resumed": [], "known": {}}) == ""
+    assert data_volume.task_note({"resumed": [], "known": {}, "extra": 0}) == ""
 
 
 class _Result:
@@ -62,14 +78,21 @@ class _Session:
 async def test_link_and_finish_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BAZ_DATA_VOLUME", raising=False)
     session = _Session([_Result("RESUMED a.com\n")])
-    assert await data_volume.link_run(session, "run", "key") == {"resumed": ["a.com"], "known": {}}
+    assert await data_volume.link_run(session, "run", "key") == {
+        "resumed": ["a.com"],
+        "known": {},
+        "extra": 0,
+    }
 
     failing = _Session([_Result("", 1)])
     assert await data_volume.link_run(failing, "run", "key") == {}
 
-    session = _Session([_Result("SAVED a.com\nSAVED b.com\n")])
+    # finish_run keeps loose files first, then saves finished recon.
+    session = _Session([_Result("EXTRA_SAVED 2\n"), _Result("SAVED a.com\nSAVED b.com\n")])
     assert await data_volume.finish_run(session, "run", "key") == ["a.com", "b.com"]
-    assert await data_volume.finish_run(_Session([_Result("", 1)]), "run", "key") == []
+    assert "/workspace/*" in session.scripts[0]
+    failing = _Session([_Result("", 1), _Result("", 1)])
+    assert await data_volume.finish_run(failing, "run", "key") == []
 
     monkeypatch.setenv("BAZ_DATA_VOLUME", "off")
     assert await data_volume.link_run(_Session([]), "run", "key") == {}

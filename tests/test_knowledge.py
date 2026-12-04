@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from agents.tool_context import ToolContext
@@ -97,9 +97,9 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def _invoke(tool, args: dict) -> str:
+def _invoke(tool: Any, args: dict[str, Any]) -> str:
     ctx = ToolContext(context=None, tool_name=tool.name, tool_call_id="call-1", tool_arguments="{}")
-    return asyncio.run(tool.on_invoke_tool(ctx, json.dumps(args)))
+    return str(asyncio.run(tool.on_invoke_tool(ctx, json.dumps(args))))
 
 
 def test_class_mapping() -> None:
@@ -135,8 +135,10 @@ def test_search_reports_by_class_and_text() -> None:
     assert hits and hits[0].id == "101"
     assert "attacker.example" in hits[0].passage
     idor = store.search_reports("", vuln_class="idor")
+    assert idor is not None
     assert [h.id for h in idor] == ["103"]
     takeover = store.search_reports("", vuln_class="subdomain_takeover")
+    assert takeover is not None
     assert [h.id for h in takeover] == ["104"]
 
 
@@ -167,7 +169,7 @@ def test_bundled_library_used_when_none_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("BAZ_KNOWLEDGE_DIR", raising=False)
-    monkeypatch.setattr(store.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("baz.knowledge.store.Path.home", lambda: tmp_path)
     assert store.db_path() == store.BUNDLED_DB
     built = tmp_path / ".baz" / "knowledge" / "knowledge.db"
     built.parent.mkdir(parents=True)

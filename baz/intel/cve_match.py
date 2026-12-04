@@ -168,7 +168,9 @@ def _poc_urls(pocs: Any) -> tuple[str, ...]:
 
 def _parse_cvemap_lines(text: str) -> list[CveRecord]:
     """Fallback for the table output when JSON is unavailable."""
-    return [CveRecord(cve_id=m.group(1)) for m in re.finditer(r"(CVE-\d{4}-\d{4,7})", text)]
+    return [
+        CveRecord(cve_id=m.group(1), product="") for m in re.finditer(r"(CVE-\d{4}-\d{4,7})", text)
+    ]
 
 
 def _product_of(item: dict[str, Any]) -> str:

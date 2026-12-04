@@ -1184,7 +1184,8 @@ _EVIDENCE_HINT = (
 def _store_artifacts(
     bundle: Any,
     *,
-    payloads: list[dict[str, Any]] | None,
+    # Agent-supplied JSON: entries are checked one by one below.
+    payloads: list[Any] | None,
     impact_samples: list[Any] | None,
     impact_total_seen: int | None,
 ) -> None:
@@ -1893,6 +1894,45 @@ async def create_vulnerability_report(
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 
+# Reviews run inside the filing tool call, after evidence capture: bounded so a
+# slow model can never push the call past its own timeout (which would make the
+# agent believe the filing failed and file it again).
+_REVIEW_TIMEOUT_S = 150.0
+# Fields whose change can alter what the reviewers judged. Revising anything
+# else (title, remediation, fix notes) keeps an accepted verdict.
+_REVIEWED_FIELDS = frozenset(
+    {
+        "description",
+        "impact",
+        "target",
+        "technical_analysis",
+        "poc_description",
+        "poc_script_code",
+        "evidence",
+        "evidence_steps",
+        "http_exchange_ids",
+        "cvss_breakdown",
+        "endpoint",
+        "method",
+        "cwe",
+        "cve",
+        "assumptions",
+        "counterevidence",
+        "confidence",
+    }
+)
+
+
+def _review_status(report_id: str) -> str:
+    from baz.report.state import get_global_report_state
+
+    state = get_global_report_state()
+    if state is None:
+        return ""
+    report = next((r for r in state.vulnerability_reports if str(r.get("id")) == report_id), None)
+    return str((report or {}).get("review_status") or "")
+
+
 async def _attach_review(result: dict[str, Any], ctx: RunContextWrapper) -> None:
     """Two cold reviewers judge a filed or revised finding; their verdict joins the result."""
     report_id = str(result.get("report_id") or "")
@@ -1901,9 +1941,17 @@ async def _attach_review(result: dict[str, Any], ctx: RunContextWrapper) -> None
     try:
         from baz.evidence.review import review_report
 
-        review = await review_report(
-            report_id, ctx.context if isinstance(ctx.context, dict) else {}
+        review = await asyncio.wait_for(
+            review_report(report_id, ctx.context if isinstance(ctx.context, dict) else {}),
+            _REVIEW_TIMEOUT_S,
         )
+    except TimeoutError:
+        logger.warning("review of %s timed out", report_id)
+        result["review"] = {
+            "status": "unreviewed",
+            "next": "The reviewers timed out; the finding stands as filed.",
+        }
+        return
     except Exception:  # noqa: BLE001 - a review failure never fails the filing
         logger.warning("review of %s failed", report_id, exc_info=True)
         return
@@ -2069,6 +2117,7 @@ async def update_vulnerability_report(
         )
 
     agent_id, agent_name = _caller_identity(ctx)
+    previous_review = _review_status(report_id)
     result = await asyncio.to_thread(
         _do_update,
         report_id=report_id,
@@ -2077,7 +2126,11 @@ async def update_vulnerability_report(
         agent_id=agent_id,
         agent_name=agent_name,
     )
-    await _attach_review(result, ctx)
+    changed = {name for name, value in fields.items() if value is not None}
+    if previous_review == "accepted" and not changed & _REVIEWED_FIELDS:
+        result["review"] = {"status": "accepted", "next": "Unchanged by this revision."}
+    else:
+        await _attach_review(result, ctx)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 

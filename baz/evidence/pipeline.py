@@ -230,7 +230,8 @@ def _coverage_warnings(
 def _store_artifacts(
     bundle: Any,
     *,
-    payloads: list[dict[str, Any]] | None,
+    # Agent-supplied JSON: entries are checked one by one below.
+    payloads: list[Any] | None,
     impact_samples: list[Any] | None,
     impact_total_seen: int | None,
 ) -> list[str]:

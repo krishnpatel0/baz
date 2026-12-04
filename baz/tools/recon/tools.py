@@ -10,6 +10,7 @@ agents with the sandbox tools, from the reconnaissance skills.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 from typing import Any
@@ -94,7 +95,10 @@ Process-local and append-only; a scan is one process, so its lifetime is right.
 """
 
 
-@function_tool(timeout=20)
+_QUEUE_HEAD = 40
+
+
+@function_tool(timeout=150)
 async def cve_queue(components_json: str = "", use_detected: bool = True) -> str:
     """Match fingerprinted components against known CVEs and order the work.
 
@@ -111,6 +115,7 @@ async def cve_queue(components_json: str = "", use_detected: bool = True) -> str
     outranks a critical with neither. Each entry carries the preconditions to
     confirm before spending a turn — a version match is not a finding.
     """
+    raw: Any
     if not components_json.strip() and use_detected:
         raw = [c for c in _REMEMBERED if c.get("version")]
         if not raw:
@@ -153,7 +158,11 @@ async def cve_queue(components_json: str = "", use_detected: bool = True) -> str
     return json.dumps(
         {
             "components": [c.to_wire() for c in components],
-            "matches": [m.to_wire() for m in matches],
+            # The queue is ordered; the head is what to work now. The rest are
+            # listed by id so nothing is lost (vulnx id <cve> for details).
+            "matches": [m.to_wire() for m in matches[:_QUEUE_HEAD]],
+            "total_matches": len(matches),
+            "more": [m.record.cve_id for m in matches[_QUEUE_HEAD : _QUEUE_HEAD + 200]],
             "next": (
                 "run `vulnx search --json 'affected_products.product:<product>'` in the "
                 "sandbox for each component, then confirm the range and preconditions "
@@ -184,15 +193,27 @@ async def _cvemax_lookup(components: list[Any]) -> list[CveRecord]:
     Best-effort throughout: a network failure, a rate limit or a missing
     sandbox yields a shorter queue, never a fabricated one.
     """
+    products = list(
+        dict.fromkeys(c.product.strip().lower() for c in components[:12] if c.product.strip())
+    )
+    # Concurrent but bounded: vulnx is rate-limited without a PDCP key, and the
+    # whole lookup must finish well inside the tool's timeout.
+    limit = asyncio.Semaphore(4)
+
+    async def lookup(product: str) -> tuple[str, str]:
+        query = f"affected_products.product:{shlex.quote(product)}"
+        async with limit:
+            # Default is 10 results in relevance order; take the 50 most likely
+            # to be exploited so a busy product's KEV entries are not cut off.
+            text = await sandbox_exec(
+                f"vulnx search --json --silent -n 50 --sort-desc epss_score {query} 2>/dev/null",
+                timeout=40,
+            )
+        return product, text
+
     records: list[CveRecord] = []
     seen: set[str] = set()
-
-    for component in components[:12]:
-        product = component.product.strip().lower()
-        if not product:
-            continue
-        query = f"affected_products.product:{shlex.quote(product)}"
-        text = await sandbox_exec(f"vulnx search --json --silent {query} 2>/dev/null", timeout=45)
+    for product, text in await asyncio.gather(*(lookup(p) for p in products)):
         if not text:
             continue
         for record in parse_cvemap_output(text):

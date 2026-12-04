@@ -33,7 +33,14 @@ def _ctx(name: str, args: dict[str, Any], context: dict[str, Any] | None = None)
 
 async def _record(args: dict[str, Any]) -> dict[str, Any]:
     raw = await record_surface.on_invoke_tool(_ctx("record_surface", args), json.dumps(args))
-    return json.loads(raw)
+    result: dict[str, Any] = json.loads(raw)
+    return result
+
+
+def _host(name: str) -> dict[str, Any]:
+    record = inventory.get_host(name)
+    assert record is not None, f"{name} is not in the inventory"
+    return record
 
 
 # --- inventory ------------------------------------------------------------------
@@ -47,7 +54,7 @@ def test_inventory_round_trips_through_disk(tmp_path: Path) -> None:
 
     inventory.reset()
     inventory.hydrate(tmp_path)
-    assert inventory.get_host("app.example.com")["tier"] == "app"
+    assert _host("app.example.com")["tier"] == "app"
     assert inventory.endpoints(category="idor")[0]["host"] == "app.example.com"
     assert inventory.leads(status="open")[0]["value"] == "AKIAXXXX"
 
@@ -55,7 +62,7 @@ def test_inventory_round_trips_through_disk(tmp_path: Path) -> None:
 def test_merging_appends_lists_without_duplicates() -> None:
     inventory.upsert_host("a.example.com", sources=["subfinder"])
     inventory.upsert_host("a.example.com", sources=["subfinder", "crt.sh"])
-    assert inventory.get_host("a.example.com")["sources"] == ["subfinder", "crt.sh"]
+    assert _host("a.example.com")["sources"] == ["subfinder", "crt.sh"]
 
 
 # --- record_surface ------------------------------------------------------------------
@@ -73,8 +80,8 @@ async def test_record_surface_takes_many_hosts_with_a_tier() -> None:
     )
     assert result["recorded"] == 2
     assert result["refused"] == 1
-    assert inventory.get_host("b.example.com")["tier"] == "app"
-    assert inventory.get_host("a.example.com")["sources"] == ["httpx"]
+    assert _host("b.example.com")["tier"] == "app"
+    assert _host("a.example.com")["sources"] == ["httpx"]
 
 
 @pytest.mark.asyncio
@@ -85,7 +92,7 @@ async def test_record_surface_refuses_program_exclusions() -> None:
     )
     assert result["recorded"] == 1
     assert result["refused"] == 1
-    assert inventory.get_host("careers.example.com")["tier"] == "out_of_scope"
+    assert _host("careers.example.com")["tier"] == "out_of_scope"
 
 
 @pytest.mark.asyncio
@@ -236,11 +243,17 @@ def test_shodan_key_reaches_the_sandbox_only_when_set(monkeypatch: pytest.Monkey
     from baz.runtime.session_manager import _recon_keys_env  # noqa: PLC0415
 
     try:
-        monkeypatch.setenv("SHODAN_API_KEY", "")
+        for var in ("SHODAN_API_KEY", "BAZ_GITHUB_TOKEN", "PDCP_API_KEY"):
+            monkeypatch.setenv(var, "")
+        monkeypatch.setenv("GITHUB_TOKEN", "ambient-ci-token")  # never exported
         loader._cached = None
         assert _recon_keys_env() == {}
         monkeypatch.setenv("SHODAN_API_KEY", "test-shodan-key")
+        monkeypatch.setenv("BAZ_GITHUB_TOKEN", "test-gh-token")
         loader._cached = None
-        assert _recon_keys_env() == {"SHODAN_API_KEY": "test-shodan-key"}
+        assert _recon_keys_env() == {
+            "SHODAN_API_KEY": "test-shodan-key",
+            "GITHUB_TOKEN": "test-gh-token",
+        }
     finally:
         loader._cached = None

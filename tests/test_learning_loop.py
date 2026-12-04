@@ -218,7 +218,8 @@ async def _mem(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     ctx = ToolContext(
         context=context, tool_name=tool.name, tool_call_id="t", tool_arguments=json.dumps(args)
     )
-    return json.loads(await tool.on_invoke_tool(ctx, json.dumps(args)))
+    result: dict[str, Any] = json.loads(await tool.on_invoke_tool(ctx, json.dumps(args)))
+    return result
 
 
 SHOP = {"scan_targets": ["https://app.shop.com"], "agent_id": "a1"}

@@ -427,7 +427,7 @@ async def read_mail(
         subject_contains: Only mails whose subject contains this.
         from_contains: Only mails whose sender contains this (e.g. the target's domain).
         since_minutes: Only mails sent in the last N minutes.
-        wait_seconds: How long to wait for a matching mail (max 300).
+        wait_seconds: How long to wait for a matching mail (max 240).
     """
     boxes = mailboxes_for(to, mailboxes())
     if not boxes:
@@ -445,7 +445,9 @@ async def read_mail(
         "subject": subject_contains.strip().lower(),
         "sender": from_contains.strip().lower(),
     }
-    deadline = time.monotonic() + max(0, min(int(wait_seconds), 300))
+    # Capped so the last poll (up to 30 s per mailbox) still ends inside the
+    # tool's 360 s timeout.
+    deadline = time.monotonic() + max(0, min(int(wait_seconds), 240))
     while True:
         found: list[dict[str, Any]] = []
         errors: list[str] = []
