@@ -7,7 +7,9 @@ import contextlib
 import inspect
 import logging
 import os
+import random
 import re
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -212,6 +214,46 @@ def _is_transient_model_error(exc: BaseException) -> bool:
 def _transient_model_retry_delay(attempt: int) -> float:
     delay = _TRANSIENT_MODEL_RETRY_BASE_DELAY_S * float(2 ** (attempt - 1))
     return min(delay, _TRANSIENT_MODEL_RETRY_MAX_DELAY_S)
+
+
+# Rate limits are a property of the provider, not of one agent. With the plain
+# transient budget (5 replays, ~1 minute) every parallel tester died together on
+# a 429 burst, and the root was left with one or two agents. A 429 now pauses
+# every agent in the scan until a shared cool-down passes (the provider's
+# Retry-After when it sends one), and an agent keeps waiting for up to
+# _RATE_LIMIT_GIVE_UP_S before it is marked failed.
+_RATE_LIMIT_GIVE_UP_S = 1800.0
+_RATE_LIMIT_BASE_DELAY_S = 5.0
+_RATE_LIMIT_MAX_DELAY_S = 120.0
+_rate_limited_until = 0.0  # time.monotonic(); shared by every agent of the scan
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    return _model_error_status_code(exc) == 429
+
+
+def _retry_after_s(exc: BaseException) -> float | None:
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    value = headers.get("retry-after") if headers is not None else None
+    try:
+        seconds = float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds is not None and 0 < seconds <= 600 else None
+
+
+async def _wait_out_rate_limit(attempt: int, exc: BaseException) -> float:
+    """Extend the scan-wide cool-down and sleep until it has passed."""
+    global _rate_limited_until  # noqa: PLW0603 - one cool-down per process (one scan)
+    base = _retry_after_s(exc) or min(
+        _RATE_LIMIT_BASE_DELAY_S * float(2 ** (attempt - 1)), _RATE_LIMIT_MAX_DELAY_S
+    )
+    # Jitter so the paused agents do not all retry in the same second.
+    delay = base * random.uniform(0.8, 1.4)  # noqa: S311 - jitter, not security
+    _rate_limited_until = max(_rate_limited_until, time.monotonic() + delay)
+    wait = max(0.0, _rate_limited_until - time.monotonic())
+    await asyncio.sleep(wait)
+    return wait
 
 
 async def _salvage_stream_to_session(
@@ -854,6 +896,9 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     image_strips = 0
     compactions = 0
     model_retries = 0
+    rate_limit_retries = 0
+    rate_limited_since: float | None = None
+    last_rate_limit = 0.0
     request_log.set_retry_attempt(0)
     while True:
         stream: Any = None
@@ -968,6 +1013,31 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                         compactions,
                     )
                     input_data = []
+                    continue
+            if _is_rate_limit(exc) and not codex.is_content_guardrail_error(exc):
+                now = time.monotonic()
+                # A 429 long after the last one starts a new streak: only an
+                # unbroken half hour of rate limiting fails the agent.
+                new_streak = now - last_rate_limit > _RATE_LIMIT_MAX_DELAY_S * 3
+                if rate_limited_since is None or new_streak:
+                    rate_limited_since = now
+                    rate_limit_retries = 0
+                last_rate_limit = now
+                if now - rate_limited_since < _RATE_LIMIT_GIVE_UP_S:
+                    rate_limit_retries += 1
+                    waited = await _wait_out_rate_limit(rate_limit_retries, exc)
+                    logger.warning(
+                        "rate limited (429) for %s; waited %.0fs with the whole scan, "
+                        "replaying turn (rate-limit retry %d, %.0fs of %.0fs allowed)",
+                        agent_id,
+                        waited,
+                        rate_limit_retries,
+                        time.monotonic() - rate_limited_since,
+                        _RATE_LIMIT_GIVE_UP_S,
+                    )
+                    request_log.set_retry_attempt(rate_limit_retries)
+                    if session is not None:
+                        input_data = []
                     continue
             if model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
                 model_retries += 1

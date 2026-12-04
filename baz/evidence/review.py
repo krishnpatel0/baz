@@ -263,11 +263,14 @@ async def review_report(report_id: str, context: dict[str, Any]) -> dict[str, An
         ],
         "next": {
             "accepted": "Both independent reviewers accept it.",
-            "needs_work": "Fix what the reviewers list (update_vulnerability_report re-runs "
-            "the review), or downgrade the severity they dispute.",
-            "rejected": "Both reviewers reject it. If they are right, delete it with "
+            "needs_work": "Before your next test: fix what the reviewers list "
+            "(update_vulnerability_report re-runs the review), or downgrade the severity "
+            "they dispute.",
+            "rejected": "Resolve this now, before any other work: both reviewers reject it. "
+            "Re-test it once; if they are right, delete it with "
             "delete_vulnerability_report; if they missed something, add the proof with "
-            "update_vulnerability_report or capture_evidence.",
+            "update_vulnerability_report or capture_evidence. A rejected finding must not "
+            "stay open while you move on.",
             "unreviewed": "The reviewers could not run; the finding stands as filed.",
         }[status],
     }
