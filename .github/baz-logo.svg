@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400" role="img" aria-label="Baz falcon logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#111a2e"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2e8f0"/>
+      <stop offset="0.55" stop-color="#94a3b8"/>
+      <stop offset="1" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="beak" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f97316"/>
+    </linearGradient>
+    <radialGradient id="eye" cx="0.4" cy="0.4" r="0.6">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="400" height="400" rx="88" fill="url(#bg)"/>
+
+  <!-- target reticle -->
+  <g fill="none" stroke="#f97316" stroke-opacity="0.35" stroke-width="3">
+    <circle cx="200" cy="200" r="150"/>
+    <circle cx="200" cy="200" r="112" stroke-opacity="0.18" stroke-dasharray="6 10"/>
+    <path d="M200 30v38M200 332v38M30 200h38M332 200h38" stroke-opacity="0.6" stroke-linecap="round"/>
+  </g>
+
+  <!-- falcon head, low-poly, facing right -->
+  <g transform="translate(-24 -22)">
+    <path d="M112 330 L104 232 L128 158 L178 118 L242 104 L282 112 L312 130 L332 162 L328 196 L316 182 L300 182 L286 206 L254 236 L246 290 L244 330 Z" fill="url(#head)"/>
+    <!-- facets -->
+    <path d="M128 158 L178 118 L196 182 Z" fill="#ffffff" fill-opacity="0.18"/>
+    <path d="M178 118 L242 104 L196 182 Z" fill="#ffffff" fill-opacity="0.28"/>
+    <path d="M104 232 L128 158 L196 182 L160 262 Z" fill="#0f172a" fill-opacity="0.18"/>
+    <path d="M112 330 L104 232 L160 262 L176 330 Z" fill="#0f172a" fill-opacity="0.32"/>
+    <path d="M176 330 L160 262 L210 252 L244 330 Z" fill="#0f172a" fill-opacity="0.12"/>
+    <path d="M160 262 L196 182 L254 236 L210 252 Z" fill="#ffffff" fill-opacity="0.08"/>
+    <!-- dark cap -->
+    <path d="M128 158 L178 118 L242 104 L262 108 L230 132 L196 142 L150 176 L118 200 Z" fill="#1e293b"/>
+    <!-- malar stripe -->
+    <path d="M214 150 L240 176 L232 232 L214 262 L204 214 Z" fill="#1e293b"/>
+    <!-- beak -->
+    <path d="M282 112 L312 130 L332 162 L328 196 L316 182 L300 182 L292 166 L286 140 Z" fill="#334155"/>
+    <path d="M282 112 L312 130 L300 146 L286 140 Z" fill="#ffffff" fill-opacity="0.22"/>
+    <path d="M312 130 L332 162 L328 196 L316 170 Z" fill="#0f172a" fill-opacity="0.45"/>
+    <path d="M264 112 L282 112 L286 140 L292 166 L278 160 L270 136 Z" fill="url(#beak)"/>
+    <circle cx="281" cy="128" r="3" fill="#0f172a"/>
+    <!-- eye -->
+    <circle cx="246" cy="150" r="17" fill="url(#beak)"/>
+    <circle cx="246" cy="150" r="12" fill="#1c1917"/>
+    <circle cx="246" cy="150" r="8" fill="#3f2a1d"/>
+    <circle cx="242" cy="145" r="3.2" fill="#ffffff"/>
+    <circle cx="250" cy="155" r="1.4" fill="#ffffff" fill-opacity="0.6"/>
+  </g>
+</svg>
