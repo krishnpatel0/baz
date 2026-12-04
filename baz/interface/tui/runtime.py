@@ -51,6 +51,10 @@ logger = logging.getLogger(__name__)
 # A cold go run can download a toolchain and modules, then compile, before the
 # child connects and answers the handshake.
 _GO_RUN_HANDSHAKE_TIMEOUT = 300.0
+# Longest a quit waits for the scan to wind down (agents stop, recon is saved to
+# the data volume for up to 120 s, the container is removed) before the backstop
+# removes the container itself and exits.
+_QUIT_TIMEOUT_S = 300.0
 
 
 def _revision_count(report: dict[str, Any]) -> int:
@@ -74,6 +78,8 @@ class GoTuiRuntime:
         self.report_state: ReportState | None = None
         self.scan_config: dict[str, Any] = {}
         self.scan_task: asyncio.Task[None] | None = None
+        # Set when quitting had to give up on the scan task (see quit()).
+        self.quit_forced = False
         self.scan_error: BaseException | None = None
         self._last_sync_fingerprint = ""
         self._error_noted_agents: set[str] = set()
@@ -379,11 +385,41 @@ class GoTuiRuntime:
         self.controller.close_viewer()
         self.coordinator.mark_shutting_down()
         scan_task = self.scan_task
-        if scan_task is not None:
-            if not scan_task.done():
-                scan_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await scan_task
+        if scan_task is None:
+            return
+        if not scan_task.done():
+            scan_task.cancel()
+        # The scan's own teardown removes the container; every step of it is
+        # bounded. This is the backstop: never leave the terminal hanging or
+        # the sandbox running because one await refused to finish.
+        done, _ = await asyncio.wait({scan_task}, timeout=_QUIT_TIMEOUT_S)
+        if done:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                scan_task.result()
+            return
+        self.quit_forced = True
+        scan_id = str(self.scan_config.get("run_name") or "")
+        logger.warning(
+            "scan %s did not stop within %.0fs of quitting; removing its sandbox by label",
+            scan_id,
+            _QUIT_TIMEOUT_S,
+        )
+        print(
+            "The scan did not stop in time; removing its sandbox container and exiting.",
+            file=sys.__stdout__,
+            flush=True,
+        )
+        if scan_id:
+            from baz.runtime.session_manager import reap_stale_containers
+
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(
+                    asyncio.to_thread(reap_stale_containers, scan_id), _QUIT_TIMEOUT_S / 5
+                )
+                await asyncio.wait_for(
+                    asyncio.to_thread(reap_stale_containers, f"{scan_id}-verify"),
+                    _QUIT_TIMEOUT_S / 5,
+                )
 
     @staticmethod
     def _announce_compile(cwd: str | None, stream: Any) -> None:
@@ -402,8 +438,19 @@ class GoTuiRuntime:
                 "Stopping the scan and removing its sandbox container...", file=stream, flush=True
             )
 
-    def _print_usage_summary(self) -> None:
-        """Print token/usage summary to the terminal after the TUI exits."""
+    def _print_usage_summary(self, *, then_exit_if_forced: bool = False) -> None:
+        """Print token/usage summary to the terminal after the TUI exits.
+
+        With ``then_exit_if_forced`` the process leaves right after, when quit()
+        had to abandon the scan task (see ``_exit_if_quit_forced``).
+        """
+        try:
+            self._write_usage_summary()
+        finally:
+            if then_exit_if_forced:
+                self._exit_if_quit_forced()
+
+    def _write_usage_summary(self) -> None:
         if self.report_state is None:
             return
         usage = self.report_state.get_total_llm_usage()
@@ -434,14 +481,28 @@ class GoTuiRuntime:
             "Bubble Tea TUI binary not found. Reinstall Baz from an official platform wheel."
         )
 
+    def _exit_if_quit_forced(self) -> None:
+        """Leave the process when quit() had to abandon the scan task.
+
+        asyncio.run would wait on that task (and its worker threads) forever at
+        exit. Its state was saved every turn and its container is already
+        removed, so there is nothing left to wait for.
+        """
+        if not self.quit_forced:
+            return
+        if sys.__stdout__ is not None:
+            sys.__stdout__.flush()
+        logging.shutdown()
+        os._exit(130)
+
     @staticmethod
     async def _cancel_tasks(*tasks: asyncio.Task[None] | None) -> None:
-        for task in tasks:
-            if task is None:
-                continue
+        live = [task for task in tasks if task is not None]
+        for task in live:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        if live:
+            # Bounded: these run before quit(), which removes the container.
+            await asyncio.wait(live, timeout=30.0)
 
     async def run(self) -> None:
         # Redirect the process's sys.stdout/sys.stderr while the TUI runs so
@@ -493,7 +554,7 @@ class GoTuiRuntime:
                 sys.stderr = original_stderr
                 output_sink.close()
         # Usage first, so it prints whether or not the scan failed.
-        self._print_usage_summary()
+        self._print_usage_summary(then_exit_if_forced=True)
         # Mirror run_tui: surface the captured scan failure once the app has
         # exited cleanly so the CLI reports it instead of exiting 0.
         if self.scan_error is not None:

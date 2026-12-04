@@ -541,17 +541,40 @@ class AgentCoordinator:
             stream.cancel(mode="after_turn")
         await self._maybe_snapshot()
 
-    async def cancel_descendants(self, agent_id: str) -> None:
-        tasks = []
+    async def cancel_descendants(self, agent_id: str, timeout: float | None = None) -> None:
+        """Cancel a subtree and wait for it, at most ``timeout`` seconds.
+
+        Shutdown passes a timeout: an agent whose task ignores the
+        cancellation must not hold up teardown, which is what removes the
+        sandbox container. On long scans (many agents, big histories) one such
+        agent left the terminal stuck and the container running.
+        """
+        tasks: dict[asyncio.Task[Any], str] = {}
         async with self._lock:
             for aid in reversed(self._subtree_order_locked(agent_id)):
                 task = self.runtimes.get(aid, AgentRuntime()).task
                 if task is not None and not task.done():
-                    tasks.append(task)
+                    tasks[task] = aid
         for task in tasks:
             task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in pending:
+            aid = tasks[task]
+            frames = task.get_stack(limit=6)
+            where = " <- ".join(
+                f"{f.f_code.co_filename.rsplit('baz', 1)[-1]}:{f.f_lineno} {f.f_code.co_name}"
+                for f in frames
+            )
+            logger.warning(
+                "agent %s (%s) did not stop within %.0fs of cancellation; "
+                "continuing shutdown without it. Stuck at: %s",
+                self.names.get(aid, aid),
+                aid,
+                timeout or 0,
+                where or "unknown",
+            )
 
     async def cancel_descendants_graceful(self, agent_id: str) -> list[str]:
         """Stop a subtree leaves-first and report which agents were stopped."""

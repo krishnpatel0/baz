@@ -136,6 +136,9 @@ def _record_mcp_connections(connection_names: list[str]) -> None:
 
 
 FINALIZE_TIMEOUT_SECONDS = 600.0
+# Upper bound for each shutdown step ahead of container removal (stopping
+# agents, the finalize watcher, closing the browser and MCP connections).
+_SHUTDOWN_STEP_TIMEOUT_S = 30.0
 """Upper bound on end-of-scan verification, backfill and submission export."""
 
 
@@ -239,13 +242,13 @@ async def _teardown(
             s.close()
     if browser_runtime is not None:
         with contextlib.suppress(Exception):
-            await browser_runtime.close()
+            await asyncio.wait_for(browser_runtime.close(), _SHUTDOWN_STEP_TIMEOUT_S)
         unregister_browser_runtime(scan_id)
     if mcp_registry is not None:
         with contextlib.suppress(Exception):
-            await mcp_registry.close()
+            await asyncio.wait_for(mcp_registry.close(), _SHUTDOWN_STEP_TIMEOUT_S)
     with contextlib.suppress(Exception):
-        await coordinator._maybe_snapshot()
+        await asyncio.wait_for(coordinator._maybe_snapshot(), _SHUTDOWN_STEP_TIMEOUT_S)
     with contextlib.suppress(Exception):
         from baz.interface.viewer.live_view import unregister
 
@@ -951,13 +954,15 @@ async def run_baz_scan(
         configure_spill_writer(None)
         # Settle descendants before closing sessions: on a clean finish a child
         # can still be mid-turn, and closing its session underneath it crashes it.
+        # Every wait before teardown is bounded: teardown removes the container,
+        # so nothing ahead of it may hang (long scans left both stuck).
         if root_id is not None:
             with contextlib.suppress(Exception):
-                await coordinator.cancel_descendants(root_id)
+                await coordinator.cancel_descendants(root_id, timeout=_SHUTDOWN_STEP_TIMEOUT_S)
         if finalize_watch is not None:
             finalize_watch.cancel()
             with contextlib.suppress(BaseException):
-                await finalize_watch
+                await asyncio.wait_for(finalize_watch, _SHUTDOWN_STEP_TIMEOUT_S)
         if interrupted or interactive:
             # An interactive scan only ends when the user quits (a parked root
             # swallows the cancellation and returns normally), and its
