@@ -41,6 +41,20 @@ AWS misconfigurations frequently expose credentials, data, and lateral movement 
 
 **Unauthenticated Enumeration**
 
+The `aws` CLI is not in the sandbox. Anonymous bucket checks need only `curl`
+(below); install the CLI (`pipx install awscli`) only when the program allows
+using credentials you found, and then only `aws sts get-caller-identity`
+(`exploitation/post_exploitation`).
+
+```bash
+B=target-bucket
+curl -sI https://$B.s3.amazonaws.com/ | head -1                 # 404 NoSuchBucket / 403 exists / 200 listable
+curl -s "https://$B.s3.amazonaws.com/?list-type=2&max-keys=20"  # anonymous ListBucket: <Key> elements = public listing
+curl -s https://$B.s3.amazonaws.com/?acl                          # readable ACL (rare, reportable)
+curl -sX PUT --data-binary 'baz-write-test' https://$B.s3.amazonaws.com/baz-<token>.txt -o /dev/null -w '%{http_code}\n'
+# 200 on PUT = anonymous write: delete it right away (curl -X DELETE same URL) and report
+```
+
 Use two separate checks — they answer different questions and must not be conflated:
 
 **1. Bucket existence (does the name resolve?)**
@@ -177,13 +191,6 @@ curl http://169.254.169.254/latest/user-data
 5. **Data exposure** — Public buckets, snapshots, secrets, user-data scripts
 6. **Persistence** — New access keys, backdoor roles, Lambda triggers (only in authorized scope)
 
-## Validation
-
-1. Demonstrate unauthorized read/write of S3 objects or snapshots with evidence (object keys, ETags)
-2. Show IAM escalation from low-priv to higher-priv with exact API calls and resulting permissions
-3. Prove metadata credential theft path (SSRF or IMDS) with redacted temporary credentials scope
-4. Document resource ARN, policy statement, and misconfiguration root cause
-5. Confirm fix would block the specific principal/action/resource combination
 
 ## False Positives
 
@@ -244,11 +251,8 @@ Prefer credential-light, install-once CLIs. The sandbox has `awscli`/`python`/`p
 - Buckets: list a few object names / read one non-sensitive object; for write, upload a uniquely named marker file and delete it (only if the program allows writes).
 - Keys: `aws sts get-caller-identity` and permission enumeration only (`reconnaissance/secret_validation`).
 - Cognito: create/modify only your own identities; show the attribute that should not be writable.
+- Metadata via SSRF: the role **name** only. IAM escalation paths are described from the permissions `get-caller-identity`/enumeration showed, not executed. Name the resource ARN and the policy statement at fault.
 
 ## Triage reality
 
 - Public buckets with intentionally public assets: not a finding. Listing enabled with sensitive objects, writable buckets serving app content, Cognito attribute tampering, leaked working keys: high/critical.
-
-## Summary
-
-AWS security requires least-privilege IAM, blocked public data paths, IMDSv2 with hop limits, and tight resource policies. Enumerate from any credential found — even limited read access often reveals escalation chains.

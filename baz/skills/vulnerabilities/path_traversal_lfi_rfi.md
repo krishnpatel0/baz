@@ -114,8 +114,13 @@ Improper file path handling and dynamic inclusion enable sensitive file disclosu
 **Upload Temp Names**
 - Include temporary upload files before relocation; race with scanners
 
-**Proc and Caches**
-- `/proc/self/environ` and framework-specific caches for readable secrets
+**Proc — locate the app before reading it**
+- `/proc/self/cmdline` (the interpreter and entry script), `/proc/self/cwd/` (the app directory without knowing its path: `/proc/self/cwd/app.py`, `/proc/self/cwd/config/settings.py`), `/proc/self/status` (the uid)
+- `/proc/self/environ` holds secrets: confirm it is readable by its length or first variable name, never paste values
+
+**PHP filter chains (LFI without any file write)**
+- When a path reaches `include`/`require` and `php://` is allowed, a chain of `convert.iconv.*` filters applied to any existing file (`php://temp` works) generates arbitrary bytes, so the include runs code without log poisoning or uploads. Build the chain in Python (the published technique: one iconv sequence per base64 character). Proof: a chain that emits `<?php echo 6*7;?>` and `42` in the response — **only with program permission**; otherwise report the LFI and name the escalation
+- The same filters make a blind oracle (memory-exhaustion error per character) that reads files when the response never shows them: `file_get_contents`/`file()`/`hash_file` sinks become readable
 
 **Legacy Tricks**
 - Null-byte (`%00`) truncation in older stacks; path length truncation
@@ -183,29 +188,12 @@ Test search order with candidate marker files or filesystem traces. Trigger the 
 6. **Map resolvers** - Test template/view search paths, autoloaders, plugins, configs, jobs, and other internal consumers separately from direct file serving
 7. **Escalate** - From disclosure (read) to influence (write/extract/include), then to execution through a proven resolver or interpreter
 
-## Validation
-
-1. Show a minimal traversal read proving out-of-root access (e.g., `/etc/hosts`) with a same-endpoint in-root control
-2. For LFI, demonstrate inclusion of a benign local file or harmless wrapper output (`php://filter` base64 of index.php)
-3. For RFI, prove remote fetch by OAST or controlled output; avoid destructive payloads
-4. For Zip Slip, create an archive with `../` entries and show write outside target (e.g., marker file read back)
-5. For file-write chains, first prove a canary is created at the intended path, then prove the normal resolver loads it; document cache/reload requirements
-6. Provide before/after file paths, exact requests, and content hashes/lengths for reproducibility
-
 ## False Positives
 
 - In-app virtual paths that do not map to filesystem; content comes from safe stores (DB/object storage)
 - Canonicalized paths constrained to an allowlist/root after normalization
 - Wrappers disabled and includes using constant templates only
 - Archive extractors that sanitize paths and enforce destination directories
-
-## Impact
-
-- Sensitive configuration/source disclosure → credential and key compromise
-- Code execution via inclusion of attacker-controlled content or overwritten templates
-- Persistence via dropped files in served directories; lateral movement via revealed secrets
-- Supply-chain impact when report/template engines execute attacker-influenced files
-
 ## Pro Tips
 
 1. Compare content-length/ETag when content is masked; read small canonical files (hosts) to avoid noise
@@ -256,13 +244,10 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 ## Proof standard (Baz)
 
 - Read a harmless file (`/etc/hostname`, `/etc/passwd`, `C:\Windows\win.ini`); for impact, read **one** application file that shows sensitivity (config with secrets masked) — `exploitation/post_exploitation` file-read rules.
-- `evidence_steps` http step with `expect` on file content (`root:x:0:0`).
+- `evidence_steps` http step with `expect` on file content (`root:x:0:0`), next to an in-root control request on the same endpoint.
+- LFI: `php://filter` base64 of a source file. RFI: the OAST fetch. Zip slip / file write: a marker file written and read back, plus whether a normal resolver loads it (cache/reload conditions).
 
 ## Triage reality
 
 - Rejected: traversal confined to a public static directory, reading files already public.
 - Paid: arbitrary file read on the server (higher with secrets/source), file write anywhere (often critical), RCE via wrappers/poisoning.
-
-## Summary
-
-Eliminate user-controlled paths where possible. Otherwise, resolve to canonical paths and enforce allowlists, forbid remote schemes, and lock down interpreters and extractors. Normalize consistently at the boundary closest to IO.

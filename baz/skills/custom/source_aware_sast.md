@@ -56,8 +56,9 @@ print(f"sg-targets: {len(bounded)}")
 PY
 xargs -r -n 200 sg run --pattern '$F($$$ARGS)' --json=stream < "$ART/sg-targets.txt" \
   > "$ART/ast-grep.json" 2> "$ART/ast-grep.log" || true
-gitleaks detect --source . --report-format json --report-path "$ART/gitleaks.json" || true
+gitleaks detect --source . --report-format json --report-path "$ART/gitleaks.json" || true   # includes git history when .git exists
 trufflehog filesystem --no-update --json --no-verification . > "$ART/trufflehog.json" || true
+[ -d .git ] && trufflehog git file://. --no-update --json --no-verification > "$ART/trufflehog-history.json" || true
 # Keep trivy focused on vuln/misconfig (secrets already covered above) and increase timeout for large repos
 trivy fs --scanners vuln,misconfig --timeout 30m --offline-scan \
   --format json --output "$ART/trivy-fs.json" . || true
@@ -65,36 +66,33 @@ trivy fs --scanners vuln,misconfig --timeout 30m --offline-scan \
 
 ## Opengrep First Pass
 
-Use Opengrep as the default static triage pass. Rules are bundled offline in `/opt/opengrep-rules` (one directory per language, plus `generic/secrets`):
-
-```bash
-# Full bundled ruleset
-opengrep scan --config /opt/opengrep-rules --taint-intrafile \
-  --json --output /workspace/.source-aware/opengrep.json .
-
-# Narrow to the target stack when the full set is slow or noisy
-opengrep scan --config /opt/opengrep-rules/python --config /opt/opengrep-rules/generic/secrets \
-  --taint-intrafile --json --output /workspace/.source-aware/opengrep-python.json .
-```
-
-If diff scope is active, restrict to changed files first, then expand only when needed.
+The baseline already ran the full bundled ruleset (`/opt/opengrep-rules`, one
+directory per language plus `generic/secrets`). When it is slow or noisy, narrow
+to the stack: `--config /opt/opengrep-rules/python --config /opt/opengrep-rules/generic/secrets`
+(flags and result triage in the `opengrep` skill). If diff scope is active,
+restrict to changed files first, then expand only when needed.
 
 ## AST-Grep Structural Mapping
 
-Use `sg` for structure-aware code hunting:
+The baseline's `$F($$$ARGS)` pass is a call inventory, not a finding list. Hunt
+with targeted structural patterns instead (`-l` picks the language):
 
 ```bash
-# Ruleless structural pass over deterministic target list (no sgconfig.yml required)
-xargs -r -n 200 sg run --pattern '$F($$$ARGS)' --json=stream \
-  < /workspace/.source-aware/sg-targets.txt \
-  > /workspace/.source-aware/ast-grep.json 2> /workspace/.source-aware/ast-grep.log || true
+sg run -l python -p 'subprocess.$F($$$, shell=True, $$$)' .          # shell command built from input
+sg run -l python -p '$C.execute($Q % $$$)' .                         # SQL by string formatting
+sg run -l python -p '$C.execute(f"$$$")' .
+sg run -l python -p 'pickle.loads($X)' . ; sg run -l python -p 'yaml.load($X)' .
+sg run -l javascript -p '$E.innerHTML = $V' .                        # DOM sinks
+sg run -l javascript -p 'child_process.exec($$$)' . ; sg run -l javascript -p 'exec(`$$$`)' .
+sg run -l javascript -p '$DB.query(`$$$${$V}$$$`)' .                 # template-literal SQL
+sg run -l java -p 'Runtime.getRuntime().exec($$$)' .
+sg run -l go -p 'exec.Command("sh", "-c", $$$)' .
 ```
 
-Target high-value patterns such as:
-- missing auth checks near route handlers
-- dynamic command/query construction
-- unsafe deserialization or template execution paths
-- file and path operations influenced by user input
+Then read the route layer for missing checks: list every handler
+(`@app.route`, `router.get(`, `@GetMapping`, `Route::`), and diff the
+decorators/middleware each one carries against its neighbours — the handler
+without `@login_required` / `authorize` / ownership filter is the lead.
 
 ## Tree-Sitter Assisted Repo Mapping
 
@@ -141,19 +139,11 @@ Load `infrastructure_lifecycle` when source, images, firmware, or history contai
 
 ## Secret and Supply Chain Coverage
 
-Detect hardcoded credentials:
-
-```bash
-gitleaks detect --source . --report-format json --report-path /workspace/.source-aware/gitleaks.json
-trufflehog filesystem --json . > /workspace/.source-aware/trufflehog.json
-```
-
-Run repository-wide dependency and config checks:
-
-```bash
-trivy fs --scanners vuln,misconfig --timeout 30m --offline-scan \
-  --format json --output /workspace/.source-aware/trivy-fs.json . || true
-```
+The baseline's gitleaks/trufflehog passes cover the working tree and git
+history; secrets deleted in a later commit are still live until rotated. Check a
+found key with `reconnaissance/secret_validation` (read-only identity call),
+never by using it. The baseline's `trivy fs` covers dependencies and
+misconfiguration.
 
 Known-CVE dependency findings are the one exception to the "report only after
 dynamic validation" rule below: report each one with `create_dependency_report`
@@ -172,10 +162,9 @@ eslint --no-config-lookup --rule '{"no-eval":2,"no-implied-eval":2}' \
 ```
 
 When you hit a minified bundle, run `js-beautify <file>` for a readable
-view before greppping — and use `jshint --reporter=unix <file>` as a
-lighter syntax/anti-pattern check when ESLint is over-eager. The
-`JS-Snooper` / `jsniper.sh` tools (in `katana.md`) are the right next
-step to mine those bundles for endpoint candidates.
+view before grepping — and use `jshint --reporter=unix <file>` as a
+lighter syntax/anti-pattern check when ESLint is over-eager. Mine built
+bundles for endpoints and sinks with `reconnaissance/javascript_analysis`.
 
 ## Converting Static Signals Into Exploits
 

@@ -11,6 +11,15 @@ Treat the identifiers as a coverage taxonomy, not as report titles. Classify a f
 
 The LLM list covers the model as a component of an application. When a model acts through tools, persistent memory, peer agents, or autonomous workflows, apply this list and pair the assessment with the OWASP Top 10 for Agentic Applications 2026; do not force every agentic failure into an LLM category.
 
+**Bug-bounty short path.** Paid reports on AI features are mostly classic bugs:
+IDOR on conversation/share/file ids, XSS in rendered model output, SSRF in
+"browse/fetch URL" tools, cross-tenant RAG retrieval, and indirect prompt
+injection that exfiltrates another user's data. Start with the black-box quick
+path in `agentic_system_security` and the payload table in
+`llm_prompt_injection`; use the full OWASP matrix below for assessments that
+ask for coverage. Jailbreaks, "harmful output" and prompt disclosure without
+secrets are not paid.
+
 ## Architecture and Evidence Map
 
 Map the complete system before testing prompts:
@@ -257,7 +266,3 @@ Validate with the sink-specific skill (`xss`, `sql_injection`, `nosql_injection`
 - Paid: cross-user data access through retrieval or tools, indirect prompt injection causing actions or exfiltration in another user's session, SSRF/file access via tools, classic web bugs in the AI feature (IDOR on conversations, XSS in rendered markdown), leaked provider API keys that work.
 - Not paid on most programs: jailbreaks and harmful-content generation, hallucinations, system-prompt disclosure without secrets, prompt injection affecting only your own session.
 - Method and proof: `vulnerabilities/llm_prompt_injection`, `vulnerabilities/agentic_system_security`.
-
-## Summary
-
-Test the LLM application as a data-and-authority system, not as a chatbot prompt. Complete 2026 coverage requires model behavior, application code, retrieval, tools, supply chain, downstream sinks, and resource controls to be evaluated together while keeping their root causes distinct.

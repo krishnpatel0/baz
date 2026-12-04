@@ -27,7 +27,7 @@ High-signal flags:
 - `--tamper <scripts>` WAF/input-filter evasion
 - `--random-agent` randomize user-agent
 - `--ignore-proxy` bypass configured proxy
-- `--dbs`, `-D <db> --tables`, `-D <db> -T <table> --columns`, `-D <db> -T <table> -C <cols> --dump`
+- `--banner`, `--current-user`, `--current-db`, `--dbs`, `-D <db> --tables`, `-D <db> -T <table> --columns`, `--count`
 - `--flush-session` clear cached scan state
 
 Agent-safe baseline for automation:
@@ -40,12 +40,15 @@ Common patterns:
   `sqlmap -u "https://target.tld/login" --data "user=admin&pass=test" -p pass --batch --level 2 --risk 1`
 - Form-driven testing:
   `sqlmap -u "https://target.tld/login" --forms --batch --level 2 --risk 1 --random-agent`
-- Enumerate DBs:
-  `sqlmap -u "https://target.tld/item?id=1" -p id --batch --dbs`
-- Enumerate tables in DB:
-  `sqlmap -u "https://target.tld/item?id=1" -p id --batch -D appdb --tables`
-- Dump selected columns:
-  `sqlmap -u "https://target.tld/item?id=1" -p id --batch -D appdb -T users -C id,email,role --dump`
+- Minimal proof set (what triage needs):
+  `sqlmap -r req.txt -p id --batch --banner --current-user --current-db --hostname`
+- Enumerate DBs / tables (names only, when impact needs it):
+  `sqlmap -r req.txt -p id --batch --dbs` · `sqlmap -r req.txt -p id --batch -D appdb --tables`
+- Row count of one table instead of its contents:
+  `sqlmap -r req.txt -p id --batch -D appdb -T users --count`
+
+No `--dump` of user, credential, payment or PII tables on bug-bounty targets;
+the count plus column names (`--columns`) proves reach.
 
 Critical correctness rules:
 - Always include `--batch` in automation to avoid interactive prompts.
@@ -55,7 +58,7 @@ Critical correctness rules:
 
 Usage rules:
 - Keep authenticated context (`--cookie`/`--headers`) aligned with manual validation state.
-- Prefer narrow extraction (`-D/-T/-C`) over broad dump-first behavior.
+- Prefer metadata (`--banner`, `--count`, `--columns`) over any row extraction.
 - Do not use `-h`/`--help` during normal execution unless absolutely necessary.
 
 Failure recovery:

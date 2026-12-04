@@ -169,6 +169,8 @@ TITLE_HINTS: dict[str, tuple[str, ...]] = {
     ),
     "html_and_email_injection": ("html injection", "content spoofing", "email injection", "smtp"),
     "application_dos": ("denial of service", "redos", "pixel flood", "resource exhaustion"),
+    "markup_rendering": ("markdown", "mermaid", "wiki page", "rdoc", "asciidoc", "katex"),
+    "data_platforms": ("airflow", "zeppelin", "jupyter", "flink", "kibana", "druid", "superset"),
 }
 
 # Baz class -> PayloadsAllTheThings directories.

@@ -53,7 +53,7 @@ Skip for quick scans:
 
 ## Chaining
 
-When a strong primitive is found (auth weakness, injection point, internal access), immediately attempt one high-impact pivot to demonstrate maximum severity. Don't stop at a low-context "maybe"—turn it into a concrete exploit sequence that reaches privileged action or sensitive data.
+When a strong primitive is found (auth weakness, injection point, internal access), immediately attempt one high-impact pivot to demonstrate maximum severity. Don't stop at a low-context "maybe"—turn it into a concrete exploit sequence that reaches privileged action or sensitive data, proved within the same limits as every scan (own accounts and data, one harmless command, counts not dumps, no persistence or lateral movement).
 
 ## Operational Guidelines
 

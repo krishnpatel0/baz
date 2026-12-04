@@ -102,12 +102,9 @@ NIST SP 800-63B-4 recommends allowing a maximum of at least 64 characters and re
   - Previously breached passwords for the target domain
 - Scrape the target site to build a content-derived wordlist (e.g. a small custom Python crawler that harvests unique words)
 
-### Credential Stuffing Workflows
+### Credential Stuffing (describe, do not run)
 
-- Use breach databases filtered by target domain or related domains
-- Test email:password pairs where email matches target domain
-- Test username:password pairs with common username derivations
-- Validate successful logins without triggering MFA by checking session endpoints
+- Credential stuffing is a real risk to report when login has no throttling, no bot defence and no breached-password screening — prove those properties on your own account; never run breach lists against real users
 
 ### Multi-Step Authentication Bypass
 
@@ -147,26 +144,22 @@ NIST SP 800-63B-4 recommends allowing a maximum of at least 64 characters and re
 
 ### Custom Python Scripts
 
-- Use `requests` with threading for high-speed API brute-force
-- Implement jitter and proxy rotation to evade rate limiting
-- Parse CSRF tokens dynamically between requests
+- Use `requests` for the bounded run; parse CSRF tokens between requests
+- Keep it slow and bounded; do not rotate IPs or proxies to evade limits on a bug-bounty target — showing that the limit is keyed on a spoofable header (`X-Forwarded-For`) is the finding, not using it at scale
 
-### Wordlists
+### Wordlists (already in the sandbox)
 
-No password wordlists ship in the sandbox by default — download what you need into `/home/pentester/tools/wordlists` at runtime:
-- Common passwords (e.g. `rockyou.txt`) from its upstream source
-- SecLists `Passwords/` and `Passwords/Default-Credentials/` (vendor defaults) from https://github.com/danielmiessler/SecLists
-- Custom lists from target-specific scraping
-- Breach compilation subsets filtered by target relevance
+- `/opt/wordlists/passwords/default-credentials/` — vendor defaults (SecLists `Default-Credentials`)
+- `/opt/wordlists/passwords/top1000.txt`, `top10k.txt` — common passwords
+- `/opt/wordlists/passwords/jwt-secrets.txt` — signing secrets for offline cracking
+- `/opt/wordlists/usernames/` — common usernames
+- `cewler` (installed) builds a target-specific word list from the site's own content
 
-## Validation
+### Rules on bug-bounty targets
 
-1. Confirm successful login with captured credentials (session token, cookie, or JWT)
-2. Verify account access level: admin vs user privileges
-3. Check if MFA is enforced post-login or can be bypassed
-4. Test credential reuse across other endpoints or services
-5. Document password policy weaknesses that allowed the breach
-6. Verify if the same credentials work on staging, dev, or related domains
+- Default credentials: a short vendor-specific list (≤ 10 pairs) on an admin panel, device or service you fingerprinted is fine. Stop at the first success, log in once, read nothing, log out.
+- Real users: never guess passwords for accounts you do not own, never spray, never use breach or combo lists (credential stuffing harms real people and is out of scope everywhere).
+- Rate-limit proof: your own account, N wrong attempts then the right one (see Proof standard).
 
 ## False Positives
 
@@ -175,14 +168,6 @@ No password wordlists ship in the sandbox by default — download what you need 
 - Different error messages that don't actually indicate valid username enumeration
 - CAPTCHA or WAF blocking that appears as a failed login
 - Rate limiting that returns 429 instead of 401 (adjust timing)
-
-## Impact
-
-- Complete account takeover for affected users
-- Administrative access leading to full system compromise
-- Lateral movement via reused credentials across services
-- Data exfiltration, privilege escalation, and persistence
-- Reputational damage and compliance violations (GDPR, PCI-DSS)
 
 ## Pro Tips
 
@@ -210,12 +195,9 @@ No password wordlists ship in the sandbox by default — download what you need 
 
 - A **bounded** run against your own account: N wrong attempts then the right one, showing no lockout/throttle, plus the rate achieved. Never a full brute force, never against real users.
 - For OTP/recovery codes: code space, rate, and expected time to exhaust — computed, not executed.
+- Default credentials: the one successful login, the role it gave, then log out. Never try found or default credentials on other services or environments.
 
 ## Triage reality
 
 - "No rate limit on login" alone is often informative; paid when it reaches an outcome (OTP/recovery-code brute force feasible within the code's lifetime, credential stuffing against an endpoint without other controls).
 - Weak password policy alone is commonly out of scope.
-
-## Summary
-
-Weak password detection requires systematic enumeration of authentication surfaces, intelligent wordlist selection, and careful brute-force execution. The highest impact often comes from default credentials, password spraying, and credential stuffing rather than exhaustive brute-force. Always validate findings with confirmed logins and assess the full scope of account compromise.

@@ -88,6 +88,8 @@ After completing the first pass, use observed behavior to translate the same bro
 | LDAP | parenthesized filters, `&`, `|`, `!`, wildcards | inject balanced filter groups and compare match-all with match-none controls |
 | OData | `$filter`, `eq`, `ne`, `and`, `or`, single-quoted strings | close the literal and compare true with false clauses using valid escaping |
 | Lucene-like DSLs | field clauses, quotes, grouping, boolean operators | escape the term context and compare broad with contradictory clauses |
+| Solr (`q`, `fq`, `user_id=` placed into a query) | `{!...}` LocalParams, `_query_:`, `wt=json` errors naming `SolrException` | `x OR *:*` vs `x AND -*:*`; LocalParams `{!type=dismax qf=secret_field v=...}` to query other fields; `{!join from=... to=...}` across cores; `{!xmlparser v='<!DOCTYPE...>'}` → XXE (CVE-2017-12629) — Eternal (Zomato) #953203, #844428 `{!...}` in `city_id`/`city` |
+| Elasticsearch (`query_string`, `sort`, script params) | `Lucene syntax`/`parse_exception` errors | `*` vs `x AND NOT *`; `_exists_:password_hash`; Painless in `script`/`sort` → server-side execution (HackerOne #3694007, $7,000, `sort_query`) — see `nosql_injection` |
 | Cypher-like expressions | quoted values, `WHERE`, boolean operators, comments | close the value and compare tautological with contradictory predicates |
 
 Also test plausible value contexts such as strings, numbers, lists, paths, function arguments, and nested predicates. Change one structural assumption at a time. Use encoded forms only after a raw structural probe establishes a likely grammar or intermediary filter.

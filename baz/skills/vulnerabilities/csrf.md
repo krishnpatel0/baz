@@ -106,6 +106,9 @@ Cross-site request forgery abuses ambient authority (cookies, HTTP auth) across 
 
 - Lax-by-default cookies are sent on top-level cross-site GET but not POST
 - Exploit GET state changes and GET-based confirmation steps
+- **Lax+POST window (Chrome):** a cookie set *without* a `SameSite` attribute is still sent on top-level cross-site POST for 2 minutes after it was set. If any GET re-issues the session cookie (SSO round trip, `/login?next=`, token refresh), open it in a popup first, then auto-submit the POST form
+- **SameSite is per site, not per origin:** `a.target.com` and `b.target.com` are same-site. XSS, an HTML injection or a subdomain takeover on *any* sibling subdomain (`subdomain_takeover`) sends `SameSite=Strict` cookies too — the token is then the only defence
+- Firefox and Safari have not enabled Lax-by-default: a cookie with no `SameSite` attribute is sent on cross-site POST there. Note which browsers the PoC works in
 - Legacy or nonstandard clients may ignore SameSite; validate across browsers/devices
 
 ### Origin/Referer Obfuscation
@@ -166,25 +169,11 @@ Cross-site request forgery abuses ambient authority (cookies, HTTP auth) across 
 7. **Trace downstream use** - Exercise every security-relevant consumer of forged state across plausible methods
 8. **Cross-browser validation** - Behavior differs by SameSite and navigation context
 
-## Validation
-
-1. Demonstrate a cross-origin page that triggers a state change without user interaction beyond visiting
-2. Show that removing the anti-CSRF control (token/header) is accepted, or that Origin/Referer are not verified
-3. Prove behavior across at least two browsers or contexts (top-level nav vs XHR/fetch)
-4. Provide before/after state evidence for the same account
-5. If defenses exist, show the exact condition under which they are bypassed (content-type, method override, null Origin)
-
 ## False Positives
 
 - Token verification present and required; Origin/Referer enforced consistently
 - No cookies sent on cross-site requests (SameSite=Strict, no HTTP auth) and no state change via simple requests
 - Only idempotent, non-sensitive operations affected
-
-## Impact
-
-- Account state changes (email/password/MFA), session hijacking via login CSRF
-- Financial operations, administrative actions
-- Durable authorization changes (role/permission flips, key rotations) and data loss
 
 ## Pro Tips
 
@@ -231,8 +220,22 @@ cross-site POST, `SameSite=None; Secure` allows it. Lax still allows top-level
 </form><script>document.forms[0].submit()</script>
 ```
 
-Test the PoC in the browser tool, logged in as your victim account, from a
-different origin (your listener host).
+```html
+<!-- Referer must contain the target host: put it in the query, send the full URL -->
+<meta name="referrer" content="unsafe-url">
+<script>history.pushState("", "", "/?target.com"); document.forms[0].submit()</script>
+
+<!-- GraphQL mutation as a top-level GET (works under SameSite=Lax) -->
+<script>location = "https://target.com/graphql?query=" +
+  encodeURIComponent('mutation{updateEmail(email:"attacker@evil.tld"){ok}}')</script>
+```
+
+Run it from an origin that is cross-site to the target: save it under
+`/workspace/pocs/`, serve with `python3 -m http.server 8088 -d /workspace/pocs`,
+and open `http://127.0.0.1:8088/poc.html` in the browser tool while logged in as
+your victim account. Then reload the victim's settings page and capture the
+changed state. (`127.0.0.1` is a different site from `target.com`, so SameSite
+applies exactly as it would for a real attacker page.)
 
 ## Real-world patterns
 
@@ -258,12 +261,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Hosted PoC page + browser-tool run as the victim (second account): the state change visible in the victim's account afterwards.
 - Cookie attributes (`SameSite`) and the absent/ignored token shown in the captured request.
+- If a defense exists, name the exact condition that beats it (content type, method override, null/absent Origin, Lax+POST window, sibling subdomain) and the browsers the PoC works in.
 
 ## Triage reality
 
 - Rejected: logout CSRF, CSRF on non-sensitive actions (newsletter, language), forms already protected by `SameSite=Lax/Strict` cookies with no GET path, login CSRF without a chain.
 - Paid: email/password/2FA change, payment/payout settings, OAuth linking, admin actions, data deletion.
-
-## Summary
-
-CSRF is eliminated only when state changes require a secret the attacker cannot supply and the server verifies the caller's origin. Tokens and Origin checks must hold across methods, content-types, and transports.

@@ -46,6 +46,9 @@ Notable source-aware skills:
 - `semantic_confusion` (vulnerabilities): cross-boundary parser, normalization, and representation mismatch analysis
 - `agentic_system_security` (vulnerabilities): effective-authority and MCP/tool ecosystem security testing
 - `browser_security` (vulnerabilities): browsing-context, postMessage, XS-Leaks, service-worker, and cross-origin state-machine testing
+- `client_side_path_traversal` (vulnerabilities): user input in a SPA's own API fetch paths, redirected to another endpoint for one-click CSRF (CSPT2CSRF) and XSS that CSRF tokens do not stop
+- `markup_rendering` (vulnerabilities): Markdown, wiki, Mermaid and math renderers — filter-chain XSS, file read and code execution through renderer features
+- `data_platforms` (technologies): Airflow, Zeppelin, Jupyter, Flink, Superset, Metabase, Kibana and other data/ML consoles — exposure, JDBC connection attacks, per-object authorization
 - `azure` (cloud): Azure and Microsoft Entra privilege, PIM, workload identity, and cross-plane escalation analysis
 - `infrastructure_lifecycle` (reconnaissance): abandoned or mutable external dependencies such as update endpoints, MX, storage, and control domains
 - `argument_injection` (vulnerabilities): shell-free CLI option smuggling, secondary argument-file parsing, and platform-specific argv transformation boundaries

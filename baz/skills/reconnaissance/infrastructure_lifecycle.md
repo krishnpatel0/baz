@@ -220,7 +220,3 @@ Include:
 - Inventory domain/MX/provider/package dependencies in decommission workflows and continuous monitoring.
 - Revoke old credentials/tokens, rotate trust, and provide a migration/kill-switch path for stranded clients.
 - Monitor DNS, CT, registrar, provider binding, package namespace, and live outbound traffic for ownership drift.
-
-## Summary
-
-External names are long-lived security dependencies. Track every consumer to its current controller, prove that deployed software still trusts the endpoint, analyze the authenticity checks and processing privilege, and manage ownership for as long as any supported or abandoned client can call home.

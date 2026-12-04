@@ -1,3 +1,8 @@
+---
+name: subdomain_takeover_verification
+description: Verifying that a dangling DNS record is really claimable — per-provider fingerprints and claim conditions, false positives, and proof without taking over anything
+---
+
 # Subdomain Takeover — Verification
 
 > A dangling DNS record pointing at a claimable service is a takeover. The skill
@@ -46,6 +51,12 @@ serves it for the original hostname.
 **The fingerprint is the response body**, not the status code. Many of these
 return 404 for both claimed and unclaimed states.
 
+The "Claimable?" column ages fast: Heroku, Vercel, Netlify, Fastly and others
+have added TXT or ownership verification for custom domains at various points.
+Before rating, check the provider's current state with `web_search`
+("can-i-take-over-xyz <provider>" and the provider's custom-domain docs) and
+say which source you relied on.
+
 ## The verification procedure — in order
 
 1. **Enumerate** — collect every subdomain (crt.sh, `subfinder`, amass, the dork
@@ -54,13 +65,20 @@ return 404 for both claimed and unclaimed states.
 3. **Fingerprint** — fetch `http://sub.example.com/` (both schemes); match the
    body against the table.
 4. **Verify claimability** — the step everyone skips:
-   - S3: `aws s3 ls s3://that-bucket` unauthenticated, or attempt a harmless
-     object PUT in a *test* bucket with the same name pattern — if creation
-     succeeds, the original name is claimable.
-   - GitHub Pages: create a repo, add a `CNAME` file with the hostname; if Pages
-     accepts and serves it, takeover is proven.
-   - Azure: attempt to bind the custom domain in a test account; a reservation
-     error means it is protected.
+   - S3: bucket names are global. `curl -s https://<bucket>.s3.amazonaws.com/`
+     returning `<Code>NoSuchBucket</Code>` with `<BucketName>` equal to the
+     CNAME's bucket means nobody owns that name right now; the bucket name must
+     equal the hostname for website-style CNAMEs (`sub.example.com.s3-website-<region>.amazonaws.com`).
+   - Azure: `dig` the CNAME target itself (`<name>.azurewebsites.net`,
+     `<name>.cloudapp.net`, `<name>.trafficmanager.net`) — NXDOMAIN on the
+     provider name means the resource name is free.
+   - GitHub Pages: the 404 page alone is not enough; claiming means a repo with a
+     `CNAME` file and the org not having verified the domain.
+   - **Claiming needs an account at the provider.** The sandbox has none (no AWS
+     CLI or keys, no GitHub login for this). Do not create provider accounts.
+     Either ask the operator to claim (`wait_for_user` with the exact resource
+     name and region), or report "dangling and unclaimed, not claimed" with the
+     evidence above and the provider's current claim rules.
 5. **Serve proof content** — a `BAZ-<token>` marker page, nothing more.
 6. **Capture** — screenshot of the served marker at the victim hostname, DNS
    records, and the claim step.
@@ -99,7 +117,7 @@ provider changes.
 | Claim | Evidence |
 |---|---|
 | dangling record | `dig` output showing the CNAME + provider 404 |
-| claimable | the provider accepting your claim of that exact resource |
+| claimable | the provider accepting a claim of that exact resource, or (unclaimed) the provider-side evidence that the name is free plus its current claim rules |
 | served | screenshot of `BAZ-<token>` served at `sub.example.com` |
 | scope | hostname was in the program's scope, or apex was |
 

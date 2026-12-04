@@ -48,8 +48,10 @@ Keep one untouched valid response as control. Change one thing per test.
 
 Tools: SAML Raider (Burp) generates XSW variants and re-signs. In the sandbox,
 decode and edit with Python (`base64`, `zlib`, `lxml` are available) and, for
-re-signing with your own test key, `pip install signxml` and generate a
-self-signed cert with `openssl req -x509 -newkey rsa:2048 -nodes`.
+re-signing with your own test key, `signxml` (already in `/app/.venv/bin/python`)
+with a self-signed cert from `openssl req -x509 -newkey rsa:2048 -nodes`. A
+response re-signed with your key being accepted means the SP trusts any
+certificate embedded in `KeyInfo` — the bug to test first after XSW.
 Payload variants: `search_payload_reference(query="xml signature wrapping", topic="saml")`.
 
 ## Real-world patterns

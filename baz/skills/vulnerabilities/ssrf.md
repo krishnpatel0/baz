@@ -148,13 +148,6 @@ Server-Side Request Forgery enables the server to reach networks and services th
 7. **Header/method control** - Can you influence request headers or HTTP method?
 8. **High-value targets** - Metadata, kubelet, Redis, FastCGI, Docker, Vault, internal admin panels
 
-## Validation
-
-1. Prove an outbound server-initiated request occurred (OAST interaction or internal-only response differences)
-2. Show access to non-public resources (metadata, internal admin, service ports) from the vulnerable service
-3. Where possible, demonstrate minimal-impact credential access (short-lived token) or a harmless internal data read
-4. Confirm reproducibility and document request parameters that control scheme/host/headers/method and redirect behavior
-
 ## False Positives
 
 - Client-side fetches only (no server request)
@@ -162,13 +155,6 @@ Server-Side Request Forgery enables the server to reach networks and services th
 - SSRF simulators/mocks returning canned responses without real egress
 - Blocked egress confirmed by uniform errors across all targets and protocols
 - OAST callbacks where the source IP matches the tester's machine, not the server — the browser or a client-side fetch made the request, not the backend
-
-## Impact
-
-- Cloud credential disclosure with subsequent control-plane/API access
-- Access to internal control panels and data stores not exposed publicly
-- Lateral movement into Kubernetes, service meshes, and CI/CD
-- RCE via protocol abuse (FCGI, Redis), Docker daemon access, or scriptable admin interfaces
 
 ## Pro Tips
 
@@ -230,12 +216,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - Internal reach: the internal response (or a clear differential) next to a closed-port baseline.
 - Metadata: show the IAM role / service-account **name** only; never fetch or use credentials (`exploitation/post_exploitation`).
 - `evidence_steps`: the triggering request with `expect` on the internal marker.
+- Say which parts you control (scheme, host, port, path, headers, method) and whether redirects are followed — that decides what is reachable.
 
 ## Triage reality
 
 - Low/none: DNS-only pingback from a link-preview bot or email scanner (check the source ASN), SSRF to arbitrary *external* hosts with no internal reach, open "fetch any URL" features documented as such.
 - High/critical: internal service response, cloud metadata role, internal admin panels, chaining to RCE (Redis/gopher, Docker API, kubelet).
-
-## Summary
-
-Any feature that fetches remote content on behalf of a user is a potential tunnel to internal networks and control planes. Bind scheme/host/port/headers explicitly or expect an attacker to route through them.

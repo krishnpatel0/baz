@@ -11,6 +11,18 @@ account they control where the program expected a trusted one.
 
 ## Tooling
 
+Neither `solana` nor `anchor` is in the sandbox. Read-only work needs only the
+JSON-RPC API:
+
+```bash
+RPC=https://api.mainnet-beta.solana.com
+curl -s $RPC -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getAccountInfo","params":["<ACCOUNT>",{"encoding":"base64"}]}'
+curl -s $RPC -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getProgramAccounts","params":["<PROGRAM_ID>",{"encoding":"base64","dataSlice":{"offset":0,"length":0}}]}' | jq '.result | length'
+```
+
+For local PoCs install the official toolchain (this runs vendor install scripts;
+do it only for a program you are actively testing):
+
 ```bash
 sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"      # solana CLI
 cargo install --git https://github.com/coral-xyz/anchor avm --locked && avm install latest && avm use latest

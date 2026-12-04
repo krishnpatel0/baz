@@ -26,7 +26,7 @@ Security testing for Django web applications and Django REST Framework (DRF) API
 
 ## High-Value Targets
 
-- `/admin/` — brute force, credential stuffing, IDOR on admin objects
+- `/admin/` — reachable on a public host, staff-only `ModelAdmin` actions and exports, IDOR on admin object ids (never guess passwords on it)
 - API endpoints with mixed permission classes across ViewSets
 - File upload (`FileField`, `ImageField`), import/export (django-import-export)
 - Search/filter endpoints using `filter()`, `Q` objects, or raw SQL
@@ -172,13 +172,13 @@ Jinja2 backend without autoescape: `{{7*7}}`, RCE gadgets if sandbox misconfigur
 6. **Channel parity** — Same authorization on WebSocket actions as REST equivalents
 7. **Settings review (white-box)** — DEBUG, ALLOWED_HOSTS, SECRET_KEY, session/cookie flags
 
-## Validation
+## Proof standard
 
-1. Side-by-side requests proving unauthorized access (IDOR, privilege escalation)
-2. CSRF PoC executing state change with victim session (for session-authenticated endpoints)
-3. SQLi/template injection with deterministic oracle (error, timing, or `7*7` equivalent)
-4. Document view/serializer/permission class where enforcement failed
-5. Show admin or staff capability gained from regular user context if applicable
+1. Side-by-side requests from your two accounts proving unauthorized access (IDOR, privilege escalation), with a re-read for writes
+2. CSRF: hosted PoC run in the browser tool as your victim account (`csrf`)
+3. SQLi/template injection with a deterministic oracle (boolean pair, timing, `7*7` equivalent), then metadata only
+4. Name the view/serializer/permission class where enforcement failed (from the DRF browsable API, schema or source)
+5. `SECRET_KEY` leaks: forge a session for your own second account only, show `/api/me` as that account
 
 ## False Positives
 
@@ -187,13 +187,6 @@ Jinja2 backend without autoescape: `{{7*7}}`, RCE gadgets if sandbox misconfigur
 - DEBUG=False and generic error pages with no settings leakage confirmed
 - Mark_safe used only on server-generated trusted content
 - CSRF correctly enforced on all session-authenticated unsafe methods
-
-## Impact
-
-- Account takeover via session forgery or password reset poisoning
-- Horizontal/vertical privilege escalation through IDOR and mass assignment
-- Data breach via ORM/SQL injection or excessive serializer fields
-- Server compromise via SSTI, pickle in cache (if used), or SSRF to internal services
 
 ## Pro Tips
 
@@ -219,14 +212,10 @@ For the `SECRET_KEY` → signed-cookie forgery path noted under Session Issues, 
 `search_disclosed_reports(query="django <issue>")`:
 
 - MTN #2201370 — information disclosure through enabled Django debug mode.
-- Snapchat #128114 — Django admin panel reached with brute-forced credentials ($1,000).
+- Snapchat #128114 — Django admin panel reached with weak credentials ($1,000) — today most programs forbid guessing; report a reachable admin plus documented defaults only.
 - Django #3335709 — SQL injection in the ORM via an unvalidated `_connector` in Q objects; CVE-2024-53908 (#2882887) — `HasKey` SQLi on Oracle: check the Django version (`tech_detect` → `cve_queue`) when user input reaches ORM internals.
 
 ## Triage reality
 
 - Debug page with settings/SECRET_KEY → high (secret key enables session forgery and signed-value tampering); debug page without secrets → low.
 - `/admin/` reachable is not a finding; weak/default credentials on it are (never brute-force production — check program rules).
-
-## Summary
-
-Django's defaults help (CSRF middleware, template auto-escape) but DRF, raw SQL, custom permissions, and deployment settings introduce frequent gaps. Test every endpoint with role-separated principals and verify object-level enforcement on querysets, not just authentication presence.

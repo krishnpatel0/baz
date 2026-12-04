@@ -168,6 +168,21 @@ Microsoft recommends a user delegation SAS where supported because it is secured
 
 Validate each token against its signed permission/resource/time restrictions. Do not treat a redacted or expired SAS found in code as current unauthorized access.
 
+Black-box checks (no Azure CLI in the sandbox; plain HTTP):
+
+```bash
+A=<storageaccount>; C=<container>   # from <A>.blob.core.windows.net URLs in pages, bundles, mobile apps
+curl -s "https://$A.blob.core.windows.net/$C?restype=container&comp=list&maxresults=5"   # anonymous listing → <Blob><Name>
+curl -sI "https://$A.blob.core.windows.net/$C/<known-blob>"                               # anonymous read of one object
+# a SAS found in a page/bundle: read its scope without using it
+python3 -c "import sys,urllib.parse as u;print(dict(u.parse_qsl(u.urlsplit(sys.argv[1]).query)))" '<sas url>'
+#   sp = permissions (r/w/d/l/a/c), se = expiry, srt/ss = account SAS scope, sr = container/blob
+```
+
+A SAS with `sp` containing `w`, `d` or `l` on a container, or an account SAS
+(`ss`/`srt` present) with a far `se`, is the finding — prove read-only with one
+`comp=list` request; never write or delete with it.
+
 ## Key Vault, Secrets, and Certificates
 
 - Determine whether the vault uses Azure RBAC or legacy access policies. The active model is controlled by `enableRbacAuthorization`; RBAC mode invalidates access-policy evaluation for data-plane access.
@@ -262,7 +277,3 @@ Other documented modes include service-principal, browser, and managed-identity 
 - Paid: SAS tokens with write/list on containers holding customer data, storage accounts with anonymous container listing of sensitive blobs, managed-identity tokens reached via SSRF (stop at the token's identity — never redeem it), dangling `*.azurewebsites.net` / `*.cloudapp.net` / Traffic Manager records (`subdomain_takeover`), Entra app registrations with leaked client secrets that work (`reconnaissance/secret_validation`).
 - Not a finding: publicly readable blobs that are meant to be public (images, downloads), tenant ID disclosure, user enumeration on login.microsoftonline.com.
 - Search `search_disclosed_reports(query="azure blob")` and `query="sas token"` for current patterns — public Azure reports are fewer than AWS ones.
-
-## Summary
-
-Azure security is an identity-and-scope graph across Entra and ARM. Test directory roles, Azure RBAC, PIM, Conditional Access, service principals, managed identities, delegated storage access, workload control, and service data planes as one system while preserving the distinction between each control plane.

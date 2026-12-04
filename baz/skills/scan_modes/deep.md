@@ -69,7 +69,7 @@ Test every input vector with every applicable technique.
 - Large payloads and buffer-related issues
 
 **Authentication & Session**
-- Exhaustive brute force protection testing
+- Brute-force and rate-limit protection on every auth endpoint (login, OTP, reset, API keys) — bounded runs on your own accounts (`rate_limit_bypass`, `mfa_bypass`)
 - Session fixation, hijacking, prediction
 - JWT/token manipulation
 - OAuth flow abuse scenarios
@@ -119,7 +119,7 @@ Individual bugs are starting points. Chain them for maximum impact:
 
 **Chaining Principles**
 - Treat every finding as a pivot point: ask "what does this unlock next?"
-- Continue until reaching maximum privilege / maximum data exposure / maximum control
+- Continue until the chain *demonstrates* maximum impact — within the proof limits: your own accounts and data, one harmless command for RCE, role names not credentials, counts not dumps; no persistence, privilege escalation on hosts, or lateral movement unless the program allows it (`exploitation/post_exploitation`)
 - Prefer end-to-end exploit paths over isolated bugs: initial foothold → pivot → privilege gain → sensitive action/data
 - Validate chains by executing the full sequence (proxy + browser for workflows, python for automation)
 - When a pivot is found, spawn focused agents to continue the chain in the next component

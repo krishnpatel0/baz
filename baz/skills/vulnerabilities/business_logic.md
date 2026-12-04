@@ -140,12 +140,6 @@ Business logic flaws exploit intended functionality to violate domain invariants
 4. **Introduce variance** - Time, concurrency, channel (mobile/web/API/GraphQL), content-types
 5. **Validate persistence boundaries** - All services, queues, and jobs re-enforce invariants
 
-## Validation
-
-1. Show an invariant violation (e.g., two refunds for one charge, negative inventory, exceeding quotas)
-2. Provide side-by-side evidence for intended vs abused flows with the same principal
-3. Demonstrate durability: the undesired state persists and is observable in authoritative sources (ledger, emails, admin views)
-4. Quantify impact per action and at scale (unit loss × feasible repetitions)
 
 ## False Positives
 
@@ -153,12 +147,6 @@ Business logic flaws exploit intended functionality to violate domain invariants
 - Visual-only inconsistencies with no durable or exploitable state change
 - Admin-only operations with proper audit and approvals
 
-## Impact
-
-- Direct financial loss (fraud, arbitrage, over-refunds, unpaid consumption)
-- Regulatory/contractual violations (billing accuracy, consumer protection)
-- Denial of inventory/services to legitimate users through resource exhaustion
-- Privilege retention or unauthorized access to premium features
 
 ## Pro Tips
 
@@ -190,6 +178,16 @@ step 2"), then break each one.
 | Limits enforced server-side | exceed trial/seat/storage/API limits by direct API calls or by downgrading after using premium | premium features without paying |
 | Ownership survives changes | remove a member then reuse their invite/API key/session | access persists |
 | Feature flags are server-side | call APIs behind disabled UI features | feature works |
+| Only the provider marks an order paid | open the provider's return URL yourself (`/checkout/success?order=<id>&status=paid`, `/payment/callback?session_id=<other order's>`) without paying | order marked paid |
+| Webhooks are authenticated | POST a provider-shaped event to the app's webhook (`/webhooks/stripe`, `/paypal/ipn`, `/api/payments/notify`) with your unpaid order id and no or a wrong signature | order marked paid — the app skipped `Stripe-Signature`/IPN verification |
+| The paid amount matches the order | pay a cheap order, reuse its `payment_intent`/`session_id`/`token` to confirm an expensive one | expensive order fulfilled |
+| Amount sent to the provider is server-built | HPP or delimiter injection in fields forwarded to the provider (`amount=1&amount=100`, `email=a@b.c&amount=1`, `;` or `&` inside a name field) | provider charges a different amount or currency than the order |
+| Downgrade removes access | buy premium, create premium objects, downgrade/cancel, keep using them or create more by API | entitlement persists |
+
+Find the provider first (checkout JS: `js.stripe.com`, `paypal.com/sdk`,
+`checkout.razorpay.com`, `adyen`), then read its callback/webhook flow: the bug
+is almost always the app trusting a value the provider was supposed to
+confirm.
 
 ## Real-world patterns
 
@@ -217,12 +215,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - Before/after state from the product's own UI or API (balance, order total, plan, invoice) on accounts you own.
 - For money: a real transaction only if the program allows test purchases; otherwise stop at the server's accepted quote/invoice and say so.
 - Undo what you can (cancel orders, refund) and record it.
+- Name the invariant broken, show intended vs abused flow side by side, and quantify: loss per action × how often it can be repeated.
 
 ## Triage reality
 
 - Rejected: client-side-only effects (UI shows a discount the server recomputes), abuse that needs many real accounts or real payment fraud, "could" scenarios without the server accepting them.
 - Paid: server-confirmed financial impact, entitlement bypass, workflow skips on security-relevant steps (verification, approval, payment).
-
-## Summary
-
-Business logic security is the enforcement of domain invariants under adversarial sequencing, timing, and inputs. If any step trusts the client or prior steps, expect abuse.

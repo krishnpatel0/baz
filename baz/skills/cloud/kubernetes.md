@@ -55,7 +55,7 @@ kubectl get clusterrolebindings -o json | jq '.items[] | select(.subjects[]?.nam
 
 - API server with `--anonymous-auth=true` and permissive RBAC for anonymous users
 - Kubelet read-only port 10255 serving `/pods`, `/spec`, `/stats`
-- etcd without client certificate authentication: `etcdctl get / --prefix --keys-only`
+- etcd without client certificate authentication: key names only via `curl -s http://<ip>:2379/v3/kv/range -d '{"key":"AA==","range_end":"AA==","keys_only":true,"limit":5}'` (no `etcdctl` in the sandbox)
 - Kubernetes Dashboard with skip-login or default token
 - Metrics endpoints (`/metrics`, `/debug/pprof`) leaking internal state
 
@@ -201,15 +201,6 @@ kubectl get pods -o json | jq '.items[].spec.containers[].image' | grep ':latest
 - Service account tokens mounted but unused, with admission controllers preventing their abuse
 - Images using `:latest` tag but pulled from a private registry with immutable tags enabled
 
-## Impact
-
-- Full cluster compromise from a single misconfigured RBAC binding or service account
-- Lateral movement across namespaces and workloads via pod-to-pod communication
-- Cloud account compromise via metadata endpoint access from pods (AWS keys, GCP tokens, Azure MSI)
-- Supply chain attacks via compromised base images or Helm chart hooks
-- Data exfiltration from secrets, ConfigMaps, and persistent volumes
-- Denial of service through resource exhaustion in clusters without resource quotas
-
 ## Pro Tips
 
 1. Start with `kubectl auth can-i --list` to understand your blast radius before probing anything
@@ -235,7 +226,3 @@ kubectl get pods -o json | jq '.items[].spec.containers[].image' | grep ':latest
 
 - From a web bug: SA token readable or kubelet/API reachable from an SSRF/RCE → high/critical, proven with `kubectl auth can-i --list` (read-only).
 - Anonymous read on `/version` or `/healthz` alone is informative; anonymous `pods`/`secrets` listing is critical.
-
-## Summary
-
-Kubernetes security failures typically chain: a single misconfigured role binding or missing network policy enables lateral movement, which leads to secret extraction, which leads to cloud credential access. Test the chain, not just individual findings. Start from the auth context you have, enumerate what it can reach, and escalate methodically.

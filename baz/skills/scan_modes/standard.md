@@ -53,7 +53,7 @@ Test each attack surface methodically. Spawn focused subagents for different are
 - Redirect and URL parameter handling
 
 **Authentication & Session**
-- Brute force protection
+- Brute-force protection (bounded run on your own account)
 - Session token entropy and handling
 - Password reset flow analysis
 - Logout session invalidation
@@ -88,7 +88,7 @@ Test each attack surface methodically. Spawn focused subagents for different are
 
 ## Chaining
 
-Always ask: "If I can do X, what does that enable next?" Keep pivoting until reaching maximum privilege or data exposure.
+Always ask: "If I can do X, what does that enable next?" Keep pivoting until the chain demonstrates maximum privilege or data exposure — shown with your own accounts and data, one harmless command, counts instead of dumps; no persistence, host privilege escalation or lateral movement unless the program allows it (`exploitation/post_exploitation`).
 
 Prefer complete end-to-end paths (entry point → pivot → privileged action/data) over isolated findings. Use the application as a real user would—exploit must survive actual workflow and state transitions.
 

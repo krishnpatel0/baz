@@ -45,7 +45,7 @@ Draw the context graph. Security checks on `event.origin`, `event.source`, or a 
 
 ### Client-Side Path Traversal
 
-Trace the complete source-to-request pipeline:
+Full payloads, grep commands and the CSPT2CSRF/XSS chains: `client_side_path_traversal`. Trace the complete source-to-request pipeline:
 
 ```text
 browser URL -> router parser -> route/query/hash accessor -> app interpolation -> fetch/XHR -> final normalized URL
@@ -206,7 +206,3 @@ Also inspect DevTools network initiators, service workers, storage, CSP violatio
 ## Triage reality
 
 - postMessage handlers without origin checks are only a finding with a sink or a sensitive action reached; XS-leaks are paid when they reveal user-specific secrets (search results, account state) cross-origin, typically medium.
-
-## Summary
-
-Browser exploitation is state-machine exploitation. Map origins, context references, policies, workers, storage, navigation, and decoding as one system. Prove each state transition with browser evidence, then chain only the primitives that survive the target's browser and interaction constraints.

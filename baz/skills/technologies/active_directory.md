@@ -190,13 +190,6 @@ Confirm with a version/patch check before firing — these are destructive.
 - DCs fully patched — ZeroLogon/noPac/PetitPotam checks report "not vulnerable".
 - "Writable" share that only exposes a redirected/quarantined path with no useful content.
 
-## Impact
-
-- Full domain (and often forest) compromise: read/modify all objects, all credentials, all data.
-- Persistent, patch-surviving access via golden tickets, forged certificates, or SID history.
-- Lateral movement to every domain-joined host (file servers, databases, hypervisors).
-- Ransomware blast radius — DA is the standard pivot for domain-wide deployment.
-
 ## Pro Tips
 
 1. BloodHound before brute force — the graph turns hours of guessing into a named path; always mark owned nodes.
@@ -209,7 +202,17 @@ Confirm with a version/patch check before firing — these are destructive.
 
 ## Tooling
 
-**None of the AD tools below ship in the sandbox by default** (the image is Kali-rolling but installs only web-focused tooling). Install what the task needs — the sandbox has `pipx`, `pip`, `go`, `git`, and Kali's apt repos. AD testing also requires **network reachability to the target DC/subnet**, which the default web-target sandbox usually lacks; confirm connectivity first.
+**Already in the sandbox:** `nxc` (NetExec), `bloodhound-python`, `ldapsearch`,
+`smbclient`, `john`, and a few impacket scripts as `impacket-secretsdump`,
+`impacket-rpcdump`, `impacket-samrdump`, `impacket-wmiexec`, `impacket-netview`.
+**Not installed:** the rest of impacket (`GetUserSPNs`, `GetNPUsers`, `ntlmrelayx`,
+`getST`, `addcomputer`, `rbcd`), `certipy`, `responder`, `hashcat`, `kerbrute`,
+`enum4linux-ng`, `bloodyAD`, `coercer`, `kinit` — install only what the task
+needs with the commands below (the sandbox has `pipx`, `go`, `git`, Kali apt).
+AD testing also requires **network reachability to the target DC/subnet**, which
+the default web-target sandbox usually lacks; confirm connectivity first, and
+read "Triage reality" below before anything else — most bug-bounty programs put
+internal AD out of scope.
 
 ```
 # Python identity toolkit (impacket = GetUserSPNs/GetNPUsers/secretsdump/ntlmrelayx/getST/addcomputer/rbcd)
@@ -240,7 +243,3 @@ Humans often use GUI BloodHound and Windows-side C# tooling (SharpHound, Rubeus,
 - AD testing is in scope only on programs that include internal/VPN networks or provide lab access; for web programs the reachable parts are usually NTLM-protected endpoints (`technologies/microsoft_onprem`), LDAP injection (`ldap_injection`), and NTLM hash leaks.
 - NTLM info disclosure (domain/host names) alone: low. Forcing outbound NTLM authentication to your host (UNC paths in file/URL fields, PortSwigger #1054382-style HTML injection triggering SMB auth) is reportable — capture the hash, don't crack or relay it.
 - Never spray passwords, Kerberoast production domains or relay hashes without explicit written scope.
-
-## Summary
-
-AD compromise is a graph problem: start from a valid credential, map paths with BloodHound, and chain misconfigurations — roastable accounts, delegation flags, vulnerable certificate templates, coercion+relay, and permissive DACLs — until you reach DCSync or a forged ticket. The identity plane (Kerberos/LDAP/NTLM/SMB/AD CS), not the perimeter, is where domains fall.

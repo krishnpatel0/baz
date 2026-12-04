@@ -20,6 +20,25 @@ are authorized in scope.
 matches the declared schema and record the normal response (status, shape,
 auth requirement). This baseline is what every abuse case is compared against.
 
+Inventory in one pass (OpenAPI 3 / Swagger 2 in JSON; there is no YAML parser in
+the sandbox Python — for a YAML spec run `pip install --user pyyaml` first and
+replace `json.load` with `yaml.safe_load`):
+
+```python
+import json, sys
+spec = json.load(open(sys.argv[1]))
+base = (spec.get("servers") or [{"url": spec.get("basePath", "")}])[0]["url"]
+for path, ops in spec.get("paths", {}).items():
+    for m, op in ops.items():
+        if m not in ("get", "post", "put", "patch", "delete"): continue
+        params = [p.get("name") for p in op.get("parameters", []) + ops.get("parameters", []) if isinstance(p, dict)]
+        sec = op.get("security", spec.get("security"))
+        print(f"{m.upper():6} {base}{path}  params={params}  auth={'none' if sec == [] else bool(sec)}")
+```
+
+Save the output as `/workspace/pocs/api-inventory.txt` and mark rows as you test
+them. Operations declaring `security: []` (no auth) and every write operation go first.
+
 **2. Enumerate coverage.** Track every `METHOD path` in the inventory and mark it
 tested. Undocumented-but-implied siblings are worth probing too (e.g. if
 `GET /users/{id}` exists, try `PUT`/`DELETE`/`PATCH` on the same path even when

@@ -65,6 +65,10 @@ from the Baz sandbox's `/opt/privesc/` into the target sandbox (see
 
 ## 3. Container escape primitives (when misconfigured)
 
+Run any of these only when the program's sandbox rules explicitly allow escape
+research. Otherwise the §1 fingerprint (the socket, the capability, the mount)
+is the evidence: report the primitive and stop.
+
 | Condition | Technique (prove with a harmless read of a host file, e.g. `/etc/hostname` of the host) |
 |---|---|
 | Docker socket | `curl --unix-socket /var/run/docker.sock http://x/containers/json` → run a container with `-v /:/host` and read `/host/etc/hostname` |

@@ -11,6 +11,18 @@ page or link that makes the installed app do something. Local privilege
 escalation through the app's elevated service is the second big class. Electron
 apps have their own skill (`technologies/electron_desktop_apps`).
 
+## Where this runs
+
+The sandbox is Linux with no GUI desktop: it can unpack and statically analyse
+Windows/macOS/Linux builds (`7z x` installers and MSIs, `jadx`, `radare2`,
+`strings`, Electron ASAR extraction in `technologies/electron_desktop_apps`),
+and run Linux builds headless. Dynamic tests of Windows/macOS clients (URI
+handlers, local servers, elevated services) need a VM the operator provides:
+write the exact PoC (link, HTML page, file) and ask with `wait_for_user`, or
+report the path with file:line evidence and mark it untested dynamically.
+Linux clients: run them in the sandbox and test local servers with `ss -lntp`
+plus `curl`/`websockets` from a page served on `127.0.0.1:8088`.
+
 ## Recon
 
 | Item | How |

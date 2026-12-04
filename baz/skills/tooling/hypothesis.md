@@ -11,11 +11,17 @@ Do not point unrestricted generators at a live service. Hypothesis is safest and
 
 ## Install
 
-Use an isolated virtual environment and install a reviewed pinned version:
+Hypothesis is not pre-installed. Add it to the sandbox venv (it is a pure-Python
+library from PyPI):
 
 ```bash
-python -m pip install 'hypothesis==<reviewed-version>'
+uv pip install --python /app/.venv/bin/python hypothesis pytest
+python3 -m pytest -q test_boundary.py      # run the harness below
 ```
+
+Import the target's parsers from the cloned source (`/workspace/<repo>`), or
+install the exact library version the target pins, so the comparison matches
+production.
 
 Official project: [Hypothesis](https://github.com/HypothesisWorks/hypothesis)
 

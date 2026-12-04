@@ -1,3 +1,8 @@
+---
+name: ldap_injection
+description: LDAP injection in login and search forms — filter manipulation, authentication bypass, blind attribute extraction, and directory data disclosure
+---
+
 # LDAP Injection
 
 > Directory services sit behind login and search forms in most enterprises. LDAP
@@ -107,7 +112,7 @@ Faster than LDAP blind because string functions are rich.
 nuclei -t ldap/ -u https://target
 # wordlists
 ffuf -w /opt/wordlists/params/ldap.txt -u "https://target/search?FUZZ=*"
-# brute-force a bind when you have a host but one credential
+# verify a bind with a credential you legitimately found (one attempt, no guessing)
 ldapsearch -x -H ldap://target -D "cn=admin,dc=corp,dc=local" -w '<pass>' -b "dc=corp,dc=local"
 ```
 

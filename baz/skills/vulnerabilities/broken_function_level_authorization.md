@@ -121,12 +121,6 @@ mutation Promote($id:ID!){
 4. **Vary headers and selectors** - Org/tenant/project; test behind gateway vs direct-to-service
 5. **Include background flows** - Job creation/finalization, webhooks, queues; confirm re-validation
 
-## Validation
-
-1. Show a lower-privileged principal successfully invokes a restricted action (same inputs) while the proper role succeeds and another lower role fails
-2. Provide evidence across at least two transports or encodings demonstrating inconsistent enforcement
-3. Demonstrate that removing/altering client-side gates (buttons/flags) does not affect backend success
-4. Include durable state change proof: before/after snapshots, audit logs, and authoritative sources
 
 ## False Positives
 
@@ -134,12 +128,6 @@ mutation Promote($id:ID!){
 - Feature toggles intentionally open to all roles for preview/beta with clear policy
 - Simulated environments where admin endpoints are stubbed with no side effects
 
-## Impact
-
-- Privilege escalation to admin/staff actions
-- Monetary/state impact: refunds/credits/approvals without authorization
-- Tenant-wide configuration changes, impersonation, or data deletion
-- Compliance and audit violations due to bypassed approval workflows
 
 ## Pro Tips
 
@@ -181,12 +169,9 @@ each lower role with `repeat_request`.
 ## Proof standard (Baz)
 
 - Two roles you own. The function performed as the high role (baseline) and the identical request as the low role, plus a re-read proving the effect.
+- Note where enforcement differs (REST vs GraphQL, web vs mobile API, JSON vs form) and that the UI hid the action the backend accepted.
 
 ## Triage reality
 
 - Rejected: endpoints that return 200 with an error body, "admin page loads but every action 403s", reading data the low role can already see elsewhere.
 - Paid: privileged writes, admin data reads, cross-org management, unauthenticated admin functions.
-
-## Summary
-
-Authorization must bind the actor to the specific action at the service boundary on every request and message. UI gates, gateways, or prior steps do not substitute for function-level checks.

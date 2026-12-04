@@ -24,8 +24,9 @@ Keep one layout so every tester finds things without asking:
   live/        httpx.jsonl (status, title, tech, server, cdn, tls) live.txt
   shodan/      internetdb.jsonl hosts/ searches/ summary.md
   ports/       naabu.txt nmap/
-  urls/        all.txt and the per-class files below
-  js/          files, endpoints.txt, secrets.txt, sourcemaps/
+  urls/        all.txt (history + crawl, after uro) and the per-class files below
+  js/          js_urls.txt (live script URLs), files/ (downloaded scripts),
+               endpoints.txt, secrets.txt, sourcemaps/
   crawl/       katana and gospider output
   params/      arjun output
   screens/     gowitness
@@ -35,7 +36,9 @@ Keep one layout so every tester finds things without asking:
 
 `/workspace/recon` lives in a Docker volume, not in the container: it survives
 the scan and comes back on `--resume`, so check what is already there before
-running a checklist line again. `/workspace/known/<domain>/` (when present) is
+running a checklist line again. The same holds for `/workspace/pocs`,
+`/workspace/zeroday` and `/workspace/apps`, and any other file left in
+`/workspace` is saved when the scan ends and put back on `--resume`. `/workspace/known/<domain>/` (when present) is
 the last complete recon of this target from an earlier scan: start from its
 `SUMMARY.md` and lists, then refresh (new subdomains, newly live hosts, new URL
 history, new Shodan data, changed versions) and write the full current result
@@ -67,7 +70,7 @@ since the earlier scan. Do not write into `/workspace/known`.
 **Sort URLs by bug class** (from history and crawl, after `uro`), one file each, and hand each file to the matching tester:
 
 ```bash
-U=urls_all.txt; O=/workspace/recon/D/urls; mkdir -p $O
+O=/workspace/recon/D/urls; U=$O/all.txt; mkdir -p $O   # all.txt: history + crawl, after uro
 grep -iE '\.(env|sql|bak|old|backup|orig|swp|zip|tar|t?gz|rar|7z|log|conf|cfg|ini|ya?ml|toml|db|sqlite3?|mdb|pem|key|p12|pfx|jks|ovpn|kdbx|htpasswd|xlsx?|csv|dump|properties)(\?|$)|/\.(git|svn|env|aws|npmrc)|web\.config|wp-config|phpinfo|server-status|/actuator|heapdump|id_rsa|docker-compose|elmah\.axd|trace\.axd' $U > $O/sensitive_file.txt
 grep -iE '\.js(\?|$)' $U > $O/js.txt
 grep -iE '/api/|/v[0-9]+/|/rest/|/graphql|/gql|swagger|openapi|api-docs|/wp-json/|/odata|/rpc|\.wsdl' $U > $O/api.txt
@@ -239,7 +242,3 @@ For ASN-owned ranges, sweep IPs directly with `naabu`/`httpx` and read served ce
 
 - Discovery is never the finding. What gets paid is what an asset exposes: an unauthenticated admin panel, a vulnerable version reproduced, data, a takeover. Confirm each asset belongs to the program (scope, ownership evidence) before testing it — out-of-scope assets are the most common reason reports are closed.
 - Next steps per asset: `reconnaissance/vhost_and_visual_recon` (triage), `technologies/exposed_services`, `subdomain_takeover`, `reconnaissance/version_hunting`.
-
-## Summary
-
-Broad passive discovery — CT + TLS SAN pivoting + passive DNS + ASN/IP mapping, looped until convergence — finds the assets brute force misses, especially internal-named and forgotten services leaked through certificates. Build the inventory with `subfinder`, `httpx`, `naabu`, and CT/DNS/cert queries, probe and classify it generically, then route each interesting asset to the specialist skill for its class.

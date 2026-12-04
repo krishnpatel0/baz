@@ -176,14 +176,6 @@ The `X-Forwarded-*` family is informational — there is no protocol guarantee a
 8. **Cross-protocol** — replay payloads over HTTP/1.1 and HTTP/2; diff behavior
 9. **Trace internal reprocessing** — where response headers can cause subrequests/internal redirects, diff retained fields and final handler selection
 
-## Validation
-
-1. Show two distinct users (or sessions) receiving content keyed on attacker-supplied header — proves cache poisoning
-2. Capture a password-reset / OAuth link pointing at attacker-controlled host — proves Host injection
-3. Demonstrate the same endpoint returning different auth decisions with and without a forged forwarding header
-4. For response splitting: show a downstream cache or proxy serving the injected second response to an unrelated request
-5. All findings should produce a durable artifact (cached response, sent email, log entry, session change) — transient anomalies are not validation
-6. For internal redirects, capture both the injected response metadata and the final internally selected route/handler
 
 ## False Positives
 
@@ -192,14 +184,6 @@ The `X-Forwarded-*` family is informational — there is no protocol guarantee a
 - Browsers blocking `Location: javascript:` or `Location: data:` — capability exists in the protocol but most modern browsers refuse to navigate
 - CRLF appearing in response headers but stripped by an outer proxy before reaching any client or cache
 
-## Impact
-
-- Cross-user cache poisoning (defacement, XSS, account takeover via cached auth response)
-- Account takeover via Host-confused password-reset / OAuth flows
-- Auth bypass on endpoints trusting forwarding headers
-- Session fixation and cookie tossing leading to account hijack
-- Open redirect for phishing / OAuth `redirect_uri` abuse
-- WAF / detection bypass via header-name and encoding tricks
 
 ## Pro Tips
 
@@ -236,12 +220,10 @@ The `X-Forwarded-*` family is informational — there is no protocol guarantee a
 
 - Host poisoning: the email your second account received with the attacker-host link (screenshot/raw), or your listener receiving the token.
 - CRLF: raw response headers showing your injected header/body.
+- Forwarding-header trust: the same request denied without the header and allowed with it.
+- Cache poisoning: a clean fetch of a cache-busted URL serving your marker (`cache_poisoning`). A transient anomaly with no durable artifact (email, cached response, session change) is not a finding.
 
 ## Triage reality
 
 - Rejected: Host reflected in a page with no security effect, CRLF in a header the browser never sees, SMTP injection without delivery proof.
 - Paid: reset-token theft, cache poisoning of shared pages, response splitting to XSS.
-
-## Summary
-
-Header injection is fundamentally a normalization failure: somewhere on the request → response path, user input reached a header value without CR/LF stripping or proper escaping. The impact tiers up from open redirect to cache poisoning to request smuggling depending on which downstream component trusts the resulting header. Audit every header whose value moves with input, and treat every `X-Forwarded-*` / Host trust as a security boundary that needs explicit justification.

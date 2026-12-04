@@ -49,6 +49,13 @@ GET /internal/openapi.json
 
 Extract: paths, parameters, securitySchemes, scopes, servers. Endpoints with `include_in_schema=False` won't appear—fuzz based on discovered prefixes and common admin/debug names.
 
+Turn `/openapi.json` into a per-operation inventory with the script in
+`custom/api_spec_testing`, then replay every operation with no token: FastAPI
+declares security per dependency, so the schema shows what *should* be protected
+and a 2xx without a token on one of those operations is the finding. A 422
+(validation error) on an unauthenticated request also means the auth dependency
+ran after validation or not at all — send a valid body before concluding.
+
 **Dependency Mapping**
 
 For each route, identify:

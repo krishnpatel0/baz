@@ -11,11 +11,15 @@ Use the installed tool before writing your own. Each row: task → tool → note
 
 | Task | Tools |
 |---|---|
-| Subdomains / DNS | `subfinder`, `dnsx`, `massdns`, `dig`; on newer images also `alterx` (permutations), `tlsx` (cert SANs), `asnmap`/`mapcidr` (ASN ranges), `cdncheck` |
+| Subdomains / DNS | `subfinder`, `dnsx`, `massdns`, `dig`, `alterx` (permutations), `tlsx` (cert SANs), `asnmap`/`mapcidr` (ASN ranges), `cdncheck`, `subzy` (takeovers) |
+| Internet-wide data | Shodan API with `$SHODAN_API_KEY` and InternetDB (`shodan` skill) |
 | Ports / services | `naabu`, `nmap` (+NSE), `ncat` |
-| HTTP probing, screenshots, tech | `httpx -title -tech-detect -screenshot`, `whatweb`, `wafw00f`, `tech_detect` tool |
-| Crawl / archives / JS | `katana -jc`, `gospider`, `gau`, `waybackurls`, JS-Snooper, jsniper.sh, `retire`, `js-beautify`; `uro`, `gowitness` on newer images |
-| Content / params | `ffuf`, `feroxbuster`, `gobuster`, `dirsearch`, `arjun`, `x8` |
+| HTTP probing, screenshots, tech | `httpx -title -tech-detect -screenshot`, `gowitness`, `whatweb`, `wafw00f`, `tech_detect` tool |
+| Crawl / archives / JS | `katana -jc`, `gospider`, `gau`, `waybackurls`, `waymore`, `getJS`, `subjs`, `xnLinkFinder`, `jsluice`, `sourcemapper`, `~/tools/JS-Snooper/js_snooper.sh`, `~/tools/jsniper.sh/jsniper.sh`, `retire`, `js-beautify`, `uro`, `unfurl`, `anew`, `qsreplace` |
+| Content / params | `ffuf`, `feroxbuster`, `gobuster`, `dirsearch`, `kr` (kiterunner, API routes), `shortscan` (IIS 8.3 names), `cewler` (target wordlists), `arjun`, `x8`; wordlists in `/opt/wordlists/assetnote/` and `/usr/share/seclists/` (`hidden_surface` skill) |
+| HTTP chains | Python `requests.Session` scripts with an assertion per step (`hurl` skill; the Hurl binary is not installed) |
+| GraphQL | `clairvoyance` (schema recovery without introspection) |
+| Known CVEs | `vulnx`, `nuclei` (templates in `~/.local/nuclei-templates`), Exploit-DB index `/opt/exploitdb/files_exploits.csv`, `poc-vet` (check a downloaded PoC before running it; `version_1day` skill) |
 | Secrets | `trufflehog`, `gitleaks` |
 | TLS | `sslyze` |
 
@@ -33,7 +37,7 @@ Use the installed tool before writing your own. Each row: task → tool → note
 | WebSocket | Python `websockets` in `/app/.venv` |
 | SAML | Python `signxml`, `lxml` |
 | .NET ViewState / keys | `badsecrets` |
-| Brute force (only where allowed) | `hydra` |
+| Brute force (only where the program explicitly allows it; default credentials on your own lab are the usual case) | `hydra` with `-t 1 -W 3` and a short list |
 | WAF fingerprint / bypass | `wafw00f`; sqlmap `--tamper`, `dalfox --waf-evasion`, commix `--tamper` — method in `exploitation/waf_bypass` |
 
 ## Code analysis
@@ -45,7 +49,7 @@ Use the installed tool before writing your own. Each row: task → tool → note
 
 | Task | Tools |
 |---|---|
-| Android static | `apktool`, `jadx`, `apkleaks` |
+| Android static | `apkeep` (download an app by package id), `apktool`, `jadx`, `apkleaks` |
 | Dynamic (needs operator device/emulator) | `adb`, `frida`, `frida-ps`, `objection` |
 | Reversing | `radare2`/`r2`, `rabin2`, `strings`, `gdb`, `strace`, `ltrace`, `upx` — Ghidra on demand: `sudo apt-get install -y ghidra` |
 | Firmware | `binwalk`, `unsquashfs`, `qemu-<arch>` (e.g. `qemu-arm`, `qemu-mips`) |
@@ -79,7 +83,7 @@ RPC URL (`ETH_RPC_URL`) from the operator.
 | Subdomains | `dns/small.txt` (5k), `medium.txt` (20k), `large.txt` (110k) |
 | Passwords | `passwords/top1000.txt`, `top10k.txt`, `default-credentials/`, `jwt-secrets.txt` |
 | Fuzzing payloads | `fuzz/` (LFI, XSS, SQLi, special chars, ...) |
-| Upload payloads | `/usr/share/seclists/Payloads/` (file names, zip traversal, images), `/usr/share/seclists/Web-Shells/` |
+| Upload payloads | `/usr/share/seclists/Payloads/` (file names, zip traversal, images); `/usr/share/seclists/Web-Shells/` is reference only — prove execution with a fixed-output marker file (`exploitation/post_exploitation`), never an interactive webshell |
 
 Anything else: `git clone --depth 1 https://github.com/danielmiessler/SecLists /tmp/SecLists`.
 

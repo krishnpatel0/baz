@@ -29,20 +29,20 @@ High-signal flags:
 - `-X <method>` and `-d <body>` for non-GET fuzzing
 - `-o <file> -of <json|ejson|md|html|csv|ecsv>` structured output
 
-Agent-safe baseline for automation:
-`ffuf -w wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403,405 -ac -t 20 -rate 50 -timeout 10 -noninteractive -of json -o ffuf.json`
+Agent-safe baseline for automation (the program's rate limit wins when it is lower; ~5–10 req/s per host is the bug-bounty default):
+`ffuf -w wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403,405 -ac -t 5 -rate 10 -timeout 10 -noninteractive -of json -o ffuf.json`
 
 Common patterns:
 - Basic path fuzzing:
-  `ffuf -w /path/wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403 -ac -t 40 -rate 200 -noninteractive`
+  `ffuf -w /path/wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403 -ac -t 5 -rate 10 -noninteractive`
 - Vhost fuzzing:
   `ffuf -w vhosts.txt -u https://target.tld -H 'Host: FUZZ.target.tld' -fs 0 -ac -noninteractive`
 - Parameter value fuzzing:
-  `ffuf -w values.txt -u 'https://target.tld/search?q=FUZZ' -mc all -fs 0 -ac -t 30 -noninteractive`
-- POST body fuzzing:
-  `ffuf -w payloads.txt -u https://target.tld/login -X POST -H 'Content-Type: application/x-www-form-urlencoded' -d 'username=admin&password=FUZZ' -fc 401 -noninteractive`
+  `ffuf -w values.txt -u 'https://target.tld/search?q=FUZZ' -mc all -fs 0 -ac -t 5 -rate 10 -noninteractive`
+- POST body fuzzing (injection payloads into one field, as your own account — never password guessing):
+  `ffuf -w /opt/wordlists/fuzz/<list>.txt -u https://target.tld/api/profile -X POST -H 'Content-Type: application/x-www-form-urlencoded' -H 'Cookie: session=<yours>' -d 'bio=FUZZ' -mc all -ac -rate 5 -noninteractive`
 - Recursive discovery:
-  `ffuf -w dirs.txt -u https://target.tld/FUZZ -recursion -recursion-depth 2 -ac -t 30 -noninteractive`
+  `ffuf -w dirs.txt -u https://target.tld/FUZZ -recursion -recursion-depth 2 -ac -t 5 -rate 10 -noninteractive`
 - Proxy-instrumented run:
   `ffuf -w wordlist.txt -u https://target.tld/FUZZ -x http://127.0.0.1:48080 -mc 200,301,302,403 -ac -noninteractive`
 

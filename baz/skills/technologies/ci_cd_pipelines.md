@@ -51,12 +51,16 @@ Read every workflow in the org's public repos:
 | `actions/cache` keys shared between untrusted and release workflows | cache poisoning into release builds | |
 | Third-party actions pinned by tag (`@v1`) rather than SHA | upstream compromise path (hardening, low) | |
 | `permissions: write-all` or default write `GITHUB_TOKEN` | blast radius | |
+| `echo "NAME=${{ github.event... }}" >> $GITHUB_ENV` (or `$GITHUB_OUTPUT`, `core.exportVariable`, `core.setOutput`) with attacker text | a newline in the value defines a second variable: `LD_PRELOAD`, `NODE_OPTIONS`, `BASH_ENV`, `PATH` → code execution in **later** steps, even ones that never touch the input; multi-line `<<EOF` delimiters can be closed early by text containing the delimiter (GitHub #1625652 `core.exportVariable` delimiter injection, $4,617) | |
+| Untrusted text written to a file that a later step `source`s, `eval`s, or passes to `bash -c` / `node -e` | second-order injection | |
+| Artifacts from a fork-triggered workflow downloaded and executed/extracted by a privileged `workflow_run` job | artifact poisoning: zip slip or a planted script in the trusted job | |
 
 Static check: `opengrep` / `semgrep` rules for GitHub Actions (`p/github-actions`)
 over the cloned `.github/workflows`, or grep:
 
 ```bash
 rg -n 'pull_request_target|workflow_run|\$\{\{\s*github\.event\.(issue|pull_request|comment|review|head_commit|pages)' .github/workflows
+rg -n 'GITHUB_ENV|GITHUB_OUTPUT|exportVariable|setOutput|download-artifact' .github/workflows
 ```
 
 Proving injection without harming the org: most programs **do not** want you to

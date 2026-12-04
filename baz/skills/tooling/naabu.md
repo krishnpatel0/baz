@@ -48,7 +48,7 @@ Critical correctness rules:
 - Use `-scan-type connect` when running without root/privileged raw socket access.
 - Always set `-timeout` explicitly; it is in milliseconds.
 - Set `-rate` explicitly to avoid unstable or noisy scans.
-- `-timeout` is in milliseconds, not seconds.
+- Check `/workspace/program/policy.md` first: many bug-bounty programs forbid port scanning or limit it to named hosts. CDN/WAF edges (`-ec`) are never the target's servers.
 - Keep port scope tight: prefer explicit important ports or a small `-top-ports` value unless broader coverage is explicitly required.
 - Do not spam traffic; start with the smallest useful port set and conservative rate/worker settings.
 - Prefer `-verify` before handing ports to follow-up scanners.

@@ -215,12 +215,15 @@ Credentials in shell history are a leak. For anything sensitive, use the
 auth vault (see `references/authentication.md`):
 
 ```bash
-agent-browser auth save my-app --url https://app.example.com/login \
-  --username user@example.com --password-stdin
-# (type password, Ctrl+D)
+# test-account password from the scan's test_accounts, piped from an env var
+printf '%s' "$TEST_PASSWORD" | agent-browser auth save my-app \
+  --url https://app.example.com/login --username user@example.com --password-stdin
 
 agent-browser auth login my-app    # fills + clicks, waits for form
 ```
+
+Only ever log in with the test accounts the scan was given or that you
+registered yourself — never with credentials found during testing.
 
 ### Persist session across runs
 
@@ -304,8 +307,9 @@ and you can correlate visual layout with snapshot refs.
 Snapshots (`snapshot -i`) give you a compact text view that costs ~200-400
 tokens; screenshots cost more. Use `snapshot` first; reach for
 `screenshot + view_image` only when you actually need pixels (visual
-layout questions, captchas, custom widgets where the accessibility
-tree is incomplete).
+layout questions, custom widgets where the accessibility tree is
+incomplete). A CAPTCHA or bot challenge is a stop sign — never solve or
+bypass it; test that flow another way or record a coverage gap.
 
 If ``view_image`` errors back at you (rejected image, "vision not
 supported", or similar), you can drive the page from `snapshot -i`

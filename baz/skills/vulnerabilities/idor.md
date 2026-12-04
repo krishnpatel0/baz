@@ -178,14 +178,6 @@ query IDOR {
 5. **Transport variation** - Test across web, mobile, API, GraphQL, WebSocket, gRPC
 6. **Consistency check** - Same rule must hold regardless of transport, content-type, serialization, or gateway
 
-## Validation
-
-1. Demonstrate access to an object not owned by the caller (content or metadata)
-2. Show the same request fails with appropriately enforced authorization when corrected
-3. Prove cross-channel consistency: same unauthorized access via at least two transports (e.g., REST and GraphQL)
-4. Document tenant boundary violations (if applicable)
-5. Provide reproducible steps and evidence (requests/responses for owner vs non-owner)
-
 ## False Positives
 
 - Public/anonymous resources by design
@@ -193,13 +185,6 @@ query IDOR {
 - Idempotent metadata lookups that do not reveal sensitive content
 - Correct row-level checks enforced across all channels
 - Empty array / null returned for another user's resource — silent enforcement, not exposure; compare against the owner's view to confirm the data is actually missing rather than just hidden from the response shape
-
-## Impact
-
-- Cross-account data exposure (PII/PHI/PCI)
-- Unauthorized state changes (transfers, role changes, cancellations)
-- Cross-tenant data leaks violating contractual and regulatory boundaries
-- Regulatory risk (GDPR/HIPAA/PCI), fraud, reputational damage
 
 ## Pro Tips
 
@@ -239,6 +224,43 @@ Seed IDs before guessing: list/search/autocomplete, notifications, exports,
 websocket frames, JS bundles (`reconnaissance/javascript_analysis`), and
 `list_requests` over everything the second user did in the browser.
 
+### Sweep every endpoint at once (Autorize-style)
+
+Reuse saved identities first (`test_accounts action=list`). Browse the app as
+B and create one object of every type; collect B's requests from
+`list_requests`; replay each with A's session and with no session; flag the
+ones where B's unique marker comes back:
+
+```python
+import requests, json
+A = {"Cookie": "session=<A>"}            # or {"Authorization": "Bearer <A>"}
+calls = [  # B's own requests: method, url, json body or None, a value only B's object has
+  ("GET",   "https://t/api/invoices/9912", None, "b-invoice-marker"),
+  ("PATCH", "https://t/api/notes/551", {"title": "baz-idor-probe"}, "baz-idor-probe"),
+]
+for m, u, body, marker in calls:
+    for who, h in (("A", A), ("anon", {})):
+        r = requests.request(m, u, headers=h, json=body, timeout=20, allow_redirects=False)
+        hit = marker in r.text
+        print(f"{'HIT ' if hit else '    '}{who:4} {r.status_code} {len(r.text):6} {m} {u}")
+```
+
+A `HIT` on a write is only proven when B re-reads the object and sees the
+change. Run destructive verbs (`DELETE`, cancel, transfer) only against throwaway
+objects B created for the test.
+
+### Unguessable ids are not a defence
+
+| Id shape | How to get B's id |
+|---|---|
+| UUIDv1 (`xxxxxxxx-xxxx-1xxx-...`), ULID, Snowflake, MongoDB ObjectId | time-ordered: create one object just before and one just after B's action, then enumerate the range between them (ObjectId: 4-byte time + counter; UUIDv1: 60-bit timestamp, same node/clock-seq) |
+| UUIDv4 | find a leak: list/search, public profile, share link, email, notification, GraphQL `node`, export file, websocket frame, error message |
+| hashids / base64 / `md5(id)` | decode or recompute from sequential ids (`insecure_randomness`) |
+| slug / username | public pages give them away |
+
+Report the leak source with the IDOR; triage rejects "UUIDs, so theoretical"
+only when no source exists.
+
 ## Real-world patterns
 
 `search_disclosed_reports(query="<object> <action>", vuln_class="idor")` — for
@@ -267,12 +289,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - `evidence_steps`: (1) B's request for its own object (baseline), (2) A's identical request with B's id — `expect` on a value only B's record contains, (3) for writes, B re-reading the object showing the change.
 - Attach the `http_exchange_ids` of both exchanges (A's attack and B's baseline).
 - State scale: how ids are obtained (sequential, leaked in X, enumerable), and whether it works unauthenticated.
+- Name every transport where it reproduces (REST, GraphQL, mobile API) and the tenant boundary crossed, if any.
 
 ## Triage reality
 
 - Rejected or downgraded: unguessable UUIDs with no leak source ("theoretical"), objects that are public by design, ids only of your own two accounts with no path to real ids, self-IDOR (A changing A).
 - Raises severity: write/delete over read, PII/financial data, cross-tenant (org) boundary, no auth required, ids enumerable or leaked elsewhere.
-
-## Summary
-
-Authorization must bind subject, action, and specific object on every request, regardless of identifier opacity or transport. If the binding is missing anywhere, the system is vulnerable.

@@ -1,3 +1,8 @@
+---
+name: cache_poisoning
+description: Web cache poisoning (unkeyed headers and parameters, fat GET, normalisation) and cache deception (path confusion that caches another user's response), proved without harming real users
+---
+
 # Cache Poisoning & Deception
 
 > Caches sit between you and the user. Poisoning changes what they receive;
@@ -16,6 +21,11 @@ The cache decides what to key on. Anything that *influences the response* but is
 *not in the key* is poisonable. That single sentence is the whole discipline.
 
 ## Phase 1 — learn the cache's key
+
+**Every probe carries a cache-buster** (`?cb=<random>` on the URL, or a keyed
+header such as `Origin`/`Accept-Language` the cache varies on) so only you can
+ever receive what you poison. Confirm the buster is keyed first: two requests
+with different `cb` values must both be `MISS`.
 
 Send the same request twice and diff, then vary one thing at a time:
 
@@ -76,6 +86,21 @@ Variants that trigger caching when `.css` alone does not:
 /.css/account/settings      (prefix)
 ```
 
+Delimiter discrepancies — the origin stops reading the path at a character the
+cache does not treat as a delimiter. Try each between the path and `.js`/`.css`:
+`;` `!` `$` `,` `@` `'` `(` `)` `*` `%00` `%0a` `%09` `%23` (`#`) `%3f` (`?`) `%3b`.
+Find the origin's delimiters first: `/account/settingsX` 404s but
+`/account/settings;X` returns the page → `;` is an origin delimiter.
+
+Normalization discrepancies — the cache matches a static rule (`/static/*`,
+`/assets/*`, `*.css`) on the raw path while the origin resolves dot segments:
+`/static/..%2Faccount/settings`, `/account/settings%2F%2E%2E%2Fstatic/x.css`,
+`/assets/..%2f..%2faccount`. Static-directory rules are the most common
+cache rules on CDNs (Cloudflare caches by extension by default).
+
+Exact-match rules: `/robots.txt`, `/favicon.ico`, `/index.html` cached
+unconditionally — `/robots.txt%2F..%2Faccount/settings` style paths.
+
 ### Poison DoS (cache denial)
 
 `X-Forwarded-Host` to an unresolvable host poisons the cached page into a broken
@@ -108,14 +133,20 @@ validate.
 ## Tooling
 
 ```bash
-# header discovery (unkeyed)
-arjun -u https://target/page -m GET
-# param mining is better in Burp (Param Miner); from CLI:
-ffuf -w /opt/wordlists/params/all.txt -u "https://target/page?FUZZ=canary123" -fs <baseline>
-# two-request verification by hand
-curl -s -H 'X-Forwarded-Host: evil.tld' https://target/page > /dev/null
-curl -s https://target/page | grep -c evil.tld     # >0 on a second fetch = cached
+T=https://target/page
+# unkeyed header discovery (Param Miner's list), reflection of the canary = candidate
+ffuf -w /usr/share/seclists/Discovery/Web-Content/BurpSuite-ParamMiner/lowercase-headers \
+     -u "$T?cb=FUZZ" -H "FUZZ: bazcanary123" -mr bazcanary123 -t 5
+# unkeyed parameter discovery
+ffuf -w /opt/wordlists/params/all.txt -u "$T?cb=hdr1&FUZZ=bazcanary123" -mr bazcanary123 -t 5
+# two-request verification, always on a busted key
+cb=baz$RANDOM
+curl -s -H 'X-Forwarded-Host: baz-poison.example' "$T?cb=$cb" > /dev/null
+curl -s -D - "$T?cb=$cb" | grep -iE 'x-cache|age:|baz-poison'   # marker on a clean fetch = cached
 ```
+
+(The first ffuf uses `FUZZ` in both the header name and the buster, so each
+header gets its own cache key.)
 
 ## Scope and safety
 

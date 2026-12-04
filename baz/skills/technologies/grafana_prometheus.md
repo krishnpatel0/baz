@@ -44,7 +44,7 @@ GET /api/v2/status                   # Alertmanager: 200 = no auth
 ```
 
 **Credential entry points**
-- Grafana default creds `admin:admin` (the first-login change prompt has a **Skip** button — ~1 in 5 internet-facing instances still accept it)
+- Grafana default creds `admin:admin` (the first-login change prompt has a **Skip** button — ~1 in 5 internet-facing instances still accept it). One attempt only; if it works, log in, screenshot the home page, log out — no changes
 - Anonymous org access (`auth.anonymous`), open sign-up, guest/viewer roles
 - Leaked Grafana API keys / service account tokens (`Authorization: Bearer glsa_...` / `eyJ...`) in JS bundles, git, CI logs
 
@@ -89,6 +89,15 @@ Resolve installed Grafana, plugin, and MCP server builds separately; check curre
 ## Pivoting: Observability → Deeper Compromise
 
 This is the core value. Chain each exposure into something that matters. Always articulate the pivot in the finding, not just the exposed endpoint.
+
+**Bug-bounty limits for every pivot below** (`exploitation/post_exploitation`):
+read-only requests; metadata → role **name** only, never the credential path's
+contents; data source creation, contact-point edits, silences and plugin
+installs are writes — describe them, do them only with explicit program
+permission, and delete anything you created. Never decrypt `grafana.db`
+secrets, reuse harvested credentials, or post silences (that hides real
+incidents from the program's on-call). File-read proof is `/etc/hostname`
+plus the **names** of secret keys in `grafana.ini`, masked.
 
 ### 1. Grafana data-source proxy → full-read SSRF (internal net + cloud metadata)
 Grafana OSS ships a **no-op URL validator** and an **empty `data_source_proxy_whitelist`** (empty = allow all). The proxy resolves the proxied path against the **selected data source's configured base URL**, so to reach an arbitrary host you must first create (or edit) a data source whose URL is the internal/metadata target — this needs data-source write permission (Editor/Admin, or any role granted `datasources:create`/`:write`). Reusing an ordinary Prometheus data-source id and appending a metadata path just hits Prometheus, not the metadata service — do not report that as SSRF. Once a data source points at the target, the proxy issues the request server-side and returns the **full response body**.
@@ -137,11 +146,11 @@ Pivot: exact versions (`*_build_info`, `kube_node_info`) → map to CVEs and att
 ### 5. Alertmanager → credential theft, SSRF, and alert suppression (anti-forensics)
 ```
 GET /api/v2/status             # config (receiver creds often masked, structure/routes leak)
-POST /api/v2/silences          # unauth in default deploys → silence ALL alerts
+GET  /api/v2/silences          # readable = writable in default deploys; NEVER POST a silence on a bug-bounty target
 ```
 - Receiver config (`alertmanager.yml`) holds **plaintext** Slack webhook URLs, PagerDuty routing keys, SMTP passwords, OpsGenie/VictorOps keys — steal via file read (CVE-2021-43798 style) or config access; reuse to spoof alerts / social-engineer on-call.
 - Webhook receivers = SSRF: if you can influence the receiver URL, point it at internal endpoints.
-- Silence abuse: `POST /api/v2/silences` with matcher `alertname=~".+"` for 30d suppresses security/ops alerting while you operate — call this out as a **detection-evasion** impact.
+- Silence abuse: an unauthenticated `POST /api/v2/silences` would suppress security/ops alerting — describe it as a **detection-evasion** impact from the open API; do not create one.
 
 ### 6. Logs/traces backends (Loki, Tempo, Jaeger) → secrets in transit
 Exposed Loki (`/loki/api/v1/query_range`), Tempo, and Jaeger UI (`:16686`) frequently contain **request bodies, headers, tokens, session cookies, SQL, and stack traces** captured from real traffic. Query them for `authorization`, `password`, `token`, `set-cookie`, PII. A single logged bearer token or session cookie is a direct account/service takeover.
@@ -173,14 +182,6 @@ Exposed Loki (`/loki/api/v1/query_range`), Tempo, and Jaeger UI (`:16686`) frequ
 - **Demo/sandbox instances with synthetic data** — down-rate per demo-data guidance; exposed monitoring of a throwaway target is low impact.
 - Metrics that are genuinely public/non-sensitive (e.g. an intentionally public status page).
 
-## Impact
-
-- Cloud account compromise (metadata creds via SSRF), internal network read access, and network mapping.
-- Theft of every backend credential Grafana/Prometheus/Alertmanager touches → lateral movement into DBs, Elasticsearch, cloud APIs.
-- RCE on the Grafana host (CVE-2024-9264) and arbitrary file read (CVE-2021-43798).
-- Kubernetes cluster recon → SA token / kubelet exposure → cluster compromise.
-- Alert suppression for detection evasion; secret/PII exposure via logs & traces.
-
 ## Pro Tips
 
 1. Always fingerprint the version first (`/api/health`, `/api/v1/status/buildinfo`) — it decides RCE vs read vs recon.
@@ -203,7 +204,3 @@ Exposed Loki (`/loki/api/v1/query_range`), Tempo, and Jaeger UI (`:16686`) frequ
 ## Triage reality
 
 - Anonymous dashboards with internal metrics: medium/high depending on data; datasource proxy SSRF and file read: high; version-matched CVEs need reproduction (`exploitation/version_1day`).
-
-## Summary
-
-Grafana and Prometheus are pivot engines, not endpoints. Grafana holds plaintext-recoverable credentials for every backend, proxies arbitrary server-side requests by default (SSRF → cloud metadata), reads arbitrary files (CVE-2021-43798), and can hit RCE (CVE-2024-9264). Prometheus/Alertmanager expose internal inventory, versions, and scrape/receiver credentials with no auth. Treat any reachable observability service as a launch point into the internal network, cloud account, databases, and cluster — and prove the pivot.

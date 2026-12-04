@@ -1,3 +1,8 @@
+---
+name: disclosed_patterns
+description: What actually wins in disclosed bug-bounty reports — the specific mutations that survive naive fixes, per class, distilled from public reports and write-ups
+---
+
 # Disclosed Patterns — What Actually Wins
 
 > Distilled from publicly disclosed reports and practitioner writeups. The point
@@ -216,11 +221,11 @@ consumes it.
 ### Testable patterns
 
 1. Boolean pair on every parameter: `' AND 1=1-- -` vs `' AND 1=2-- -`.
-2. Time-based on the same: `'; SELECT pg_sleep(5)-- -` with a control request.
+2. Time-based on the same: `' AND SLEEP(5)-- -` / `' AND 1=(SELECT 1 FROM pg_sleep(5))-- -` (no stacked query needed) with a control request.
 3. Order-by: `?sort=id,(select 1)`, `?sort=1 AND 1=1`.
 4. Headers: `X-Forwarded-For: 1' AND 1=1-- -` on every request.
 5. Second-order: store `'; --` in a name field, then trigger the export/report.
-6. Prove with data: table name plus one row, not "data returned".
+6. Prove with metadata: `version()`, current user, database name and one table count — not table contents (`sql_injection` proof standard).
 
 ---
 
@@ -254,8 +259,8 @@ similar.
 
 1. Every reflected parameter: send `<svg onload=alert(1)>` and a canary.
 2. Every stored field: submit, then view as admin/second user.
-3. Confirm execution, not reflection: `evaluate_script` returning `true` from a
-   fired handler.
+3. Confirm execution, not reflection: `browser_evaluate` reading a marker the
+   fired handler set (`() => window.__baz_CANARY`), or the alert dialog.
 4. Context-classify before payload selection; try the polyglot only after.
 5. Try mXSS payloads against any field that appears sanitized.
 

@@ -111,7 +111,7 @@ Inventory which Rules, Hooks, and Actions actually execute in the tenant. Check 
 - MFA not enforced on Management API or high-risk applications
 - Remember-browser cookie bypasses step-up for sensitive actions
 - MFA challenge only on Universal Login but API accepts password-grant tokens without MFA
-- Recovery codes/brute-force on enrollment endpoints
+- Missing rate limits on MFA/recovery-code verification (prove with a bounded run on your own account — `mfa_bypass`)
 
 ### Account Takeover Vectors
 
@@ -144,6 +144,20 @@ Inventory which Rules, Hooks, and Actions actually execute in the tenant. Check 
 **Impersonation / Delegation**
 - `act_as` or delegation features misconfigured (legacy features in older tenants)
 
+## Black-box probes that pay
+
+| Probe | Vulnerable signal |
+|---|---|
+| Sign up directly even when the app UI has no registration: `POST https://TENANT/dbconnections/signup` `{"client_id":"<from bundle>","email":"<you+1>","password":"<strong>","connection":"Username-Password-Authentication"}` (connection name from `/authorize` errors or the bundle) | 200 + user created → you can log into an invite-only/internal app |
+| Same signup with `"user_metadata":{"role":"admin","org":"<other>"}` | the app or an Action trusts `user_metadata` (user-writable) for roles or tenant |
+| Password grant: `POST /oauth/token` `{"grant_type":"password","client_id":...,"username":"<you>","password":...,"audience":...,"scope":"openid"}` | token issued without the MFA the UI enforces |
+| `GET /authorize?...&redirect_uri=` variants (subdomain, path, `localhost`) | Allowed Callback URL wildcards (`protocols/oauth`) |
+| Unverified email + social/enterprise connection with the same email | account linking/merge into an existing account (`account_takeover`) |
+| Access token for audience A sent to API B; ID token sent to an API | accepted (`authentication_jwt` audience checks) |
+| `POST /passwordless/start` with `{"connection":"email","send":"link","authParams":{"redirect_uri":"https://<id>.oast.fun"}}` | magic link pointing at your host |
+
+Use only your own mailboxes for every signup and reset.
+
 ## Testing Methodology
 
 1. **Extract tenant config** — Domain, client_id, audience, scopes from app
@@ -170,13 +184,6 @@ Inventory which Rules, Hooks, and Actions actually execute in the tenant. Check 
 - `app_metadata` writable only by admin via Management API, not user signup
 - Organizations feature correctly binds `org_id` in token and API enforces it
 
-## Impact
-
-- Full account takeover across Auth0-connected applications
-- Cross-tenant data breach in B2B org deployments
-- Privilege escalation via metadata/claim injection in Rules
-- Mass user enumeration/modification via Management API abuse
-
 ## Pro Tips
 
 1. Always capture full authorize URL — `audience` and `scope` reveal API targets
@@ -198,7 +205,3 @@ Inventory which Rules, Hooks, and Actions actually execute in the tenant. Check 
 
 - Paid: token theft through redirect/callback flaws, tenant misconfigurations allowing signup into a private tenant, unverified email trust (`account_takeover`), rules/actions leaking secrets.
 - Auth0 tenant name or client ID disclosure: not a finding (public by design).
-
-## Summary
-
-Auth0 security spans tenant configuration (callbacks, MFA, Rules) and downstream API token validation (`aud`, `scope`, `permissions`, `org_id`). A perfectly configured Universal Login fails if the API accepts tokens without enforcing Auth0's authorization model.

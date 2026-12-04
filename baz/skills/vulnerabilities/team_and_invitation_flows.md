@@ -28,6 +28,10 @@ return private emails, and revoked staff who keep acting through an installed ap
 ## Detection — probe and signal
 
 Build three accounts: owner (A), low-privilege member (B), outsider (C), and a second organisation owned by C.
+Reuse saved ones first (`test_accounts action=list`); new ones come from the
+research mailbox `+tag` aliases (`mailboxes`), and invitations are read with
+`read_mail`. Record every invite id, membership id and token you see: they are
+the inputs for the cross-organisation probes.
 
 | Probe | Vulnerable signal |
 |---|---|

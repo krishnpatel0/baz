@@ -25,9 +25,25 @@ wpscan is not in the sandbox; these give the same data:
 | Users | `/wp-json/wp/v2/users`, `/?author=1` redirect to `/author/<name>/`, `/wp-json/wp/v2/users?search=a`, oEmbed `/wp-json/oembed/1.0/embed?url=` | usernames |
 | Templates | `nuclei -u https://t -tags wordpress,wp-plugin -severity medium,high,critical` | known misconfig/CVE hits to verify by hand |
 
-Feed every `slug@version` to `tech_detect`/`cve_queue`, then read the CVE
-details (`web_search`) and **reproduce** — a version match alone is not a finding
-(see `reconnaissance/version_hunting`, `exploitation/version_1day`).
+Map every plugin and theme to its known vulnerabilities. `vulnx` knows plugin
+slugs poorly; WPVulnerability (free, no key, aggregates CVE, Wordfence and
+WPScan data with exact version ranges) does:
+
+```bash
+# wpv plugin|theme SLUG  -> affected range, CVE / Wordfence / WPScan refs, CVSS, EPSS
+wpv(){ curl -s -m 30 "https://www.wpvulnerability.net/$1/$2/" | jq -r '.data.vulnerability[]? |
+  "\(.operator.min_operator // "") \(.operator.min_version // "") .. \(.operator.max_operator // "") \(.operator.max_version // "")  unfixed=\(.operator.unfixed)  cvss=\((.impact | objects | .cvss3.score // .cvss.score) // "-")  epss=\((.impact | objects | .epss) // "-")  \(.name)\n    \([.source[]?.link] | join(" "))"'; }
+wpv plugin contact-form-7
+wpv theme astra
+```
+
+Keep the entries whose range contains the installed version (`lt 5.3.2`
+means fixed in 5.3.2; `unfixed=1` means no fix exists yet), then read the
+Wordfence or WPScan advisory for the vulnerable route, parameter and required
+role, and **reproduce** — a version match alone is not a finding (see
+`reconnaissance/version_hunting`, `exploitation/version_1day`). Wordfence
+advisories name the exact function and capability check that is missing,
+which is usually the whole PoC.
 
 ## Endpoints where new bugs live
 

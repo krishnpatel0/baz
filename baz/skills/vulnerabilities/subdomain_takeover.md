@@ -125,13 +125,6 @@ TLS clues: certificate CN/SAN referencing provider default host instead of the c
 5. **Attempt claim** (with authorization) - Create missing resource with exact required name
 6. **Validate control** - Serve minimal unique payload; confirm over HTTPS
 
-## Validation
-
-1. Before: record DNS chain, HTTP response (status/body length/fingerprint), and TLS details
-2. After claim: serve unique content and verify over HTTPS at the target subdomain
-3. Optional: issue a DV certificate (legal scope) and reference CT entry as evidence
-4. Demonstrate impact chains (CSP/script-src trust, OAuth redirect acceptance, cookie Domain scoping)
-
 ## Severity
 
 - Score severity based on current claimability plus trusted-origin impact, not just a provider-branded error page
@@ -144,13 +137,6 @@ TLS clues: certificate CN/SAN referencing provider default host instead of the c
 - "Unknown domain" pages that are not claimable due to enforced TXT/ownership checks
 - Provider-branded default pages for valid, owned resources (not a takeover)
 - Soft 404s from your own infrastructure or catch-all vhosts
-
-## Impact
-
-- Content injection under trusted subdomain: phishing, malware delivery, brand damage
-- Cookie and CORS pivot: if parent site sets Domain-scoped cookies or allows subdomain origins
-- OAuth/SSO abuse via whitelisted redirect URIs
-- Email delivery manipulation for subdomain
 
 ## Pro Tips
 
@@ -189,12 +175,10 @@ Then follow `subdomain_takeover_verification` for safe claiming.
 
 - DNS record, the unclaimed fingerprint, then (only if the program permits claiming) a harmless page at a random path containing your handle and a unique token — no content at `/`, no JS beyond a static marker.
 - Release the resource after triage confirms, and say so.
+- Name what trusts the subdomain (cookies scoped to the parent, CORS/CSP/OAuth allowlists) — that sets severity.
+- The sandbox has no provider accounts and agents must not create them: claims go through the operator (`wait_for_user` with the exact resource name), otherwise report the verified unclaimed state (`subdomain_takeover_verification` step 4).
 
 ## Triage reality
 
 - Rejected: dangling records on services that can't be claimed, takeovers of out-of-scope domains, "possible takeover" without verification.
 - Higher: subdomains in cookie scope (`.target.com`), OAuth/CSP/CORS allowlists, or used for auth (Uber #219205).
-
-## Summary
-
-Subdomain safety is lifecycle safety: if DNS points at anything, you must own and verify the thing on every provider and product path. Remove or verify—there is no safe middle.

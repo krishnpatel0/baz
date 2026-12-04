@@ -88,14 +88,6 @@ Gadget availability depends on package versions — enumerate `node_modules` in 
 5. **Gadget hunting (Node.js)** — Map polluted keys to sinks in dependency tree (ejs, pug, handlebars, child_process wrappers)
 6. **Client-side** — Check if polluted properties affect routing, auth UI, or DOM sinks
 
-## Validation
-
-1. Demonstrate a property on `Object.prototype` (or relevant prototype) affecting behavior on unrelated objects
-2. Show security impact: auth bypass, XSS execution, or server-side command execution with minimal PoC
-3. Prove pollution persists across requests (server) or page lifetime (client) as applicable
-4. Document exact merge function and input path (parameter name, content-type)
-5. Confirm fix: null-prototype objects, `Object.create(null)`, or key blocklists on `__proto__`/`constructor`/`prototype`
-
 ## False Positives
 
 - Parser strips `__proto__` before merge — marker property never appears on prototype
@@ -112,12 +104,6 @@ Gadget availability depends on package versions — enumerate `node_modules` in 
 - Split pollution across multiple parameters merged sequentially
 - Second-order pollution: store payload, trigger merge in background job or export pipeline
 
-## Impact
-
-- Authentication/authorization bypass via polluted flag checks
-- DOM XSS and session compromise in browsers
-- Remote code execution on Node.js through known gadget chains
-- Denial of service via polluting widely read prototype properties
 
 ## Pro Tips
 
@@ -129,9 +115,14 @@ Gadget availability depends on package versions — enumerate `node_modules` in 
 
 ## Tooling
 
-Detection is mostly about payload shapes (above) plus a couple of light helpers. The sandbox has `go` and `nuclei`; `ppfuzz` is a single static binary.
+Detection is mostly about payload shapes (above) plus a couple of light helpers. `ppfuzz` is not in the sandbox; spray client-side shapes with the browser instead:
 
-- **ppfuzz** (dwisiswant0) — fast client-side prototype-pollution fuzzer (Rust, single binary); good for spraying the URL/param shapes across many endpoints: `ppfuzz -l urls.txt`
+```text
+for each URL: browser_navigate "<url>?__proto__[bazpp]=1&constructor[prototype][bazpp]=1#__proto__[bazpp]=1"
+then browser_evaluate "() => ({}).bazpp"   -> "1" means polluted
+```
+
+- **retire** (preinstalled) — `retire --jspath /workspace/recon/<domain>/js/files` flags library versions with known pollution bugs (jQuery `extend`, lodash, etc.)
 - **nuclei** (preinstalled) — has prototype-pollution templates for quick triage: `nuclei -u https://target -tags prototype-pollution`
 - **BlackFan `client-side-prototype-pollution`** — not a tool but the canonical **gadget reference**: maps polluted keys to concrete DOM-XSS sinks per library (jQuery, Popper, Wistia, etc.). Use it to turn a confirmed pollution into real impact.
 
@@ -166,7 +157,3 @@ property names, prefer the reversible detection gadgets above, and say so in the
 ## Triage reality
 
 - Pollution without a gadget is low/informative on most programs; with XSS or RCE it is high/critical.
-
-## Summary
-
-Any unsafe recursive merge of user-controlled keys is a prototype pollution candidate. Block `__proto__`, `constructor`, and `prototype` keys, use null-prototype objects, and validate impact with behavioral proof — not just reflected keys.

@@ -83,6 +83,8 @@ two mailboxes you can read. Never touch a real user's account.
 | Request smuggling | capture the next user's request including `Cookie` |
 | Subdomain takeover on a cookie-scoped or OAuth-allowlisted host | set/read session cookies or receive OAuth codes |
 | IDOR on user update | change V's email/phone by id |
+| Client-side path traversal in a SPA fetch | redirect the app's own authenticated request to the email-change or link-account endpoint: one click, CSRF tokens included (see `client_side_path_traversal`) |
+| A `postMessage` sender, third-party script or same-origin page that exposes `location` on an OAuth landing page | break the flow (bad `state`, switched `response_type`/`response_mode`) so the code stays in the URL, and collect it through that gadget ("dirty dancing", `protocols/oauth`) |
 
 ## Real-world patterns
 

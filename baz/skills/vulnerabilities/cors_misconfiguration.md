@@ -70,6 +70,19 @@ Cookie reality check: modern browsers default cookies to `SameSite=Lax`, which
 are **not** sent on cross-site `fetch`. The exploit needs the session cookie to
 be `SameSite=None; Secure`, or the attacker origin to be same-site (a subdomain
 of the target). Check the `Set-Cookie` attributes before claiming impact.
+Safari and Firefox block third-party cookies by default even with
+`SameSite=None`; Chrome still sends them. Say which browsers the PoC works in.
+
+Running the PoC from the sandbox: exfiltrate to an interactsh host
+(`https://<id>.oast.fun/c`) instead of `attacker.tld`, save the page under
+`/workspace/pocs/`, serve it with `python3 -m http.server 8088 -d /workspace/pocs`
+and open `http://127.0.0.1:8088/cors.html` in the browser tool while logged in
+as the victim account. That proves arbitrary reflection (the server must
+reflect `http://127.0.0.1:8088`). For a regex bypass that only accepts a
+specific shape (`target.com.attacker.tld`), you cannot host that origin from
+the sandbox: prove the header pair with `repeat_request`, show the browser PoC
+with a reflected origin if any, and state the domain an attacker would
+register.
 
 Variants: `search_payload_reference(query="origin reflection regex bypass", topic="cors")`.
 

@@ -5,7 +5,12 @@ description: GraphQL security testing covering introspection, resolver injection
 
 # GraphQL
 
-Security testing for GraphQL APIs. Focus on resolver-level authorization, field/edge access control, batching abuse, and federation trust boundaries.
+Deep reference for GraphQL internals: federation, Relay ids and cursors,
+`@defer`/`@stream`, OneOf inputs, subscriptions, persisted queries, multipart
+uploads, query reshaping past WAFs. The attack workflow, tooling
+(`clairvoyance`, alias batching script), proof standard and disclosed reports
+are in `vulnerabilities/graphql_security` — load that first; load this one
+when the target uses the features above.
 
 ## Attack Surface
 
@@ -271,19 +276,10 @@ GET with query params
 6. **Federation probe** - Test `_service` and `_entities` for subgraph auth gaps
 7. **Edge cases** - Cursors, @defer/@stream, subscriptions, file uploads
 
-## Validation Requirements
+## Proof
 
-- Paired requests (owner vs non-owner) showing unauthorized access
-- Resolver-level bypass: parent checks present, child field exposes data
-- Transport parity proof: HTTP and WebSocket for same operation
-- Federation bypass: `_entities` accessing data without subgraph auth
-- Minimal payloads with exact selection sets and variable shapes
-- Document exact resolver paths that missed enforcement
-
-## Real-world patterns
-
-See `vulnerabilities/graphql_security` for the probe → signal table and public
-cases (HackerOne #489146 and #792927, Shopify #2207248, Mozilla #3782701,
-EXNESS #1864188). `search_disclosed_reports(query="graphql <operation>")` finds
-cases for a specific mutation or type.
+Proof standard, probe → signal table and public cases: `vulnerabilities/graphql_security`.
+For the features in this skill, also name the resolver path that missed
+enforcement (parent checked, child not; gateway checked, `_entities` not;
+HTTP checked, WebSocket subscription not) with the exact selection set.
 

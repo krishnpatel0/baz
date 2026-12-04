@@ -220,16 +220,8 @@ Transfer-Encoding: chunked<CRLF>Transfer-Encoding: x  # TE twice — inject actu
 4. **Obfuscate TE header** — try each obfuscation variant (tab, extra space, duplicate, non-standard value)
 5. **Confirm with differential response** — send two rapid identical requests; if second gets an unexpected response, socket is poisoned
 6. **Attempt bypass exploit** — craft a smuggled `GET /admin` or restricted endpoint and observe if back-end accepts it
-7. **Attempt capture** — poison with a partial POST pointing to a reflective endpoint; wait for a follow-up request to fill the buffer
+7. **Capture (own traffic only)** — poison with a partial POST to a reflective endpoint, then immediately send your *second account's* request on the same path so it fills the buffer; never leave a capture prefix waiting for real users
 8. **Test H2.CL/H2.TE** — repeat the same probes over HTTP/2 connections if the target supports HTTP/2
-
-## Validation
-
-1. Show a timing differential of 10+ seconds on the CL.TE or TE.CL probe and explain the mechanism
-2. Demonstrate a bypass: smuggle a request to `/admin` and receive a 200 response where a direct request returns 403
-3. For capture: show a subsequent user's `Cookie` or `Authorization` header appearing in the response of a controlled endpoint
-4. Confirm with a unique marker string in the smuggled prefix to rule out timing noise
-5. Provide the exact raw bytes of the smuggled request
 
 ## False Positives
 
@@ -238,14 +230,6 @@ Transfer-Encoding: chunked<CRLF>Transfer-Encoding: x  # TE twice — inject actu
 - HTTP/2 with full end-to-end HTTP/2 to back-end (no HTTP/1.1 downgrade, no desync surface)
 - WAF or proxy that normalizes TE/CL headers before forwarding (removes the ambiguity)
 
-## Impact
-
-- Authentication and authorization bypass by smuggling requests past front-end access controls
-- Cross-user session hijacking by capturing requests containing session tokens
-- Cache poisoning affecting all users of a cached resource
-- Internal service access bypassing IP-based restrictions enforced at the front-end
-- XSS delivery via response queue poisoning in shared connection contexts
-
 ## Pro Tips
 
 1. Use Burp Suite's HTTP Request Smuggler extension as a rapid scanner, but always confirm manually — false positives are common
@@ -253,7 +237,8 @@ Transfer-Encoding: chunked<CRLF>Transfer-Encoding: x  # TE twice — inject actu
 3. Keep smuggled prefixes short during detection; use the minimal body to confirm desync before attempting capture attacks
 4. H2.CL is the most impactful modern variant — many CDNs translate HTTP/2 to HTTP/1.1 and derive `Content-Length` from the `content-length` regular header sent in the HTTP/2 request (not a pseudo-header — inject it as a normal header field)
 5. In capture attacks, set `Content-Length` in the smuggled prefix larger than your partial body by 50–100 bytes to catch a full auth header from the next user
-6. Test during low-traffic periods first to avoid affecting real users; always get explicit authorization for capture attempts
+6. Every desync probe can hit a real user's request on a shared back-end connection: keep probes few, prefixes harmless (`GET /404-baz-<token>`), and capture attempts limited to your own accounts
+8. `curl`/`requests` normalise framing; send raw bytes over a TLS socket (script in `http2_desync`) and HTTP/2 frames with the `h2` library
 7. If timing probes are inconsistent, pipeline two requests over the same connection and look for unexpected response swapping
 
 ## Probe → signal (quick)
@@ -293,12 +278,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Timing table (control vs probe, 3 runs) and a **self-contained** differential: both requests yours, the second response showing the smuggled prefix's effect.
 - Impact demo only against your own second session (e.g. capture your own victim request into a stored field) and only with program permission.
+- The exact raw bytes sent, a unique marker in the smuggled prefix, and for an ACL bypass the direct 403 next to the smuggled 200.
 
 ## Triage reality
 
 - Rejected: scanner output without a differential, timing-only results on noisy endpoints.
 - Critical: capturing other users' requests/cookies, cache poisoning via desync, bypassing front-end access controls.
-
-## Summary
-
-HTTP request smuggling is eliminated by enforcing consistent TE/CL interpretation at every hop in the proxy chain, preferring end-to-end HTTP/2, and having back-end servers reject or normalize ambiguous requests. At the proxy level, never forward TE headers that were not present in the original request, and treat conflicting CL + TE as a hard error.

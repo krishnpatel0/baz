@@ -1,3 +1,8 @@
+---
+name: api_authz_matrices
+description: BOLA/BFLA at scale — building an endpoint x role x object authorization matrix with multiple accounts and testing every cell, instead of one endpoint at a time
+---
+
 # API Authorization Matrices — BOLA/BFLA at Scale
 
 > IDOR testing one endpoint at a time is how testers miss the actual finding. An
@@ -128,8 +133,11 @@ Authorization bugs hide in fields, not just paths:
 | BFLA | role B successfully invoking an admin operation |
 | matrix result | the rendered matrix as an artifact |
 
-The matrix itself is evidence — `impact/authz-matrix.md` in the bundle, every
-cell filled, the anomalous cells marked.
+The matrix itself is evidence — save it as `/workspace/pocs/authz-matrix.md`
+(kept in the data volume), every cell filled, the anomalous cells marked.
+`idor` has a ready replay script that fills the A / B / anonymous columns from
+captured requests. Each "observed ≠ expected" cell needs its own
+request/response pair (from `list_requests`) in the report.
 
 ## Anti-patterns
 
@@ -146,8 +154,4 @@ cell filled, the anomalous cells marked.
 - Shopify #2207248 — IDOR on billing GraphQL queries ($5,000).
 - X #1032468 — read-only OAuth app able to publish/delete.
 - GitLab #689314 — project templates copying private data across permission boundaries ($12,000).
-
-## Proof standard (Baz)
-
-- Keep the matrix itself (role × endpoint × expected × observed) in notes and attach it to the report; each "observed ≠ expected" cell needs its own request/response pair from `list_requests`.
 

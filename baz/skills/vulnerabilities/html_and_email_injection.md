@@ -36,6 +36,10 @@ not pay.
 | Markup in an address on a packing slip / PDF | layout control: hide the real address, add instructions |
 
 Use your own accounts as both sender and recipient; send to addresses you control.
+`YOUR-OOB` is an interactsh host (`interactsh-client -v`). Read what arrived with
+`read_mail` (the research mailbox and its `+tag` aliases), and look at the raw
+HTML part, not a rendered preview: the template may escape in the preview and
+not in the sent mail.
 
 ## Proof standard
 

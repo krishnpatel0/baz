@@ -31,10 +31,22 @@ grpcurl -insecure target.com:443 describe package.GetUserRequest
 | Reflection enabled | `list` / `describe` above — reflection on prod is itself worth noting (low) |
 | gRPC-Web front end | search JS bundles for `/package.Service/` paths and generated `*_pb.js` code (`proto.package.Msg.prototype`), see `reconnaissance/javascript_analysis` |
 | Mobile app | extract `.proto` descriptors: Android — `jadx` the APK, look for classes extending `GeneratedMessageLite`; `pbtk` extracts descriptors from binaries |
-| Nothing | decode captured traffic: strip the 5-byte gRPC frame header, `protoc --decode_raw < body.bin` to see field numbers and types |
+| Nothing | decode captured traffic: strip the 5-byte gRPC frame header and decode without a schema (below) to see field numbers and types |
 
-Proxying: Burp/Caido see gRPC-Web fine; for native gRPC use `grpcurl` directly or
-`grpc-ui`. Decode/encode bodies with `protoc --decode_raw` and the `blackboxprotobuf` Python module.
+Proxying: Burp/Caido see gRPC-Web fine; for native gRPC use `grpcurl` directly.
+There is no `protoc` in the sandbox; `blackboxprotobuf` (in the venv) decodes
+and re-encodes without a schema, which is all you need to tamper an id field:
+
+```python
+# /app/.venv/bin/python
+import blackboxprotobuf, struct
+body = open("body.bin", "rb").read()[5:]            # drop the gRPC frame header
+msg, typedef = blackboxprotobuf.decode_message(body)
+print(msg)                                          # {'1': 1234, '2': {'1': b'...'}}
+msg["1"] = 1235                                     # e.g. swap the object id
+out = blackboxprotobuf.encode_message(msg, typedef)
+open("tampered.bin", "wb").write(b"\x00" + struct.pack(">I", len(out)) + out)
+```
 
 ## Tests — probe and signal
 

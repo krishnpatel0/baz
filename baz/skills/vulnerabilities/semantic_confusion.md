@@ -142,6 +142,20 @@ Build a bounded matrix from relevant axes instead of blindly combining everythin
 
 Select axes supported by evidence from the target. Record which component saw which representation.
 
+### Concrete probes that pay most often
+
+| Boundary | Pair to send (control → variant) | Disagreement it reveals |
+|---|---|---|
+| Email lookup vs delivery (reset, invite, magic link) | `victim@target.com` → `Victim@Target.com`, `victim@target.com.` (trailing dot), `vıctim@` (dotless ı), `victim@tarğet.com` (IDN), `victim+x@`, `"victim"@` | lookup normalises and matches your test victim; mail goes to the literal string you control |
+| Domain ownership checks (SSO domain claim, allowlisted email domains, custom domains) | `target.com` → `target.com.`, `TARGET.com`, `xn--` form, `target.com%00.you.com` | verification on one form, authority granted for another (Shopify #1086108 trailing-dot FQDN takeover, $3,100) |
+| URL validator vs fetcher/browser | `https://ok.com` → `https://ok.com@you.com`, `https://you.com\@ok.com`, `https://ok.com%2f@you.com`, `https:/\you.com`, `https://ok.com.you.com` | validator sees `ok.com`, consumer goes to `you.com` (`ssrf`, `open_redirect`) |
+| JSON parser A vs B (gateway vs service) | `{"role":"user","role":"admin"}`, `{"role":"user\ud800"}`, `{"__proto__":{}}`, very large numbers `1e400` | first-key vs last-key, invalid-surrogate handling, number precision |
+| Content type for validator vs handler | `Content-Type: application/json;charset=x, text/plain`, duplicate `Content-Type` headers | WAF parses one body format, app another |
+| Username uniqueness vs login | register `admin ` (trailing space), `ADMIN`, `аdmin` (Cyrillic а), `admin​` | two accounts the system later treats as one |
+
+Run each pair against your own accounts and domains only; a match proves nothing
+until the authority (token, session, membership) lands on the identity you control.
+
 ### Repeatable Harnesses
 
 - For two local parsers, canonicalizers, or validator/consumer functions, load `hypothesis` and express the expected relationship as a property. Bound sizes/examples and keep the minimized disagreement as a regression test.
@@ -218,7 +232,3 @@ A valid confusion finding should include:
 ## Triage reality
 
 - The differential itself is not the finding; what it bypasses is (auth check, allowlist, sanitizer). Report it under that impact, with the two parsers named.
-
-## Summary
-
-Semantic confusion exists when a security decision and a privileged consumer disagree about the meaning of the same attacker-influenced data. Model the entire transformation lifecycle, isolate one disagreement at a time, and prove both interpretations. The reusable unit is the boundary and its invariant—not a CVE-specific string.

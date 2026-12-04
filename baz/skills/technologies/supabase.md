@@ -79,6 +79,23 @@ Security testing for Supabase applications. Focus on mis-scoped Row Level Securi
 - Admin/staff (if available)
 - Check if `service_role` key leaked in client bundle or Edge Function responses
 
+```bash
+U=https://<ref>.supabase.co; K=<anon or publishable key from the bundle>   # grep 'supabase.co' and 'eyJ' / 'sb_publishable_' in js/files
+# every table PostgREST exposes, with columns: the OpenAPI document
+curl -s "$U/rest/v1/" -H "apikey: $K" | jq -r '.definitions | keys[]'
+# read with the anon key (RLS off or USING (true) = rows come back)
+curl -s "$U/rest/v1/<table>?select=*&limit=3" -H "apikey: $K"
+# self sign-up (often allowed even when the UI is invite-only), then repeat as that user
+curl -s "$U/auth/v1/signup" -H "apikey: $K" -H 'Content-Type: application/json' -d '{"email":"<you+sb1@your-mailbox>","password":"<strong>"}'
+T=$(curl -s "$U/auth/v1/token?grant_type=password" -H "apikey: $K" -H 'Content-Type: application/json' -d '{"email":"<you+sb1@...>","password":"<strong>"}' | jq -r .access_token)
+curl -s "$U/rest/v1/<table>?select=*&limit=3" -H "apikey: $K" -H "Authorization: Bearer $T"
+# RPC functions (SECURITY DEFINER bypasses RLS) and storage buckets
+curl -s "$U/rest/v1/rpc/<fn>" -H "apikey: $K" -H 'Content-Type: application/json' -d '{}'
+curl -s "$U/storage/v1/bucket" -H "apikey: $K" -H "Authorization: Bearer $T"
+```
+
+Report counts and one redacted row; write tests insert one `baz-<token>` row you then delete.
+
 ## Key Vulnerabilities
 
 ### Row Level Security (RLS)

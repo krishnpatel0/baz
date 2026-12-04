@@ -58,8 +58,9 @@ q(){ python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))'
 sg(){ curl -s -m 90 "https://sourcegraph.com/.api/search/stream?q=$(q "context:global $1 count:200")" \
       | grep -A1 '^event: matches' | grep -o '"repository":"[^"]*"\|"path":"[^"]*"\|"commit":"[^"]*"'; }
 
-# GitHub API without a token (60 requests/hour): orgs, members, their repos and gists
-gh(){ curl -s -m 30 -H 'Accept: application/vnd.github+json' "https://api.github.com/$1"; }
+# GitHub API: orgs, members, their repos and gists. With $GITHUB_TOKEN (when configured)
+# 5,000 requests/hour; without it 60/hour shared by every agent, so spend them carefully.
+gh(){ curl -s -m 30 -H 'Accept: application/vnd.github+json' ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} "https://api.github.com/$1"; }
 
 # Postman public network (25 results per page; pm QUERY [from])
 pm(){ curl -s -m 60 -A 'Mozilla/5.0' -X POST https://www.postman.com/_api/ws/proxy -H 'Content-Type: application/json' \
@@ -117,7 +118,7 @@ Scan the org and each employee's repositories with full history (verified
 secrets only, so the output is short):
 
 ```bash
-trufflehog github --org=ORG --only-verified --no-update
+trufflehog github --org=ORG --only-verified --no-update ${GITHUB_TOKEN:+--token=$GITHUB_TOKEN}
 trufflehog git https://github.com/USER/REPO --only-verified --no-update
 ```
 

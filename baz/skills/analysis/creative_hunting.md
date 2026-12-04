@@ -1,3 +1,8 @@
+---
+name: creative_hunting
+description: Finding bugs with no class name yet — reasoning about assumptions, trust boundaries, state machines and feature interactions when the checklists come up empty
+---
+
 # Creative Hunting — Beyond the Textbook
 
 > This skill exists for the bugs that have no class name yet. The other skills
@@ -18,7 +23,7 @@ not the code:
 | Assumption | How to test it |
 |---|---|
 | "This endpoint is only called by our frontend" | call it directly, with odd parameters |
-| "Users will only upload images" | send a polyglot, an SVG with scripts, a zip bomb, a 0-byte file |
+| "Users will only upload images" | send a polyglot, an SVG with scripts, a zip with `../` or symlink entries, a 0-byte file (no zip bombs — `application_dos`) |
 | "IDs are unguessable" | where else do they leak? (emails, share links, other endpoints) |
 | "This field is read-only" | include it in a PUT/PATCH body |
 | "The mobile app is the only API consumer" | is there a `/api/v1/` the webapp abandoned? |

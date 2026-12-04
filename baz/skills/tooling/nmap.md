@@ -38,7 +38,7 @@ Common patterns:
 - Very small important-port pass:
   `nmap -n -Pn -p 22,80,443,8080,8443 --open -T4 --max-retries 1 --host-timeout 90s <host>`
 - Service/script enrichment on discovered ports:
-  `nmap -n -Pn -sV -sC -p <comma_ports> --script-timeout 30s --host-timeout 3m -oA nmap_services <host>`
+  `nmap -n -Pn -sV --script "default and safe" -p <comma_ports> --script-timeout 30s --host-timeout 3m -oA nmap_services <host>`
 - No-root fallback:
   `nmap -n -Pn -sT --top-ports 100 --open --host-timeout 90s <host>`
 
@@ -75,6 +75,10 @@ If uncertain, query web_search with:
 | SSH/RDP/HTTPS open | not a finding by itself | move on unless a version is vulnerable |
 | `tcpwrapped` | connection accepted then closed | often a proxy/load balancer — try the service protocol directly |
 
-Keep scans to in-scope IPs you have tied to the target, default timing (`-T3`),
-and `--top-ports` before full ranges. NSE: stick to `default,safe` scripts.
+Keep scans to in-scope IPs you have tied to the target (check
+`/workspace/program/policy.md` — many programs forbid port scanning), and
+`--top-ports` before full ranges. `-T4 --max-retries 1` is fine for a few hosts;
+drop to `-T3` or lower for fragile or rate-limited targets. NSE: only
+`--script "default and safe"` (plain `-sC` also runs intrusive default scripts);
+never `brute`, `dos`, `exploit`, `intrusive` or `vuln` categories.
 

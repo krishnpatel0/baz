@@ -76,6 +76,23 @@ For each controller and method, identify:
 - Method-level guards (`@UseGuards` on individual handlers)
 - `@Public()` or `@SkipThrottle()` decorators that bypass protection
 
+**Black-box fingerprints and quick probes**
+- Nest error shape: `{"statusCode":404,"message":"Cannot GET /x","error":"Not Found"}`; validation errors as arrays of messages (`"property x should not exist"` = `forbidNonWhitelisted`, a list of `must be a string` = class-validator).
+- Extra-field probe: add `"role":"admin","isAdmin":true` to a create/update body. `property role should not exist` → whitelisting on; silent 2xx → re-read the object (`mass_assignment`).
+- Socket.IO gateway (Nest's default WS adapter) without auth: connect raw and emit an event the frontend uses (names from the bundle: `socket.emit("...")`):
+
+  ```python
+  import asyncio, websockets
+  async def m():
+      async with websockets.connect("wss://t/socket.io/?EIO=4&transport=websocket") as ws:
+          print(await ws.recv())            # 0{"sid":...} handshake
+          await ws.send("40")               # connect to the default namespace (add auth: '40{"token":"..."}')
+          print(await ws.recv())
+          await ws.send('42["getUserData",{"id":"<other user id>"}]')
+          print(await asyncio.wait_for(ws.recv(), 5))
+  asyncio.run(m())
+  ```
+
 ## Key Vulnerabilities
 
 ### Adapter and Schema Version Boundaries

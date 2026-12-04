@@ -141,13 +141,6 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 6. **Cross-channel** - Test across web, API, GraphQL, WebSocket
 7. **Confirm durability** - Verify state changes persist and are reproducible
 
-## Validation
-
-1. Single request denied; N concurrent requests succeed where only 1 should
-2. Durable state change proven (ledger entries, inventory counts, role/flag changes)
-3. Reproducible under controlled synchronization (HTTP/2, last-byte sync) across multiple runs
-4. Evidence across channels (e.g., REST and GraphQL) if applicable
-5. Include before/after state and exact request set used
 
 ## False Positives
 
@@ -156,12 +149,6 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 - Visual-only glitches without durable state change
 - Rate limits that reject excess with atomic counters
 
-## Impact
-
-- Financial loss (double spend, over-issuance of credits/refunds)
-- Policy/limit bypass (quotas, single-use tokens, seat counts)
-- Data integrity corruption and audit trail inconsistencies
-- Privilege or role errors due to concurrent updates
 
 ## Pro Tips
 
@@ -234,7 +221,3 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: duplicate likes/follows/votes with no business impact, races that only create duplicate harmless rows.
 - Paid: money/credit duplication, limit bypass on paid features, auth/verification bypass, 2FA/OTP rate-limit bypass.
-
-## Summary
-
-Concurrency safety is a property of every path that mutates state. If any path lacks atomicity, proper isolation, or idempotency, parallel requests will eventually break invariants.

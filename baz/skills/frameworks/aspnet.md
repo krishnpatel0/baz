@@ -30,10 +30,17 @@ hidden fields (WebForms), `.aspx`/`.ashx`/`.asmx`/`.axd` extensions,
 | `BinaryFormatter`, `NetDataContractSerializer`, `LosFormatter`, `Json.NET` with `TypeNameHandling` ≠ None (`"$type"` in JSON) | deserialization | `insecure_deserialization` (`ysoserial.net` gadgets) |
 | Blazor Server / SignalR | invoke hub methods as low-priv; JS interop trust | `protocols/websocket` |
 | Exchange/SharePoint/ADFS on the same estate | product-specific n-days | `exploitation/product_exploits`, `version_1day` |
+| ASP.NET Core: `/appsettings.json`, `/appsettings.Development.json`, `/appsettings.Production.json`, `/web.config` on Kestrel behind IIS | connection strings, JWT signing keys, API keys | `secret_validation`; a JWT key forges any user (`authentication_jwt`) |
+| ASP.NET Core: `ASPNETCORE_ENVIRONMENT=Development` signs: developer exception page with source, `/swagger`, `/_framework/` debug symbols | full stack trace and routes | routes into `hidden_surface`, versions into `cve_queue` |
+| ASP.NET Core Identity / Data Protection: `.AspNetCore.Cookies` with keys from a leaked key ring or default persisted keys | forged auth cookie | proof with your own account first |
+| `[Authorize]` missing on one action of a controller, or `[AllowAnonymous]` inherited; minimal APIs without `RequireAuthorization()` | unauthenticated access to one route | `broken_function_level_authorization` |
 
-Tools: `badsecrets` (`pip install badsecrets`) checks ViewState/cookies against
-known keys; `ysoserial.net` (Windows/.NET — generate payloads off-target only if
-the program permits RCE proof); IIS short-name scanner via `nuclei -tags iis`.
+Tools: `badsecrets` (installed) checks ViewState/cookies/JWTs against known
+keys: `badsecrets -u https://H/page.aspx` fetches a page and checks every
+secret it carries, or `badsecrets "<__VIEWSTATE value>" "<__VIEWSTATEGENERATOR>"`;
+`ysoserial.net` is Windows/.NET (generate payloads off-target only if the
+program permits RCE proof); IIS 8.3 short names with `shortscan https://H/`
+(then expand the prefixes with `hidden_surface` words), or `nuclei -tags iis`.
 
 ## Real-world patterns
 

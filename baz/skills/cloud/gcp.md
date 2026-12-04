@@ -174,13 +174,6 @@ curl -H "Metadata-Flavor: Google" \
 - SA token from metadata has only `devstorage.read_only` on single bucket (note scope, not full breach)
 - `403` on bucket HEAD indicating existence but not readable content
 
-## Impact
-
-- Mass data exfiltration from GCS/BigQuery/Cloud SQL backups
-- Project or org compromise via SA key theft or IAM escalation
-- Lateral movement from GKE pod to cloud control plane
-- Regulatory exposure (PII in public buckets or exports)
-
 ## Pro Tips
 
 1. Always check both `gsutil iam get` and anonymous `curl` — IAM and ACL layers differ
@@ -202,7 +195,3 @@ curl -H "Metadata-Flavor: Google" \
 - Metadata reached via SSRF: high/critical — stop at the service-account email (`exploitation/post_exploitation`).
 - Public GCS buckets with intended public content: not a finding; `allUsers` write or sensitive listings: high.
 - Firebase/Firestore rules belong to `technologies/firebase`.
-
-## Summary
-
-GCP security requires least-privilege IAM, no public data paths, tight metadata/scopes on compute, and protected service account keys. Enumerate from any credential or shell — even read-only GCS access often reveals escalation artifacts.

@@ -1,8 +1,17 @@
+---
+name: graphql_security
+description: GraphQL testing — introspection and schema recovery without it (clairvoyance), field- and object-level authorization, batching and alias abuse, injection through arguments
+---
+
 # GraphQL Security
 
 > GraphQL gives attackers a query language. The endpoint is one URL; the attack
 > surface is the entire schema. The work is introspection → authorization matrix
 > → batching/depth abuse → injection via variables.
+
+This is the workflow and proof skill. Federation (`_entities`, `_service`),
+subscriptions, `@defer`/`@stream`, Relay cursors, OneOf inputs, persisted
+queries, multipart uploads and WAF query reshaping are in `protocols/graphql`.
 
 ## Recon
 
@@ -98,20 +107,32 @@ and a finding about the rate limiter, not just GraphQL.
 | introspection | the recovered schema saved as an artifact |
 | batching | request JSON array + N side effects observed |
 
-Save the **introspected schema** in the bundle — `impact/schema.graphql` — and
-the exact queries used. A GraphQL finding without its queries is not
+Save the **introspected schema** as `/workspace/pocs/schema.json` (kept in the
+data volume) and the exact queries used. A GraphQL finding without its queries is not
 reproducible.
 
 ## Tooling
 
 ```bash
 # schema recovery and testing
-clairvoyance -u https://target/graphql -o schema.json
-# query testing
-inql                                    # Burp extension
-# batch abuse
-ffuf -w aliases.txt -u https://target/graphql -X POST -H 'Content-Type: application/json' -d @batch.json
+clairvoyance https://target/graphql -o /workspace/pocs/schema.json -H "Authorization: Bearer <A>"
+#   -w <wordlist> to seed field names (words from the JS bundle work best), -p slow on rate-limited targets
+# query testing: build queries from the recovered schema with jq/python and send them with curl
 ```
+
+Alias batching in Python (one request, N operations — the OTP/login
+rate-limit test):
+
+```python
+import json, requests
+ops = " ".join(f'a{i}: verifyOtp(code:"{i:06d}"){{ok}}' for i in range(100))
+r = requests.post("https://target/graphql", json={"query": f"mutation {{ {ops} }}"},
+                  headers={"Authorization": "Bearer <A>"}, timeout=30)
+print(r.status_code, [k for k, v in (r.json().get("data") or {}).items() if v and v.get("ok")])
+```
+
+Keep it bounded (one batch of 100 including your real code) and on your own
+account.
 
 ## Anti-patterns
 

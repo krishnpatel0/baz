@@ -147,14 +147,6 @@ When `TypeNameHandling` != `None`.
 5. **Minimal PoC** — Demonstrate code execution or critical logic bypass with least destructive command
 6. **Session/cookie focus** — Deserialize server-side session stores (Java, PHP) early
 
-## Validation
-
-1. Demonstrate attacker-controlled object graph reaches dangerous sink (unmarshal/readObject)
-2. Show impact: RCE (bounded command), auth bypass object, or privilege field manipulation
-3. Provide encoded payload and exact injection point (cookie name, parameter, header)
-4. Confirm on fixed version or alternate instance that identical payload fails safely
-5. Document library/version and gadget chain class names for remediation
-
 ## False Positives
 
 - Base64 data is encrypted or signed with verified HMAC before deserialization
@@ -171,13 +163,6 @@ When `TypeNameHandling` != `None`.
 - Type confusion: JSON array vs object hitting different deserializer branches
 - Unicode/UTF-7 smuggling in PHP serialized strings (legacy contexts)
 
-## Impact
-
-- Remote code execution on application servers
-- Authentication bypass via forged session objects
-- Privilege escalation through manipulated role/admin fields in deserialized classes
-- Full application compromise in Java/PHP/.NET stacks with known gadget libraries
-
 ## Pro Tips
 
 1. Always fingerprint versions before firing ysoserial — wrong chain wastes time and noise
@@ -190,7 +175,7 @@ When `TypeNameHandling` != `None`.
 
 ## Tooling
 
-Payload generation is the practitioner's core tool here. The sandbox has `git`/`python`/`go` and **interactsh-client** (OAST); add a JRE or `php-cli` if you need the Java/PHP generators.
+Payload generation is the practitioner's core tool here. In the sandbox: `ysoserial` (wrapper on `PATH`, Java included), **interactsh-client** (OAST), and the `phpggc` source in `/opt/phpggc` — there is no `php-cli`, so read the chain's `chain.php`/`gadgets.php` in `/opt/phpggc/gadgetchains/<Framework>/` and hand-build the serialized string in Python (format `O:<len>:"<Class>":<n>:{s:<len>:"<prop>";...}`; protected props are `\0*\0name`, private `\0Class\0name`). No ysoserial.net (no .NET runtime).
 
 | Tool | Language / format | Use |
 |------|-------------------|-----|
@@ -201,10 +186,11 @@ Payload generation is the practitioner's core tool here. The sandbox has `git`/`
 
 ```
 # Java: prove the sink with a no-exec DNS oracle BEFORE any RCE chain
-java -jar ysoserial.jar URLDNS "http://$(interactsh-client -json | jq -r .host)" | base64 -w0
+# (start `interactsh-client -v` in another shell and copy its <id>.oast.fun host)
+ysoserial URLDNS "http://jdeser.<id>.oast.fun" | base64 -w0
 
-# PHP: generate a Laravel POP chain (base64), fast path via a framework gadget
-./phpggc -b Laravel/RCE9 system id
+# PHP: list the chains for the fingerprinted framework, then hand-build (no php-cli)
+ls /opt/phpggc/gadgetchains/Laravel/RCE/
 ```
 
 Confirm the sink with a callback (`URLDNS` / interactsh OAST) before firing a command-exec chain, and match the chain to the fingerprinted library version — the wrong chain just adds noise.
@@ -234,12 +220,9 @@ Chain selection and adaptation: `exploitation/deserialization_gadgets`.
 ## Proof standard (Baz)
 
 - Out-of-band proof first (URLDNS/DNS callback with a unique token), then — only if the program permits — one harmless command marker.
+- The encoded payload, the exact injection point (cookie, parameter, header), the library/version and gadget chain name.
 
 ## Triage reality
 
 - A serialized blob alone is not a finding; signed/encrypted blobs you can't forge are not exploitable without the key.
 - Proven deserialization of attacker data is high; RCE is critical.
-
-## Summary
-
-Treat every deserialization of untrusted data as critical. Safe patterns use JSON schema validation without type polymorphism, `yaml.safe_load`, signed encrypted tokens, or no custom serialization at all. Prove impact with callback or bounded execution — not just error stack traces.

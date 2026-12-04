@@ -13,7 +13,7 @@ other skills.
 
 ## Collect
 
-Collect every script URL from the URL history and the crawl (`urls/js.txt`, `katana -jc` output), keep the live ones (`httpx -l js.txt -mc 200 -silent`), and download them at a low rate into `/workspace/recon/<domain>/js/`. Mine the whole folder at once: endpoints (`grep -ohE "[\"'](/[A-Za-z0-9_./?=&-]{3,})[\"']" js/* | sort -u`), full URLs and internal hosts, and secrets (`trufflehog filesystem js/ --no-update`, `jsniper.sh`, JS-Snooper). Record new endpoints and hosts with `record_surface`, and secrets as leads for `secret_validation`. Then go deeper by hand where a bundle matters (source maps, chunks, sinks).
+Collect every script URL from the URL history and the crawl (`urls/js.txt`, `katana -jc` output, `getJS -input live/live.txt -complete`), keep the live ones in `/workspace/recon/<domain>/js/js_urls.txt` (`httpx -l urls/js.txt -mc 200 -silent`), and download them at a low rate into `js/files/`. Mine the whole folder at once: endpoints into `js/endpoints.txt` (`jsluice urls js/files/*.js`, or `grep -ohE "[\"'](/[A-Za-z0-9_./?=&-]{3,})[\"']" js/files/* | sort -u`), full URLs and internal hosts, and secrets into `js/secrets.txt` (`trufflehog filesystem js/files/ --no-update`, `jsluice secrets`, `~/tools/jsniper.sh/jsniper.sh`, `~/tools/JS-Snooper/js_snooper.sh`). Record new endpoints and hosts with `record_surface`, and secrets as leads for `secret_validation`. Then go deeper by hand where a bundle matters (source maps, chunks, sinks).
 
 
 | Source | How |
@@ -28,8 +28,8 @@ Collect every script URL from the URL history and the crawl (`urls/js.txt`, `kat
 Download into the sandbox workspace and work on files, not on the browser:
 
 ```bash
-mkdir -p js && cd js
-cat ../js_urls.txt | sort -u | while read u; do curl -sk "$u" -o "$(echo "$u" | md5sum | cut -c1-12).js"; done
+cd /workspace/recon/<domain>/js && mkdir -p files && cd files
+sort -u ../js_urls.txt | while read u; do curl -sk "$u" -o "$(echo "$u" | md5sum | cut -c1-12).js"; sleep 0.2; done
 # source maps → original files
 for f in *.js; do u=$(grep -o 'sourceMappingURL=[^ ]*' "$f" | cut -d= -f2); [ -n "$u" ] && echo "$f $u"; done
 python3 - <<'E'
@@ -42,6 +42,7 @@ for m in pathlib.Path(".").glob("*.map"):
 E
 ```
 
+For a single remote map, `sourcemapper -url <bundle>.js.map -output src/` does the same.
 With recovered source, switch to white-box methods: `opengrep` rules and the
 `custom/source_aware_sast` skill.
 
@@ -61,7 +62,7 @@ With recovered source, switch to white-box methods: `opengrep` rules and the
 | `addEventListener\(['"]message`, `postMessage\(` | message handlers | check origin validation — `browser_security` |
 | `location\.(href|assign|replace)\s*=`, `window\.open\(` | client-side redirects | `open_redirect` |
 | `__proto__`, `merge\(`, `extend\(`, `deepmerge`, `$.extend\(true` | prototype-pollution gadgets | `prototype_pollution` |
-| `"version"`, `/\d+\.\d+\.\d+/` near library names | library versions | `retire --path js/` for known-vulnerable libraries, then `cve_queue` |
+| `"version"`, `/\d+\.\d+\.\d+/` near library names | library versions | `retire --jspath js/files` for known-vulnerable libraries, then `cve_queue` |
 | Request bodies built in code (`{ userId: ..., role: ... }`) | parameter names the server accepts | feed to `parameter_discovery` and `mass_assignment` |
 
 A compact endpoint extractor:

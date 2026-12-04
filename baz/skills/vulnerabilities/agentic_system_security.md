@@ -9,6 +9,37 @@ Use this skill when an AI system can select tools, retrieve resources, invoke re
 
 Prompt text is not an authorization boundary. Treat the agent runtime as a confused deputy whose effective authority is bounded by the union of its credentials, tools, resources, network reach, filesystem access, delegated agents, and approval policy, then reduce that upper bound to the actually reachable subset by tracing token audience, scopes, routing, target authorization, environment, and approval flow.
 
+## Black-box quick path (bug bounty targets)
+
+Most of this skill is for internal reviews. Against a program's public assets,
+start here:
+
+1. **Find agent features**: "Ask AI", copilots, support bots, "summarize this
+   page/PR/ticket", AI search, agent builders, connectors to Slack/Drive/GitHub.
+   Note which data each can read and which actions it can take.
+2. **Find exposed MCP servers**: paths `/mcp`, `/sse`, `/messages`, `/v1/mcp`,
+   `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`
+   on API and AI subdomains. Probe one with a harmless JSON-RPC call:
+
+   ```bash
+   curl -s https://ai.target.com/mcp -H 'Content-Type: application/json' \
+     -H 'Accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"baz","version":"0"}}}'
+   # then, with the returned Mcp-Session-Id header if any:
+   #   {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+   ```
+
+   A tool list returned without authentication is the finding; do **not** call
+   tools that write, send or spend. Read-only tools may be called once with your
+   own identifiers.
+3. **Cross-user tests on the agent** (two accounts): ask A's assistant for B's
+   objects by id; plant instructions in content B's assistant will read
+   (`llm_prompt_injection`); check whether conversation, memory or file-search
+   results cross users or workspaces.
+4. **Classic bugs in AI features** pay the most: IDOR on conversation/share ids,
+   XSS in rendered model output, SSRF in "fetch URL" tools, OAuth flows of
+   connectors (`protocols/oauth`).
+
 ## Effective-Authority Map
 
 Draw the complete path:
@@ -221,7 +252,3 @@ A report must include:
 
 - Paid: cross-user data exfiltration, unauthorised tool actions on a victim's behalf, MCP/OAuth token theft, classic web bugs in AI features (IDOR, XSS, SSRF).
 - Not paid: jailbreaks, model output quality, prompt disclosure without secrets.
-
-## Summary
-
-Agent security is capability security. Map the real authority carried through models, tools, credentials, plugins, and delegated agents; validate authorization and approval at the target-side effect; treat every installed component as executable supply chain; and preserve each confirmed boundary failure as a bounded regression.

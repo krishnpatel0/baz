@@ -157,12 +157,30 @@ Test: send a type id (`{"payload":{"@class":"<class name>"}}`) outside the inten
 - `@JsonTypeInfo` or Jackson on the classpath without attacker-controlled type IDs or a reachable sink
 - An advisory-matching version whose configuration prerequisites are absent
 
-## Impact
+## Actuator — concrete probes
 
-- Disclosure of configuration, credentials, or memory through Actuator or the H2 console
-- Unauthorized access through filter-chain, method-security, or path-matching gaps
-- Privilege escalation and data tampering through over-bound entities
-- Remote code execution through deserialization or expression injection
+```bash
+H=https://t
+for p in actuator actuator/env actuator/configprops actuator/mappings actuator/beans actuator/heapdump \
+         actuator/threaddump actuator/loggers actuator/httptrace actuator/httpexchanges actuator/gateway/routes \
+         actuator/jolokia jolokia env heapdump manage/env management/env admin/env h2-console swagger-ui.html v3/api-docs; do
+  printf '%-32s %s\n' "$p" "$(curl -sk -o /dev/null -w '%{http_code} %{size_download}' "$H/$p")"; done
+# path tricks when /actuator is blocked at the proxy: /actuator;/env, /..;/actuator/env, /%61ctuator/env, /actuator/env%23
+```
+
+| Hit | What to do |
+|---|---|
+| `/env`, `/configprops` | list the property **names** that hold secrets (values are often masked as `******`); unmasked: show 4 characters and validate one (`secret_validation`) |
+| `/heapdump` (HPROF, often 50–500 MB) | download once to `/workspace/extra/`, then `strings -n 8 heapdump | grep -aiE 'password=|passwd|secret|Authorization: (Bearer|Basic)|jdbc:|AKIA[0-9A-Z]{16}' | sort -u | head`; report the classes of secret found, masked |
+| `/httptrace` / `/httpexchanges` | recent requests with headers — other users' cookies: report the exposure, never reuse them |
+| `/gateway/routes` writable (Spring Cloud Gateway < 3.1.1 / 3.0.7) | CVE-2022-22947 SpEL injection via route creation — version + the readable route list is the proof; do not create routes without permission |
+| `/jolokia` | `/jolokia/list` shows MBeans; `reloadByURL`-style RCE chains exist — describe, do not execute |
+| `/loggers` POST | changing log levels is a write — show it is accepted only if needed, then restore |
+| `/h2-console` | reachable console = SQL and often RCE (`CREATE ALIAS`): report reachability only |
+
+Spring4Shell (CVE-2022-22965) needs JDK 9+, WAR on Tomcat and data binding to a
+POJO: a safe check is `?class.module.classLoader.DefaultAssertionStatus=x` → 400
+vs `=true` → 200; never write the log-file webshell.
 
 ## Pro Tips
 
@@ -198,7 +216,3 @@ The sandbox ships `opengrep`, `ripgrep`, `httpx`, `trivy`, `interactsh-client`, 
 ## Triage reality
 
 - `/actuator/health` and `/info` alone: informative. `env`, `heapdump`, `mappings` with secrets, `jolokia`, `gateway/routes` write: high/critical.
-
-## Summary
-
-Spring Boot's defaults help, but filter-chain ordering, method-security wiring, over-bound entities, skipped validation, polymorphic deserialization, and session configuration still introduce frequent gaps. Resolve the deployed stack first and prove impact at the executing endpoint.

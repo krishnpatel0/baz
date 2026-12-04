@@ -148,14 +148,6 @@ Do not assign Confidentiality Low merely because information helps reconnaissanc
 4. **Enumerate artifacts** - DVCS folders, backups, config endpoints, source maps, client bundles, API docs
 5. **Correlate to impact** - Versions→CVE, paths→LFI/RCE, keys→cloud access, schemas→auth bypass
 
-## Validation
-
-1. Provide raw evidence (headers/body/artifact) and explain exact data revealed
-2. Determine intent: cross-check docs/UX; classify per triage rubric
-3. Attempt minimal, reversible exploitation or present a concrete step-by-step chain
-4. Show reproducibility and minimal request set
-5. Bound scope (user, tenant, environment) and data sensitivity classification
-6. Map each non-None CVSS impact metric to evidence of actual restricted disclosure, modification, or service interruption
 
 ## False Positives
 
@@ -165,12 +157,6 @@ Do not assign Confidentiality Low merely because information helps reconnaissanc
 - Version banners with no exposed vulnerable surface and no chain
 - Owner-visible-only details that do not cross identity/tenant boundaries
 
-## Impact
-
-- Accelerated exploitation of RCE/LFI/SSRF via precise versions and paths
-- Credential/secret exposure leading to persistent external compromise
-- Cross-tenant data disclosure through exports, caches, or mis-scoped signed URLs
-- Privacy/regulatory violations and business intelligence leakage
 
 ## Pro Tips
 
@@ -196,7 +182,32 @@ Do not assign Confidentiality Low merely because information helps reconnaissanc
 | Third parties: tokens/PII in URLs leaking via `Referer`, analytics, logs | token at a third party |
 
 Quick wordlist pass for exposed files:
-`ffuf -u https://target/FUZZ -w /opt/wordlists/discovery/quickhits.txt -mc 200,206 -fs <404 size>`.
+`ffuf -u https://target/FUZZ -w /opt/wordlists/discovery/quickhits.txt -mc 200,206 -fs <404 size>`
+(`backup.txt` for backup names, `spring-boot.txt` for actuator paths).
+
+### Exposed `.git` — prove it, then mine it
+
+```bash
+T=https://target.com
+curl -s $T/.git/HEAD                       # "ref: refs/heads/main" = real repo, not a soft-404
+curl -s $T/.git/config                     # remote URL, sometimes credentials in it
+curl -s $T/.git/logs/HEAD | tail -5        # recent commits: author, message
+# one object proves source read: take a hash from logs/HEAD
+h=<40-hex>; curl -s $T/.git/objects/${h:0:2}/${h:2} | python3 -c "import sys,zlib;print(zlib.decompress(sys.stdin.buffer.read())[:400])"
+```
+
+There is no git dumper in the sandbox. When the index is readable, walk it in
+Python (`/.git/index` lists every path and blob hash; fetch each blob as above)
+into `/workspace/extra/<host>-git/`, then `gitleaks dir` / `trufflehog filesystem`
+on it. Report counts and file names; validate any secret per
+`reconnaissance/secret_validation`.
+
+### Source maps
+
+`sourcemapper -url https://target.com/static/js/main.abc.js.map -output /workspace/extra/<host>-src`
+rebuilds the original tree; grep it for `apiKey`, `secret`, internal hosts and
+admin routes (`reconnaissance/javascript_analysis`). A map with no secrets or
+restricted logic is informational.
 
 ## Real-world patterns
 
@@ -222,12 +233,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - The exact field and whose data it is (your second account's, or redacted samples), the request that returns it, and why it's not intended to be visible.
 - For secrets: validate per `reconnaissance/secret_validation` and show the identity/privilege, never use it.
 - Counts over content: "endpoint returns email+phone for any of ~N users" with one redacted example.
+- Every non-None CVSS impact metric needs evidence of restricted data actually exposed; a version, path or hostname alone scores C:N (Triage Rubric above).
 
 ## Triage reality
 
 - Informative: versions, stack traces without secrets, internal IPs, `robots.txt`, usernames/emails already public, "verbose headers".
 - Paid: PII of other users, credentials/tokens/API keys that work, source code with secrets, other tenants' data.
-
-## Summary
-
-Information disclosure is an amplifier. Convert leaks into precise, minimal exploits or clear architectural risks.

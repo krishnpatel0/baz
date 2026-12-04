@@ -119,11 +119,40 @@ Authorization servers must support PKCE, public clients must use it, and confide
 
 ## Advanced Techniques
 
+**"Dirty dancing": stealing codes and tokens from non-happy paths**
+
+Most OAuth flows are safe on the happy path. The code or token leaks when the
+flow is pushed onto a path the developers never looked at, and a gadget on that
+page hands the URL to the attacker:
+
+1. Break the flow on purpose, so the victim lands on a page that still has the
+   `code`/`access_token` in its URL but does not consume it:
+   - an invalid or attacker-chosen `state` (the client shows an error page);
+   - switch `response_type` (`code` → `code id_token` or `token`) so the
+     secret moves to the fragment, which the client page does not expect;
+   - switch `response_mode` (`query`, `fragment`, `form_post`, `web_message`);
+   - an allowed-but-unexpected `redirect_uri` path on the same origin (an
+     article page, a 404 page, a help center on the same host).
+2. On the landing page, find a gadget that reads `location` and sends it out:
+   - a `postMessage` listener or sender that posts `location.href` to any
+     origin (`postMessage(..., "*")`), reachable from an attacker page that
+     opened the flow with `window.open`;
+   - third-party scripts (analytics, chat widgets) that record the full URL;
+   - `window.name` or an iframe the attacker page can still read;
+   - Referer to an external resource on that page when the code is in the
+     query string.
+3. Prove with your own two accounts: the attacker page opens the
+   authorization URL for the victim's logged-in session at the IdP, receives
+   the code/token through the gadget, and the attacker completes login with it.
+
+Silent-login flows (`prompt=none`) make this zero-click when the victim has a
+session at the IdP.
+
 **Referer Leakage**
 - Embed authorized redirect as subresource on attacker page; harvest `code` from Referer if policy allows
 
 **Device Flow Abuse**
-- Poll `device_code` endpoint with guessed codes; slow rate limits only
+- Short `user_code`s with weak rate limits: prove the missing limit with a bounded sample on your own flow, never by guessing other users' codes
 - User approves attacker-initiated device login
 
 **Account Linking**
@@ -140,13 +169,6 @@ Authorization servers must support PKCE, public clients must use it, and confide
 5. **Token exchange** — Swap codes/tokens between clients; test cross-audience acceptance
 6. **Mobile/deep links** — Custom schemes, intent filters, universal links hijacking
 
-## Validation
-
-1. Demonstrate stolen authorization code or token via redirect manipulation or Referer leak
-2. Show account takeover or access to victim resources with attacker's OAuth session
-3. Prove CSRF: victim completes login into attacker's linked session without consent UI bypass where applicable
-4. Document exact validation gap (redirect binding, PKCE, state, audience)
-5. Provide full authorize → callback → token request chain with before/after evidence
 
 ## False Positives
 
@@ -155,13 +177,6 @@ Authorization servers must support PKCE, public clients must use it, and confide
 - `state`/`nonce` enforced and bound; CSRF test fails as expected
 - Token audience/issuer correctly validated at resource server
 - Custom scheme redirects require app ownership proof (verified Android/iOS app links)
-
-## Impact
-
-- Full account takeover via stolen authorization codes or tokens
-- Persistent access through refresh token theft
-- Cross-tenant or cross-client data access via token confusion
-- PII exposure from userinfo or ID token claim leakage
 
 ## Pro Tips
 
@@ -173,15 +188,13 @@ Authorization servers must support PKCE, public clients must use it, and confide
 
 ## Tooling
 
-The sandbox ships **jwt_tool** (already cloned at `/home/pentester/tools/jwt_tool`) plus `curl` — enough for the token side of OAuth/OIDC.
-
-- **jwt_tool** (ticarpi) — inspect and tamper ID tokens / JWT access tokens: `alg:none`, `HS256`/`RS256` key confusion, `kid` injection, claim editing (`sub`, `aud`, `iss`, `exp`):
+- **`jwt_tool`** (on `PATH`) for ID tokens and JWT access tokens — full flag table in `authentication_jwt`: `jwt_tool <ID_TOKEN>` to decode, `-X a` alg:none, `-X k -pk pub.pem` key confusion, `-I -pc aud -pv <other-client>` audience swap.
+- **curl** — drive the authorize → callback → token chain by hand so you control every parameter (`redirect_uri`, `client_id`, `state`, PKCE `code_challenge`/`code_verifier`) and can test the binding/downgrade cases above. Make a PKCE pair with:
+  ```bash
+  V=$(python3 -c "import secrets;print(secrets.token_urlsafe(48))")
+  C=$(printf %s "$V" | openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=')
   ```
-  python3 /home/pentester/tools/jwt_tool/jwt_tool.py <ID_TOKEN>                    # decode/inspect
-  python3 /home/pentester/tools/jwt_tool/jwt_tool.py <ID_TOKEN> -X a               # alg:none
-  python3 /home/pentester/tools/jwt_tool/jwt_tool.py <ID_TOKEN> -X k -pk pub.pem   # RS256->HS256 confusion
-  ```
-- **curl** — drive the authorize → callback → token chain by hand so you control every parameter (`redirect_uri`, `client_id`, `state`, PKCE `code_challenge`/`code_verifier`) and can test the binding/downgrade cases above.
+- The browser tool for the consent step and for capturing where the code lands (`browser_network_requests` shows the full redirect chain).
 
 Humans often use Burp's **EsPReSSO** (RUB-NDS) SSO extension for flow visualization; it is GUI-only, so prefer manual `curl` + `jwt_tool` in-sandbox.
 
@@ -212,12 +225,9 @@ Humans often use Burp's **EsPReSSO** (RUB-NDS) SSO extension for flow visualizat
 ## Proof standard (Baz)
 
 - The crafted authorization URL, the victim (your second account) consenting/clicking once in the browser tool, and the code/token arriving at your listener; then one API call with it showing the victim's identity.
+- Name the validation gap (redirect_uri binding, `state`, PKCE, audience) and include the full authorize → callback → token chain.
 
 ## Triage reality
 
 - Paid: code/token theft, account linking CSRF, IdP email trust → ATO.
 - Rejected: `state` missing on a login-only flow without a demonstrated linking/CSRF impact.
-
-## Summary
-
-OAuth security hinges on strict redirect URI binding, unguessable state/nonce, PKCE for public clients, and consistent token audience validation. Any gap in the authorize-to-token chain is a potential account takeover.

@@ -32,7 +32,7 @@ High-signal flags:
 - `-j, -jsonl` JSONL output
 - `-o <file>` output file
 
-Agent-safe baseline for automation:
+Agent-safe baseline for automation (`-rl` is the global cap across all targets; for one host use `-rl 10`, and follow the program's limit when lower):
 `nuclei -l targets.txt -as -s critical,high -rl 50 -c 20 -bs 20 -timeout 10 -retries 1 -silent -j -o nuclei.jsonl`
 
 Common patterns:

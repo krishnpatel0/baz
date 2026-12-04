@@ -238,8 +238,5 @@ Deduplicate by root cause, affected asset/workflow, and remediation. Combine cal
 
 ## Triage reality
 
-- Proof must be a **callback-only** package (DNS beacon with hostname/user, no data exfiltration, no persistence), published only where the program allows it — many programs require prior approval. Unclaimed internal names without evidence they're resolved from the public registry: low.
-
-## Summary
-
-Treat package-runner confusion as an identity and execution-context bug. Prove the runner-specific transition, distinguish binary names from package names, verify registry and publisher state without equating absence with eligibility, and report only a complete execution path under the affected workflow's actual authority.
+- Default proof publishes nothing: show the target's invocation, the `404` for the name, and the runner fetching and executing a stand-in package from a local registry or tarball in the sandbox. Registering the real name on a public registry is a supply-chain action — the agent never does it; recommend it to the operator only when the program's policy explicitly allows dependency-confusion proofs, and then as a **callback-only** package (one DNS beacon with hostname/user, no data exfiltration, no persistence, removed after triage).
+- Unclaimed internal names without evidence they're resolved from the public registry: low.

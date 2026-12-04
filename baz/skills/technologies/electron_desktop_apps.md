@@ -36,9 +36,40 @@ Record:
 
 Do not infer authority from a setting or channel name alone. Follow one request from renderer input to the main-process side effect and record each authorization decision.
 
+## Practical path in the sandbox
+
+1. Get the official build from the program's download page into `/workspace/apps/<app>/`
+   (persisted across `--resume`). Unpack installers with `7z x` (Windows `.exe`/NSIS,
+   `.dmg` partially, `.deb` via `ar x` then `tar xf data.tar.*`, AppImage with
+   `--appimage-extract` only after `poc-vet` — it executes). Find `resources/app.asar`.
+2. Extract the ASAR with Python (no asar CLI in the sandbox):
+
+   ```python
+   import json, os, struct, sys
+   d = open(sys.argv[1], "rb").read()
+   base = 8 + struct.unpack("<I", d[4:8])[0]
+   n = struct.unpack("<I", d[12:16])[0]
+   def walk(node, path):
+       for name, e in node.get("files", {}).items():
+           p = os.path.join(path, name)
+           if "files" in e: os.makedirs(p, exist_ok=True); walk(e, p)
+           elif not e.get("unpacked"):
+               off = base + int(e["offset"]); open(p, "wb").write(d[off:off + e["size"]])
+   os.makedirs("app", exist_ok=True); walk(json.loads(d[16:16 + n]), "app")
+   ```
+   Files marked `unpacked` are next to it in `app.asar.unpacked/`.
+3. Beautify (`js-beautify` is installed) and grep the list below; read `package.json`
+   for `main` and the Electron version (`electron` in `devDependencies` or the
+   `Electron/x.y` string in the binary).
+4. The highest-yield path is usually: remote or user content rendered in a window
+   with a permissive preload → XSS in that renderer → bridge call to a main-process
+   handler (`openExternal`, file write, shell). Prove with a harmless action (the
+   bridge opening `https://<id>.oast.fun/`, or writing a marker file in a temp
+   directory), described with file:line for each hop.
+
 ## Package and Source Reconnaissance
 
-Extract the application bundle with a reviewed, version-pinned ASAR implementation or inspect an already unpacked `resources/app` tree. Locate `package.json#main`, preload paths, build metadata, Electron version, native modules, and update configuration.
+Extract the application bundle with the script above or inspect an already unpacked `resources/app` tree. Locate `package.json#main`, preload paths, build metadata, Electron version, native modules, and update configuration.
 
 Search for:
 
@@ -189,7 +220,3 @@ An attacker-controlled feed is not automatically native code execution if indepe
 
 - XSS in an Electron renderer with `nodeIntegration` / unsafe preload bridges = RCE (critical). XSS in a sandboxed renderer with `contextIsolation` and no bridge = XSS severity.
 - Missing hardening flags (no PIE, ASAR not signed) alone: informative (Slack #415272-style reports are closed).
-
-## Summary
-
-Electron security depends on which document and frame can reach which native capability. Map navigation, preload exports, IPC sender checks, permissions, storage, protocols, and updates as one authority graph, then validate the entire path to the privileged operation.

@@ -11,7 +11,9 @@ command that proves it. Confirm the IP belongs to the program (ASN/cert/DNS)
 before touching it.
 
 Clients preinstalled: `redis-cli`, `mysql`, `psql`, `smbclient`, `nxc`, `snmpwalk`,
-`showmount`, `rsync`, `mosquitto_sub`, `swaks`, `ldapsearch`. `mongosh` on demand.
+`showmount`, `rsync`, `mosquitto_sub`, `swaks`, `ldapsearch`. Not installed:
+`mongosh`, `etcdctl` — use the HTTP equivalents (`curl IP:2379/v3/kv/range`
+style for etcd) or install on demand with `sudo apt-get install -y`.
 
 ```bash
 naabu -host <ip-or-list> -top-ports 1000 -silent -o ports.txt
@@ -25,13 +27,13 @@ nmap -sV -Pn -p <ports> --script "banner,(default and safe)" <ip> -oN nmap.txt
 | Redis (6379) | `redis-cli -h IP info server` | answers without `NOAUTH` | `INFO` + `DBSIZE`; never `CONFIG SET`/`FLUSHALL`/`SLAVEOF` |
 | Elasticsearch / OpenSearch (9200) | `curl IP:9200/_cat/indices?v` | index list with doc counts | names/counts + one redacted doc if PII claim needed |
 | Kibana (5601) | `/app/home`, `/api/status` | open UI | screenshot |
-| MongoDB (27017) | `mongosh --host IP --eval 'db.adminCommand({listDatabases:1})'` | db list without auth | names/sizes |
+| MongoDB (27017) | `nmap -p27017 --script mongodb-info,mongodb-databases IP` (no `mongosh` in the sandbox) | db list without auth | names/sizes |
 | CouchDB (5984) | `curl IP:5984/_all_dbs` | list | |
 | Memcached (11211) | `printf 'stats\r\n' | nc -q1 IP 11211` | stats | also UDP amplification — report, don't test |
 | Cassandra (9042), ClickHouse (8123 `/?query=SELECT%201`), InfluxDB (8086 `/query?q=SHOW+DATABASES`) | | open query | |
 | Docker API (2375/2376) | `curl IP:2375/version`, `/containers/json` | open API = host root | version + container list; never create containers |
 | Kubelet (10250/10255) | `curl -sk https://IP:10250/pods` | pod list | `cloud/kubernetes` |
-| etcd (2379) | `curl IP:2379/version`, `etcdctl --endpoints IP:2379 get / --prefix --keys-only --limit 5` | keys readable (k8s secrets live here) | key names only |
+| etcd (2379) | `curl IP:2379/version`, then keys only: `curl -s IP:2379/v3/kv/range -d '{"key":"AA==","range_end":"AA==","keys_only":true,"limit":5}'` (base64 keys in the reply) | keys readable (k8s secrets live here) | key names only |
 | Kubernetes API (6443) | `curl -sk https://IP:6443/api/v1/namespaces` | anonymous allowed | |
 | Consul (8500) | `/v1/agent/self`, `/v1/kv/?keys` | open; script checks enabled = RCE path | |
 | Vault (8200) | `/v1/sys/health`, `/v1/sys/seal-status` | unsealed + open paths | |
