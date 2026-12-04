@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/baz-banner.svg" alt="Baz — autonomous AI pentesting agents" width="100%">
+<img src=".github/baz-banner.png" alt="Baz — autonomous AI pentesting agents" width="100%">
 
 <br/>
 
