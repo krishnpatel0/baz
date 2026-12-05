@@ -14,16 +14,12 @@ productivity extensions are common targets.
 ## Get the code
 
 ```bash
-# Chrome Web Store: download CRX by id (e.g. via the crx update URL) then unzip
-curl -L -o ext.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=120.0&acceptformat=crx2,crx3&x=id%3D<EXTENSION_ID>%26uc"
-python3 - <<'E'
-import zipfile, io
-data = open("ext.crx","rb").read(); start = data.find(b"PK\x03\x04")
-zipfile.ZipFile(io.BytesIO(data[start:])).extractall("ext")
-E
+# Chrome Web Store by id (Edge and Firefox: reconnaissance/asset_acquisition)
+curl -sSL -o ext.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx2,crx3&x=id%3D<EXTENSION_ID>%26uc"
+unzip -q ext.crx -d ext    # unzip skips the CRX header itself
 ```
 
-Firefox: `.xpi` is a zip. Beautify minified JS before reading.
+Firefox: `.xpi` is a plain zip. Beautify minified JS before reading.
 
 ## Read first: manifest.json
 

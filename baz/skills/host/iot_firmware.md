@@ -12,7 +12,7 @@ testing still find most bugs.
 
 ## Get the firmware
 
-- Vendor download/support pages, update URLs found in the app or firmware (`strings` for `http`), OTA endpoints captured via the app (`mobile/mobile_instrumentation`).
+- Vendor download/support pages, update URLs found in the app or firmware (`strings` for `http`), OTA endpoints found in the companion app's code (`mobile/android_apps`).
 - If only the device is available: UART/JTAG/flash dumps need hardware — out of the sandbox's reach; ask the operator.
 
 ```bash

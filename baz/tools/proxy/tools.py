@@ -133,6 +133,20 @@ def _to_tool_json(value: Any) -> Any:
     return str(value)
 
 
+def _bad_request_id(request_id: str) -> str | None:
+    """A clear refusal for an id Caido cannot look up (they are whole numbers)."""
+    if str(request_id).strip().isdigit():
+        return None
+    return json.dumps(
+        {
+            "success": False,
+            "error": f"'{request_id}' is not a request id: ids are the whole numbers "
+            "list_requests shows (e.g. 1423). Call list_requests to find the one you mean.",
+        },
+        ensure_ascii=False,
+    )
+
+
 def _no_client() -> str:
     return json.dumps(
         {"success": False, "error": "Caido client not available in run context"},
@@ -343,6 +357,10 @@ async def view_request(
         page: 1-indexed page number (only when no ``search_pattern``).
         page_size: Lines per page.
     """
+    bad = _bad_request_id(request_id)
+    if bad:
+        return bad
+    request_id = str(request_id).strip()
     client = await _ctx_client(ctx)
     if client is None:
         return _no_client()
@@ -461,6 +479,10 @@ async def repeat_request(
             - ``body`` — replace the body string entirely.
             - ``cookies`` — dict of cookies to add/update.
     """
+    bad = _bad_request_id(request_id)
+    if bad:
+        return bad
+    request_id = str(request_id).strip()
     client = await _ctx_client(ctx)
     if client is None:
         return _no_client()

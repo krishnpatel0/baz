@@ -349,7 +349,7 @@ def test_brief_lists_targets_other_assets_and_exclusions() -> None:
     brief = pi.program_brief(_program(), _settings())
     assert brief.startswith("BUG BOUNTY PROGRAM: Whatnot on HackerOne")
     assert "| www.whatnot.com | web | critical |" in brief
-    assert "[android, bounty] com.whatnot_mobile: download the APK" in brief
+    assert "[android, bounty] com.whatnot_mobile: an agent with skills `asset_acquisition`" in brief
     assert "- blog.whatnot.com" in brief
 
 
@@ -645,3 +645,77 @@ def test_a_bare_host_exclusion_does_not_remove_a_wildcard_or_path_target() -> No
         ],
     )
     assert set(pi.scan_targets(program)) == {"*.example.com", "https://example.com/app"}
+
+
+def test_placeholder_hosts_are_not_scan_targets() -> None:
+    assert pi.target_for("your-store.myshopify.com") is None
+    assert pi.target_for("bugcrowd-pam-###.oktapreview.com") is None
+    assert pi.target_for("example.okta.com") is None
+    assert pi.target_for("example.com") == "example.com"
+    assert pi.target_for("customers.gitlab.com") == "customers.gitlab.com"
+
+
+def test_star_without_dot_and_trailing_dot_path_are_normalised() -> None:
+    assert pi.target_for("*ubereats.com") == "*.ubereats.com"
+    assert pi.target_for("https://teststore.com/.") == "teststore.com"
+
+
+def test_other_assets_that_are_hosts_become_targets_but_urls_do_not() -> None:
+    program = pi.Program(
+        platform="hackerone",
+        handle="x",
+        name="X",
+        url="https://hackerone.com/x",
+        offers_bounty=True,
+        policy="",
+        assets=[
+            pi.Asset(kind="other", identifier="*.base.org"),
+            pi.Asset(kind="other", identifier="https://chrome.google.com/webstore/detail/x"),
+            pi.Asset(kind="other", identifier="partner.example.org", in_scope=False),
+            pi.Asset(kind="web", identifier="*.example.com"),
+        ],
+    )
+    pi._normalise_kinds(program)
+    assert [a.kind for a in program.assets] == ["wildcard", "extension", "web", "wildcard"]
+    assert set(pi.scan_targets(program)) == {"*.base.org", "*.example.com"}
+    assert "partner.example.org" in pi.exclusion_patterns(program)
+
+
+def test_store_and_repository_pages_are_never_web_targets() -> None:
+    program = pi.Program(
+        platform="bugcrowd",
+        handle="x",
+        name="X",
+        url="https://bugcrowd.com/engagements/x",
+        offers_bounty=True,
+        policy="",
+        assets=[
+            pi.Asset(kind="web", identifier="https://chromewebstore.google.com/detail/x/abc"),
+            pi.Asset(kind="web", identifier="https://play.google.com/store/apps/details?id=a.b"),
+            pi.Asset(kind="web", identifier="https://github.com/org/repo"),
+            pi.Asset(kind="web", identifier="github.com"),
+        ],
+    )
+    pi._normalise_kinds(program)
+    assert [a.kind for a in program.assets] == ["extension", "android", "source", "web"]
+    assert pi.scan_targets(program) == ["github.com"]
+
+
+def test_a_disclosure_program_targets_its_in_scope_assets() -> None:
+    program = pi.Program(
+        platform="hackerone",
+        handle="x",
+        name="X",
+        url="https://hackerone.com/x",
+        offers_bounty=False,
+        policy="",
+        assets=[
+            pi.Asset(kind="web", identifier="app.example.com", bounty=False),
+            pi.Asset(
+                kind="other", identifier="Websites", bounty=False, notes="*.example.org sites"
+            ),
+        ],
+    )
+    assert pi.scan_targets(program) == ["app.example.com"]
+    program.assets = program.assets[1:]
+    assert pi.scan_targets(program) == ["*.example.org"]

@@ -32,11 +32,12 @@ Bug-bounty scopes mix asset types. Route each to a specialist with the matching 
 
 | Asset in scope | Skills to assign |
 |---|---|
-| Smart contracts (addresses, repo) | `smart_contract_audit`, `solidity_vulnerabilities`, `defi_exploits` (`solana_programs` for Solana) |
+| Smart contracts (addresses, repo) | `asset_acquisition`, `smart_contract_audit`, `solidity_vulnerabilities`, `defi_exploits` (`solana_programs` for Solana) |
 | dApp / wallet / web3 backend | `web3_offchain` + the relevant web skills |
-| Android / iOS app | `android_apps` or `ios_apps`, `mobile_instrumentation`; the app's backend API goes to normal web agents |
-| Desktop client / agent | `desktop_applications`, `reverse_engineering`, `electron_desktop_apps` |
-| Browser extension | `browser_extensions` |
+| Android app | `asset_acquisition`, `android_apps` (static analysis only); the app's backend API goes to normal web agents |
+| iOS app | not tested by Baz: no agent; its backend API goes to normal web agents |
+| Desktop client / agent, CLI, SDK package, IDE plugin | `asset_acquisition`, `desktop_applications`, `reverse_engineering`, `electron_desktop_apps` |
+| Browser extension | `asset_acquisition`, `browser_extensions` |
 | IoT / firmware / device cloud | `iot_firmware`, `reverse_engineering` |
 | Code-execution product (notebooks, CI runners, cloud IDE, AI code tools) | `sandbox_escape`, `linux_privilege_escalation` |
 | IP ranges / infrastructure | `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem` |
@@ -58,9 +59,9 @@ The goal is bugs, and the rule is that nothing in scope is left untested: every 
 
 ### Phase 1 — Recon
 
-**Every asset in "Other in-scope assets" gets its own agent in your first turn, alongside recon:** Android app → skills `android_apps`, `mobile_instrumentation`; iOS app → `ios_apps`; smart contract → `smart_contract_audit`, `solidity_vulnerabilities`; source repo → `source_aware_sast`; a named API or product → the web skills that fit it. Put the asset's identifier in the task. They do not wait for web recon.
+**Every asset in "Other in-scope assets" gets its own agent, starting in your first turn alongside recon and as places free up:** Android app → skills `asset_acquisition`, `android_apps`; smart contracts → `asset_acquisition`, `smart_contract_audit`, `solidity_vulnerabilities` (one agent per protocol, not per address); source repo → `source_aware_sast`; a named API or product → the web skills that fit it; iOS apps get none. Put the asset's identifier in the task. They do not wait for web recon.
 
-Recon agents run the tools themselves, in the sandbox terminal, from their skills. In your first turn, spawn all three for the first apex, in parallel (the leak hunter is never optional), and the other apexes' recon in the order above as places free up:
+Recon agents run the tools themselves, in the sandbox terminal, from their skills. Recon is per apex domain, never per host: `github.com`, `api.github.com` and `gist.github.com` are one apex for one set of recon agents, and small sibling apexes can share one. In your first turn, spawn all three for the first apex, in parallel (the leak hunter is never optional), and the other apexes' recon in the order above as places free up:
 
 1. **Hosts and fingerprints** (skills `asset_discovery`, `subfinder`, `httpx`, `shodan`, `naabu`): every subdomain source, resolution, live probing with tech, server and versions, TLS SANs, Shodan (InternetDB on every IP, banners, certificate and organisation searches, exposed services, origin IPs behind the CDN), ports, dangling CNAMEs, versions into `cve_queue`.
 2. **URLs and content** (skills `asset_discovery`, `katana`, `javascript_analysis`, `parameter_discovery`): URL history (gau, waybackurls), crawling, JavaScript mining, hidden parameters, sorted by bug class into `/workspace/recon/<domain>/urls/`.

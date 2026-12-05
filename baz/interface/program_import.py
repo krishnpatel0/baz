@@ -161,11 +161,32 @@ def expand_identifier(identifier: str) -> list[str]:
     return out[:_MAX_EXPANSIONS]
 
 
+# The first label of a host the program means as "your own" one, not a real host:
+# your-store.myshopify.com, yourcompany.atlassian.net, example.okta.com.
+_PLACEHOLDER_LABEL = re.compile(
+    r"(?i)^(?:your|yours)(?:[-_]?[a-z0-9]+)*$|^(?:[a-z0-9]+[-_])+your(?:[-_][a-z0-9]+)*$"
+    r"|^(?:example|placeholder|sample|x{3,})$"
+)
+
+
+def is_placeholder(identifier: str) -> bool:
+    """Whether an identifier names a host only as a pattern for the researcher's own."""
+    raw = identifier.strip()
+    if re.search(r"[<>{}%#]|\[[^\]]*\]", raw):
+        return True
+    host = (urlsplit(raw if "://" in raw else "https://" + raw).hostname or "").lower()
+    labels = host.removeprefix("*.").split(".")
+    # Only a subdomain stands in for "your own": example.com itself is a real domain.
+    return len(labels) >= 3 and bool(_PLACEHOLDER_LABEL.match(labels[0]))
+
+
 def target_for(identifier: str) -> str | None:  # noqa: PLR0911
     """A clean scan target (host, ``*.domain``, IP or URL) for one candidate, or None."""
     raw = identifier.strip().strip("'\"<>")
-    if not raw:
+    if not raw or is_placeholder(raw):
         return None
+    # ``*ubereats.com`` means every host under ubereats.com.
+    raw = re.sub(r"^\*(?=[a-z0-9])", "*.", raw, flags=re.IGNORECASE)
     has_scheme = "://" in raw
     try:
         parts = urlsplit(raw if has_scheme else "https://" + raw)
@@ -178,7 +199,7 @@ def target_for(identifier: str) -> str | None:  # noqa: PLR0911
         return host if not parts.path.strip("/*") else f"{parts.scheme}://{host}{parts.path}"
     if not _HOST_RE.match(host) or "*" in host[2:]:
         return None
-    path = parts.path.rstrip("*")
+    path = parts.path.rstrip("*.")
     if host.startswith("*."):
         return host  # a wildcard covers every path
     if has_scheme and path.strip("/"):
@@ -215,18 +236,48 @@ def exclusion_patterns(program: Program) -> list[str]:
     return patterns
 
 
+def _targetable(program: Program, asset: Asset) -> bool:
+    """An in-scope web asset that pays, or any in-scope web asset of a program
+    that pays nothing (a disclosure program: nothing there is bounty-eligible)."""
+    return (
+        asset.in_scope and asset.kind in WEB_KINDS and (asset.bounty or not program.offers_bounty)
+    )
+
+
 def scan_targets(program: Program) -> list[str]:
     """In-scope, bounty-eligible web assets as ``--target`` strings."""
     targets: list[str] = []
     for asset in program.assets:
-        if not (asset.in_scope and asset.bounty and asset.kind in WEB_KINDS):
+        if not _targetable(program, asset):
             continue
         for candidate in expand_identifier(asset.identifier):
             target = target_for(candidate)
             if target and target not in targets:
                 targets.append(target)
+    if not targets:
+        targets = _wildcards_in_notes(program)
     excludes = exclusion_patterns(program)
     return [t for t in targets if not _excluded_target(t, targets, excludes)]
+
+
+_NOTE_WILDCARD = re.compile(r"\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
+
+
+def _wildcards_in_notes(program: Program) -> list[str]:
+    """Wildcards an in-scope asset names only in its note ("IBM Websites": ``*.ibm.com``).
+
+    The last resort when no asset identifier is a host. Only wildcards: a note
+    also names hosts to stay away from or to report elsewhere.
+    """
+    found: list[str] = []
+    for asset in program.assets:
+        if not asset.in_scope or not (asset.bounty or not program.offers_bounty):
+            continue
+        for match in _NOTE_WILDCARD.findall(asset.notes):
+            target = target_for(match.lower())
+            if target and target not in found:
+                found.append(target)
+    return found
 
 
 def _is_host_statement(statement: str) -> bool:
@@ -259,7 +310,7 @@ def unresolved_assets(program: Program) -> list[Asset]:
     for asset in program.assets:
         if not asset.in_scope:
             continue
-        if asset.kind in WEB_KINDS and asset.bounty:
+        if _targetable(program, asset):
             candidates = expand_identifier(asset.identifier)
             if candidates and all(target_for(c) for c in candidates):
                 continue
@@ -356,6 +407,21 @@ def _strip_html(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", html.unescape(text)).strip()
 
 
+def _bugcrowd_note(group: dict[str, Any], target: dict[str, Any], identifier: str) -> str:
+    """The scope group and the target's own description, without repeating the identifier."""
+    parts = []
+    group_name = str(group.get("name") or "").strip()
+    if group_name and group_name.lower() not in identifier.lower():
+        parts.append(f"[{group_name}]")
+    name = str(target.get("name") or "").strip()
+    if name and name != identifier.strip():
+        parts.append(name)
+    description = str(target.get("description") or "").strip()
+    if description:
+        parts.append(description)
+    return _strip_html(" ".join(parts))
+
+
 def _bugcrowd(handle: str, settings: IntegrationSettings, client: httpx.Client) -> Program:
     session = settings.bugcrowd_session
     cookies = {"Cookie": f"_bugcrowd_session={session}"} if session else {}
@@ -416,17 +482,7 @@ def _bugcrowd(handle: str, settings: IntegrationSettings, client: httpx.Client) 
                     in_scope=in_scope,
                     bounty=paid,
                     severity="",
-                    notes=_strip_html(
-                        " ".join(
-                            str(x)
-                            for x in (
-                                group.get("name"),
-                                target.get("name"),
-                                target.get("description") or "",
-                            )
-                            if x
-                        )
-                    ),
+                    notes=_bugcrowd_note(group, target, identifier),
                 )
             )
     policy = "\n\n".join(
@@ -600,6 +656,60 @@ _FETCHERS = {
 }
 
 
+# A page on one of these hosts is the app, extension or code it lists, never a
+# web target: the host belongs to someone else (a bare ``github.com`` in GitHub's
+# own program has no path and stays a target).
+_HOSTED_KINDS = {
+    "play.google.com": "android",
+    "apps.apple.com": "ios",
+    "itunes.apple.com": "ios",
+    "testflight.apple.com": "ios",
+    "chromewebstore.google.com": "extension",
+    "chrome.google.com": "extension",
+    "addons.mozilla.org": "extension",
+    "microsoftedge.microsoft.com": "extension",
+    "marketplace.visualstudio.com": "extension",
+    "github.com": "source",
+    "gitlab.com": "source",
+    "bitbucket.org": "source",
+    "www.npmjs.com": "source",
+    "pypi.org": "source",
+}
+
+
+def _hosted_kind(identifier: str) -> str | None:
+    raw = identifier.strip()
+    if "://" not in raw or re.search(r"\s", raw):
+        return None
+    parts = urlsplit(raw)
+    if not parts.path.strip("/*"):
+        return None
+    return _HOSTED_KINDS.get((parts.hostname or "").lower())
+
+
+def _normalise_kinds(program: Program) -> None:
+    """Name each asset by what its identifier is, not only by the platform's label.
+
+    Programs file wildcards and hosts as "Other" (``*.base.org``,
+    ``*ubereats.com``) or a wildcard as a plain domain; those are web targets
+    all the same. Only bare hosts and wildcards are promoted: an "Other" URL is
+    often a store page or repository on someone else's site.
+    """
+    for asset in program.assets:
+        if asset.kind not in ("web", "wildcard", "other"):
+            continue
+        hosted = _hosted_kind(asset.identifier)
+        if hosted:
+            asset.kind = hosted
+            continue
+        targets = [target_for(c) for c in expand_identifier(asset.identifier)]
+        if not targets or not all(targets):
+            continue
+        if asset.kind == "other" and any("/" in str(t) for t in targets):
+            continue
+        asset.kind = "wildcard" if any(str(t).startswith("*.") for t in targets) else "web"
+
+
 def fetch_program(
     url: str, settings: IntegrationSettings, client: httpx.Client | None = None
 ) -> Program:
@@ -609,10 +719,12 @@ def fetch_program(
         timeout=_TIMEOUT, follow_redirects=True, headers={"User-Agent": _UA}
     )
     try:
-        return _FETCHERS[platform](handle, settings, http)
+        program = _FETCHERS[platform](handle, settings, http)
     finally:
         if own:
             http.close()
+    _normalise_kinds(program)
+    return program
 
 
 # --- output ---------------------------------------------------------------------------
@@ -658,13 +770,19 @@ def save_program(program: Program, root: Path | None = None) -> Path:
 
 
 _KIND_HINTS = {
-    "android": "download the APK in the sandbox (`apkeep -a <package id> /workspace/apps`), "
-    "then static analysis (jadx, apkleaks) and its backend APIs",
-    "ios": "no IPA download without a jailbroken device: find its backend APIs and test them",
-    "contract": "fetch the verified source from the chain's block explorer and use the web3 skills",
+    "android": "an agent with skills `asset_acquisition`, `android_apps`: fetch the APK "
+    "(apkeep from APKPure, signature checked against the company's assetlinks.json), "
+    "then static analysis only (no device or emulator) and the backend APIs it calls",
+    "ios": "NOT tested by Baz (an iOS app needs an Apple ID and a jailbroken device): spawn "
+    "no agent for it; its backend APIs are covered by the web targets",
+    "contract": "an agent with skills `asset_acquisition`, `smart_contract_audit`: verified "
+    "source from Blockscout or Sourcify (no key), the implementation behind a proxy",
     "source": "clone and review it (white-box skills)",
     "cidr": "enumerate live hosts in the range at a low rate, then test them as targets",
-    "executable": "download it and review it (reverse engineering skills)",
+    "executable": "an agent with skills `asset_acquisition`, `desktop_applications`: fetch it "
+    "(vendor download, npm, PyPI, VS Code gallery), unpack and review it, never run it",
+    "extension": "an agent with skills `asset_acquisition`, `browser_extensions`: fetch it "
+    "from its store, unpack and review it, then test the backend APIs it calls",
 }
 
 
@@ -673,12 +791,31 @@ def _cell(text: str, limit: int = 140) -> str:
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
+def _unresolved_line(asset: Asset) -> str:
+    """One brief line for an in-scope asset that is not a scan target."""
+    if is_placeholder(asset.identifier):
+        hint = (
+            "a placeholder for your own instance: create one as the program says "
+            "(account agent), then test that one, never a guessed real host"
+        )
+    else:
+        hint = _KIND_HINTS.get(asset.kind, "interpret the identifier, then test what it names")
+    bounty = "bounty" if asset.bounty else "no bounty"
+    note = f" Program note: {_cell(asset.notes, 200)}" if asset.notes.strip() else ""
+    return f"- [{asset.kind}, {bounty}] {_cell(asset.identifier, 120)}: {hint}.{note}"
+
+
 def program_brief(program: Program, settings: IntegrationSettings) -> str:
     """The program block put in front of the scan instruction."""
     platform = PLATFORM_NAMES[program.platform]
     lines = [
         f"BUG BOUNTY PROGRAM: {program.name} on {platform} ({program.url}). "
-        f"Bounties: {'yes' if program.offers_bounty else 'no'}.",
+        + (
+            "Bounties: yes."
+            if program.offers_bounty
+            else "Bounties: none, it is a vulnerability disclosure program (VDP): every "
+            "in-scope asset is a target and gets the full test, bounty or not."
+        ),
         "The full rules are in /workspace/program/policy.md and the whole scope table in "
         "/workspace/program/scope.json. Read the policy before any testing; where it is "
         "stricter than a general rule (rate limits, banned techniques, account rules, "
@@ -686,10 +823,11 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
     ]
     targets = scan_targets(program)
     if targets:
-        lines.append("\nIn scope with bounty (these are the scan targets):")
+        paid = " with bounty" if program.offers_bounty else ""
+        lines.append(f"\nIn scope{paid} (these are the scan targets):")
         by_target: dict[str, Asset] = {}
         for asset in program.assets:
-            if asset.in_scope and asset.bounty and asset.kind in WEB_KINDS:
+            if _targetable(program, asset):
                 for candidate in expand_identifier(asset.identifier):
                     t = target_for(candidate)
                     if t:
@@ -697,7 +835,10 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
         lines.append("| Asset | Type | Max severity | Notes |")
         lines.append("|---|---|---|---|")
         for t in targets:
-            a = by_target.get(t)
+            # A target taken from a note ("IBM Websites": *.ibm.com) shows that asset.
+            a = by_target.get(t) or next(
+                (x for x in program.assets if x.in_scope and t in x.notes.lower()), None
+            )
             lines.append(
                 f"| {t} | {a.kind if a else ''} | {a.severity if a else ''} | "
                 f"{_cell(a.notes) if a else ''} |"
@@ -705,10 +846,7 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
     rest = unresolved_assets(program)
     if rest:
         lines.append("\nOther in-scope assets (not auto-targeted; handle as noted):")
-        for a in rest:
-            hint = _KIND_HINTS.get(a.kind, "interpret the identifier, then test what it names")
-            bounty = "bounty" if a.bounty else "no bounty"
-            lines.append(f"- [{a.kind}, {bounty}] {_cell(a.identifier, 120)}: {hint}.")
+        lines.extend(_unresolved_line(a) for a in rest)
     excluded = exclusion_patterns(program)
     free_text = [s for s in program.out_of_scope if not target_for(s)]
     if excluded or free_text:

@@ -182,11 +182,12 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
 
 
 _ASSET_HINTS = {
-    "android": "skills android_apps, mobile_instrumentation (apkeep -a <package> /workspace/apps)",
-    "ios": "skill ios_apps: no IPA without a jailbroken device, so test its backend APIs "
-    "(or not_applicable with that reason)",
-    "contract": "skills smart_contract_audit, solidity_vulnerabilities (verified source "
-    "from the explorer)",
+    "android": "skills asset_acquisition, android_apps: fetch and verify the APK, then "
+    "static analysis",
+    "contract": "skills asset_acquisition, smart_contract_audit, solidity_vulnerabilities "
+    "(verified source from Blockscout or Sourcify, the implementation behind a proxy)",
+    "extension": "skills asset_acquisition, browser_extensions",
+    "executable": "skills asset_acquisition, desktop_applications",
     "source": "skill source_aware_sast on the repository",
 }
 _CONTRACT_RE = re.compile(r"0x[0-9a-fA-F]{40}")

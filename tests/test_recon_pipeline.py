@@ -335,3 +335,19 @@ def test_stack_classes_follow_recorded_endpoints() -> None:
         {"surface": "https://app.example.com/oauth/authorize", "risk_area": "OAuth redirect_uri"},
     ]
     assert matrix.is_complete(matrix.build(rows, scope))
+
+
+def test_ios_assets_are_not_owed_and_a_vdp_owes_every_in_scope_asset(tmp_path) -> None:
+    from baz.core.runner import _program_assets  # noqa: PLC0415 - runner is heavy to import
+
+    scope = {
+        "offers_bounty": False,
+        "assets": [
+            {"kind": "android", "identifier": "com.example.app", "in_scope": True, "bounty": False},
+            {"kind": "ios", "identifier": "com.example.ios", "in_scope": True, "bounty": False},
+            {"kind": "contract", "identifier": "0x" + "a" * 40, "in_scope": False, "bounty": False},
+        ],
+    }
+    (tmp_path / "scope.json").write_text(json.dumps(scope), encoding="utf-8")
+    assets = _program_assets({"dir": str(tmp_path)})
+    assert [a["identifier"] for a in assets] == ["com.example.app"]

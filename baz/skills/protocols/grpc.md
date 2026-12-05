@@ -14,7 +14,7 @@ for missing auth, IDOR in message fields, injection, and over-exposed methods
 
 - HTTP/2 services on 443/50051/8443/9090 with `content-type: application/grpc`; responses carry `grpc-status` trailers.
 - gRPC-Web from browsers: `content-type: application/grpc-web(+proto|-text)`, paths like `/package.Service/Method`, often behind Envoy.
-- Mobile apps (most common place for gRPC in bug bounty) — protos compiled into the APK/IPA (see `mobile/android_apps`, `mobile/ios_apps`).
+- Mobile apps (most common place for gRPC in bug bounty) — protos compiled into the APK (see `mobile/android_apps`).
 - Connect protocol (`application/connect+json`) — same RPCs, JSON over HTTP.
 
 ## Discovery

@@ -13,6 +13,7 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
+from baz.config import load_settings
 from baz.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from baz.core.execution import notify_parent_on_terminal
 from baz.core.hooks import LLM_TURN_KEY
@@ -567,6 +568,14 @@ async def create_agent(
             default=str,
         )
 
+    busy = _team_is_full(coordinator)
+    if busy:
+        return json.dumps(
+            {"success": False, "error": busy, "agent_id": None},
+            ensure_ascii=False,
+            default=str,
+        )
+
     skill_list = list(skills or [])
     skill_error = validate_requested_skills(skill_list)
     if skill_error:
@@ -663,6 +672,30 @@ _STACK_SKILLS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 _MAX_STACK_SKILLS = 2
 _HOST_IN_TEXT = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b")
+
+
+def _team_is_full(coordinator: Any) -> str | None:
+    """The refusal when the scan already has its full team at work, else None.
+
+    Counts every agent below the root that is running or waiting, so a wide
+    first turn (one recon agent per host) is spread over waves instead.
+    """
+    limit = load_settings().runtime.max_active_agents
+    if limit <= 0:
+        return None
+    active = [
+        aid
+        for aid, status in coordinator.statuses.items()
+        if status in ACTIVE_STATUSES and coordinator.parent_of.get(aid) is not None
+    ]
+    if len(active) < limit:
+        return None
+    return (
+        f"{len(active)} agents are already at work, the full team for this scan. Do not "
+        "spawn more now: put this one in your todo, then wait_for_agents and spawn it in the "
+        "place the first one to finish frees up. Group work instead of splitting it: one "
+        "recon agent per apex domain, not per host; one tester per class for a batch of hosts."
+    )
 
 
 def _stack_skills(skills: list[str], task: str) -> list[str]:

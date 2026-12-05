@@ -290,10 +290,16 @@ async def _run_to_completion(coro: Any) -> None:
 
 
 _WEB_ASSET_KINDS = frozenset({"web", "wildcard", "ip"})
+# Asset kinds Baz does not test, so no coverage is owed for them: iOS apps need
+# an Apple ID and a jailbroken device to read (their backends are web targets).
+_UNTESTED_ASSET_KINDS = frozenset({"ios"})
 
 
 def _program_assets(program: dict[str, Any]) -> list[dict[str, str]]:
-    """In-scope, bounty-eligible non-web assets from the program's saved scope table."""
+    """In-scope non-web assets Baz tests, from the program's saved scope table.
+
+    Bounty-eligible ones, or every in-scope one when the program pays nothing (a VDP).
+    """
     directory = program.get("dir")
     if not directory:
         return []
@@ -302,13 +308,15 @@ def _program_assets(program: dict[str, Any]) -> list[dict[str, str]]:
     except (OSError, ValueError):
         logger.warning("program scope.json unreadable in %s; asset coverage skipped", directory)
         return []
+    vdp = not data.get("offers_bounty")
     return [
         {"kind": str(a.get("kind") or "other"), "identifier": str(a.get("identifier") or "")}
         for a in data.get("assets") or []
         if isinstance(a, dict)
         and a.get("in_scope")
-        and a.get("bounty")
+        and (a.get("bounty") or vdp)
         and a.get("kind") not in _WEB_ASSET_KINDS
+        and a.get("kind") not in _UNTESTED_ASSET_KINDS
         and str(a.get("identifier") or "").strip()
     ]
 
