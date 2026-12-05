@@ -1,6 +1,6 @@
 ---
 name: account_setup
-description: The account agent's playbook — get an attacker, a victim and one account per role on every main app, through the program's own route, a real browser signup, email and OTP confirmation, and a fast hand-off to the user for human-only challenges, without ever blocking the scan
+description: The account agent's playbook — get an attacker, a victim and one account per role on every main app, through the program's own route, a real browser signup that waits out self-clearing checks and diagnoses failed submits, email and OTP confirmation, and one batched hand-off to the user for human-only challenges, without ever blocking the scan
 ---
 
 # Account setup
@@ -30,25 +30,50 @@ whole session, and a direct POST to the signup API is what gets blocked.
 
 - Open the page, `browser_snapshot`, fill every field with `browser_fill_form`,
   tick the required terms box, submit, then `browser_wait_for` the next page.
+  Multi-step wizards reveal fields one step at a time: snapshot after every
+  step.
 - Act at a human pace: one action at a time, a few seconds between pages, no
   rapid retries.
-- **Automatic browser checks** ("Checking your browser…", a Cloudflare
-  interstitial that clears itself, a JavaScript proof of work) are not
-  CAPTCHAs. The real browser passes them by itself: wait 5–15 s with
-  `browser_wait_for(time=…)`, snapshot again, then continue.
-- If the form fails validation, read the message and fix that field: password
-  rules, username taken, phone format, country.
+- **Automatic browser checks** ("Just a moment…", "Checking your browser…", a
+  Cloudflare interstitial or a Turnstile spinner that clears itself, a
+  JavaScript proof of work) are not CAPTCHAs, and they are not a reason to
+  stop. The real browser passes them by itself: wait 5–15 s with
+  `browser_wait_for(time=…)` (or until the challenge text is gone), snapshot
+  again, then continue in that same tab, so the clearance the browser earned is
+  kept. Still there? Reload once and wait again. Only a check that never clears,
+  or turns into a box or a puzzle to solve, counts as human-only (section 3).
+- **When a submit does not work, find out why before trying again.** Read the
+  page's error text, then `browser_network_requests` and
+  `browser_console_messages`: the signup response usually names the exact
+  field and rule (`422 {"email": ["domain not allowed"]}`, password policy,
+  username taken, a hidden required field, a date of birth, a phone format, a
+  country the site does not serve). Fix that one thing and submit again.
+  - Email refused (the `+` tag, the alias domain, "disposable"): use
+    `plain_alias` or `alternate_email` from `new_identity`.
+  - Username taken: add a short random suffix.
+  - A phone field that is optional: leave it empty. One that is required
+    means SMS: human-only.
 - If the main signup is fussy, try the app's other legitimate entry points: the
   mobile web signup (`m.` host or narrow viewport), the invite flow (create an
-  org with the attacker and invite the victim from inside the app), or the
-  signup in a second locale.
+  org with the attacker and invite the victim from inside the app), a free trial
+  or developer signup, or the signup in a second locale.
+- Signup closed, invite-only, waitlist, business email or payment required:
+  check the policy for the program's route, use the invite flow if one account
+  exists, otherwise hand off (section 3) with exactly what the site asks for.
 
 ## 2. Confirm
 
 - Email links and codes: `read_mail` (filter on the site's sender or the `+N`
   address). Open the confirmation link in the **same** browser tab or session.
+- No mail after the wait: widen `since_minutes`, drop the `to` filter and
+  filter on the site's domain with `from_contains`, then use the page's
+  "resend" once. Still nothing: sign the second identity up with
+  `alternate_email` instead of waiting longer.
 - OTP over email at login: `read_mail` again; codes expire, so read and submit
   straight away.
+- An app that forces authenticator (TOTP) setup: save the secret it shows in
+  the account's `notes` in `test_accounts` (never in a shared note) and compute
+  codes from it with a few lines of Python (RFC 6238, 30 s, 6 digits).
 - Then log in once as the new account to prove it works, and
   `test_accounts(action="save", site, email_address, password, username, role,
   status="active", notes=<how it was confirmed, org/team ids, 2FA state>)`.
@@ -56,12 +81,15 @@ whole session, and a direct POST to the signup API is what gets blocked.
 ## 3. Human-only challenges: hand off fast, keep the scan moving
 
 An **interactive CAPTCHA** (reCAPTCHA or hCaptcha image or checkbox, an
-interactive Turnstile, Arkose or FunCaptcha, Kasada or PerimeterX blocks),
-**SMS or phone verification**, or **ID or KYC checks** are for the user. Never
-solve, script around, spoof fingerprints past, or hunt API side doors around
-them. That breaks program rules and gets the IP banned.
+interactive Turnstile, Arkose or FunCaptcha, Kasada or PerimeterX blocks), a
+self-clearing check that never clears, **SMS or phone verification**,
+**sign-up only through Google, Apple or another outside account**, or **ID or
+KYC checks** are for the user. Never solve, script around, spoof fingerprints
+past, or hunt API side doors around them. That breaks program rules and gets
+the IP banned.
 
-The moment you hit one:
+Do not stop at the first one. Finish every other app and role you can first,
+then hand off all the blocked ones together, so the user is asked once:
 
 1. Prepare everything so it takes the user one minute: site URL, the exact
    email and password from `new_identity`, the username, and which role it is
@@ -78,7 +106,8 @@ The moment you hit one:
    log in, and `save` with `status="active"`.
 
 Never stop silently on a challenge, and never loop retrying the same blocked
-step: three identical failures mean hand off.
+step: when two different fixes for the same step have failed, that step is
+blocked; hand it off and move on to the next app.
 
 ## 4. Done means
 

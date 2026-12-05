@@ -47,6 +47,7 @@ _TURN_LIMIT_REPEAT = 5
 __all__ = [
     "FINISH_TOOL_KEY",
     "LLM_TURN_KEY",
+    "SEEN_ALERTS_KEY",
     "SUBAGENT_TURN_LIMITS_KEY",
     "TURN_LIMIT_KEY",
     "BudgetExceededError",
@@ -176,6 +177,9 @@ def _urgency(stage: int) -> str:
 
 
 _LAST_NOTE_TURN_KEY = "baz_last_note_turn"
+# note id -> the ``updated_at`` of the alert version this agent was shown.
+SEEN_ALERTS_KEY = "baz_seen_alerts"
+_ALERTS_PER_TURN = 4
 _NOTE_TOOLS = frozenset({"create_note", "update_note"})
 _NOTE_NUDGE = (
     "[NOTE CHECKPOINT] {turns} turns since you last wrote a shared note. Older turns of "
@@ -250,8 +254,35 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             self._maybe_warn_soft_turn_limit(context, input_items)
             self._maybe_warn_budget(context, input_items)
             self._maybe_nudge_notes(context, input_items)
+            self._share_alerts(context, input_items)
         except Exception:
             logger.exception("budget/turn warning injection failed")
+
+    def _share_alerts(
+        self,
+        context: RunContextWrapper[dict[str, Any]],
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        """Push alert notes other agents wrote since this agent's last turn.
+
+        A working WAF bypass, an origin IP or a ban to avoid is worth most in the
+        first minutes after it is found, so it reaches every running agent at its
+        next model call instead of waiting for someone to think of ``list_notes``.
+        Each alert is shown once per version; an updated alert is shown again.
+        """
+        from baz.tools.notes.tools import format_alerts, unseen_alerts  # noqa: PLC0415
+
+        ctx = context.context
+        seen = ctx.setdefault(SEEN_ALERTS_KEY, {})
+        reader = ctx.get("agent_id")
+        alerts, waiting = unseen_alerts(
+            reader if isinstance(reader, str) else None, seen, _ALERTS_PER_TURN
+        )
+        if not alerts:
+            return
+        for alert in alerts:
+            seen[alert["note_id"]] = alert["updated_at"]
+        input_items.append({"role": "user", "content": format_alerts(alerts, waiting)})
 
     def _maybe_nudge_notes(
         self,

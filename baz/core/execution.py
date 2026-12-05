@@ -27,6 +27,7 @@ from openai import (
 
 from baz.config import codex
 from baz.core.hooks import (
+    SEEN_ALERTS_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
     BudgetExceededError,
@@ -1329,6 +1330,8 @@ async def _start_child_runner(
     child_ctx["agent_id"] = child_id
     child_ctx["parent_id"] = parent_id
     child_ctx["task"] = task
+    # The child has been shown no alert yet; a shallow copy would share the parent's.
+    child_ctx[SEEN_ALERTS_KEY] = {}
     child_ctx[TURN_LIMIT_KEY] = skill_turn_limit(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )

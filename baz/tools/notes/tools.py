@@ -21,7 +21,17 @@ logger = logging.getLogger(__name__)
 
 
 _notes_storage: dict[str, dict[str, Any]] = {}
-_VALID_NOTE_CATEGORIES = ["general", "findings", "methodology", "questions", "plan", "wiki"]
+_VALID_NOTE_CATEGORIES = [
+    "general",
+    "findings",
+    "methodology",
+    "questions",
+    "plan",
+    "wiki",
+    "alert",
+]
+ALERT_CATEGORY = "alert"
+_ALERT_PREVIEW_CHARS = 700
 _notes_lock = threading.RLock()
 _DEFAULT_CONTENT_PREVIEW_CHARS = 280
 _NOTE_ID_GENERATION_ATTEMPTS = 1024
@@ -135,6 +145,56 @@ def _filter_notes(
         filtered.append(entry)
     filtered.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return filtered
+
+
+def unseen_alerts(
+    reader_id: str | None, seen: dict[str, str], limit: int
+) -> tuple[list[dict[str, Any]], int]:
+    """Alert notes by other agents that ``reader_id`` has not been shown yet.
+
+    ``seen`` maps note id to the ``updated_at`` already shown, so an alert that
+    is updated (a better bypass, a correction) is shown again. Returns the
+    newest ``limit`` alerts and how many more are still waiting.
+    """
+    with _notes_lock:
+        pending = [
+            {
+                "note_id": note_id,
+                "title": str(note.get("title", "")),
+                "content": str(note.get("content", "")),
+                "tags": list(note.get("tags") or []),
+                "agent_name": note.get("agent_name") or note.get("agent_id") or "an agent",
+                "updated_at": str(note.get("updated_at", "")),
+            }
+            for note_id, note in _notes_storage.items()
+            if note.get("category") == ALERT_CATEGORY
+            and (reader_id is None or note.get("agent_id") != reader_id)
+            and seen.get(note_id) != str(note.get("updated_at", ""))
+        ]
+    pending.sort(key=lambda n: n["updated_at"], reverse=True)
+    return pending[:limit], max(0, len(pending) - limit)
+
+
+def format_alerts(alerts: list[dict[str, Any]], waiting: int) -> str:
+    """One message carrying the alerts, each cut to a readable preview."""
+    lines = [
+        "[SHARED ALERT] Other agents just learned something you can use. This is shown "
+        "once: if it touches your hosts or your class, use it in your very next tests "
+        "(and copy what you need into your todo). Re-read any time with "
+        '`list_notes(category="alert")` or `get_note`.'
+    ]
+    for alert in alerts:
+        body = alert["content"]
+        if len(body) > _ALERT_PREVIEW_CHARS:
+            body = f"{body[:_ALERT_PREVIEW_CHARS].rstrip()}... (get_note {alert['note_id']})"
+        tags = f" [{', '.join(alert['tags'])}]" if alert["tags"] else ""
+        lines.append(
+            f"\n- {alert['title']}{tags} (note {alert['note_id']}, by {alert['agent_name']})"
+            f"\n{body}"
+        )
+    if waiting:
+        lines.append(f"\n{waiting} more alert(s) follow on your next turns.")
+    return "\n".join(lines)
 
 
 def _mark_authorship(
@@ -352,8 +412,8 @@ async def create_note(
     """Document an observation, finding, methodology step, or research note.
 
     Notes are visible to every agent in the same scan for the lifetime
-    of the run; they live in-memory only and are cleared when the
-    process exits. Each note records the agent that wrote it, so
+    of the run (and saved with the run, so a resumed scan keeps them).
+    Each note records the agent that wrote it, so
     ``list_notes`` / ``get_note`` show the author (``agent_name``) and
     flag your own notes with ``by_you``.
 
@@ -370,6 +430,12 @@ async def create_note(
     - ``questions`` — open questions / things to come back to.
     - ``plan`` — multi-step plans you want to track.
     - ``wiki`` — long-form repository or target maps.
+    - ``alert`` — something every other running agent should use right
+      away: a WAF or filter bypass that works, an origin IP, how to get a
+      working session, a rate limit or ban to stay under, a host that went
+      down. It is pushed to every other agent at its next turn, so keep it
+      short and exact (the request or payload that works, the host, what
+      it beat). ``update_note`` an alert to push the better version again.
 
     Tags are free-form (e.g. ``["sqli", "auth", "critical"]``) — useful
     for later ``list_notes(tags=...)`` filtering.
