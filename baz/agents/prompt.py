@@ -43,8 +43,13 @@ def _resolve_skills(
     is_whitebox: bool = False,
     is_root: bool = False,
     is_diff_scoped: bool = False,
+    browser: bool = True,
+    files_reports: bool = True,
 ) -> list[str]:
     """Build the deduped, ordered skills list for the prompt render.
+
+    ``browser=False`` leaves out the browser guide and ``files_reports=False``
+    the severity rubric: an agent without those tools never uses them.
 
     Order:
 
@@ -79,7 +84,8 @@ def _resolve_skills(
     # with the browser_* tools, and an always-loaded CLI guide made them use the
     # CLI instead, then mix its element refs with browser_fill_form (a live
     # signup failed that way). load_skill("tooling/agent_browser") is the fallback.
-    ordered.append("tooling/chrome_devtools")
+    if browser:
+        ordered.append("tooling/chrome_devtools")
     ordered.append("tooling/python")
     # Version hunting is the recon-phase bridge into the 1-day engine: it
     # teaches tech_detect -> cve_queue, which are otherwise two tools an agent
@@ -87,7 +93,8 @@ def _resolve_skills(
     # failure seen on a live run — tools registered but never called.
     ordered.append("reconnaissance/version_hunting")
     ordered.append("analysis/counterevidence")
-    ordered.append("analysis/severity_calibration")
+    if files_reports:
+        ordered.append("analysis/severity_calibration")
     # Hunting guidance is for hunters. Both skills change which mutations an
     # agent tries, which is the difference between testing the feature and
     # testing the fix — but they are 18.7 KB combined, and a recon or mapping
@@ -132,8 +139,13 @@ def render_system_prompt(
     supports_images: bool = True,
     report_tool: str = "create_vulnerability_report",
     coverage_tools: bool = True,
+    browser: bool = True,
+    files_reports: bool = True,
 ) -> str:
     """Render the system prompt. Returns empty string on template failure.
+
+    ``browser`` / ``files_reports``: whether this agent has the browser and the
+    report tools; the skills that only serve those are left out otherwise.
 
     The per-run scope (targets, MCP connections) goes last so the rest of the
     prompt is an identical prefix across runs and can be served from cache.
@@ -157,6 +169,8 @@ def render_system_prompt(
                 is_whitebox=is_whitebox,
                 is_root=is_root,
                 is_diff_scoped=is_diff_scoped,
+                browser=browser,
+                files_reports=files_reports,
             )
         }
         skills_to_load = _resolve_skills(
@@ -165,6 +179,8 @@ def render_system_prompt(
             is_whitebox=is_whitebox,
             is_root=is_root,
             is_diff_scoped=is_diff_scoped,
+            browser=browser,
+            files_reports=files_reports,
         )
         skill_content = load_skills(
             skills_to_load, supports_images=supports_images, coverage_tools=coverage_tools

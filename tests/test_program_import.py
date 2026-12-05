@@ -600,3 +600,48 @@ async def test_read_mail_without_a_mailbox_says_what_to_set(
     )
     result = await _call(accounts.read_mail, {"wait_seconds": 0}, {})
     assert "BAZ_MAIL_APP_PASSWORD" in result["error"]
+
+
+def test_named_products_and_app_packages_never_become_host_exclusions() -> None:
+    # crypto.com: an out-of-scope "Crypto.com Wallet Extension" became the
+    # exclusion `crypto.com` and dropped the in-scope *.crypto.com wildcard.
+    program = pi.Program(
+        platform="hackerone",
+        handle="crypto",
+        name="Crypto.com",
+        url="https://hackerone.com/crypto",
+        offers_bounty=True,
+        policy="",
+        assets=[
+            pi.Asset(kind="wildcard", identifier="*.crypto.com", in_scope=True, bounty=True),
+            pi.Asset(
+                kind="web", identifier="https://crypto.com/exchange", in_scope=True, bounty=True
+            ),
+            pi.Asset(kind="web", identifier="merchant.crypto.com", in_scope=True, bounty=True),
+            pi.Asset(
+                kind="other", identifier="Crypto.com Wallet Extension", in_scope=False, bounty=False
+            ),
+            pi.Asset(kind="android", identifier="com.defi.wallet", in_scope=False, bounty=False),
+            pi.Asset(kind="web", identifier="blog.crypto.com", in_scope=False, bounty=False),
+        ],
+    )
+    assert pi.exclusion_patterns(program) == ["blog.crypto.com"]
+    targets = pi.scan_targets(program)
+    assert {"*.crypto.com", "https://crypto.com/exchange", "merchant.crypto.com"} <= set(targets)
+
+
+def test_a_bare_host_exclusion_does_not_remove_a_wildcard_or_path_target() -> None:
+    program = pi.Program(
+        platform="hackerone",
+        handle="x",
+        name="X",
+        url="https://hackerone.com/x",
+        offers_bounty=True,
+        policy="",
+        assets=[
+            pi.Asset(kind="wildcard", identifier="*.example.com", in_scope=True, bounty=True),
+            pi.Asset(kind="web", identifier="https://example.com/app", in_scope=True, bounty=True),
+            pi.Asset(kind="web", identifier="example.com", in_scope=False, bounty=False),
+        ],
+    )
+    assert set(pi.scan_targets(program)) == {"*.example.com", "https://example.com/app"}

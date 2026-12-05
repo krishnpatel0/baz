@@ -193,9 +193,17 @@ def _is_ip(value: str) -> bool:
 
 
 def exclusion_patterns(program: Program) -> list[str]:
-    """Host patterns (``host`` or ``*.domain``) the program puts out of scope."""
-    statements = [*program.out_of_scope]
-    statements.extend(a.identifier for a in program.assets if not a.in_scope)
+    """Host patterns (``host`` or ``*.domain``) the program puts out of scope.
+
+    Only web assets and statements that are a host or URL count. An app
+    package (``com.defi.wallet``) or a named product ("Crypto.com Wallet
+    Extension") is not a host: read as one, the extension excluded
+    ``crypto.com`` and with it the in-scope ``*.crypto.com`` wildcard.
+    """
+    statements = [s for s in program.out_of_scope if _is_host_statement(s)]
+    statements.extend(
+        a.identifier for a in program.assets if not a.in_scope and a.kind in WEB_KINDS
+    )
     patterns: list[str] = []
     for statement in statements:
         for candidate in expand_identifier(statement):
@@ -218,7 +226,31 @@ def scan_targets(program: Program) -> list[str]:
             if target and target not in targets:
                 targets.append(target)
     excludes = exclusion_patterns(program)
-    return [t for t in targets if not excluded_by(t, targets, excludes)]
+    return [t for t in targets if not _excluded_target(t, targets, excludes)]
+
+
+def _is_host_statement(statement: str) -> bool:
+    """A statement naming hosts or URLs (``a.com``, ``https://x/y``, ``(a|b).com``), not prose."""
+    text = statement.strip()
+    return bool(text) and (not re.search(r"\s", text) or bool(_GROUP_RE.search(text)))
+
+
+def _excluded_target(target: str, includes: list[str], excludes: list[str]) -> bool:
+    """Whether an exclusion removes a scan target.
+
+    A wildcard or a URL with a path is more specific about what the program
+    wants tested than a bare-host exclusion of its apex; only an excluding
+    wildcard that covers its host removes it.
+    """
+    if not excluded_by(target, includes, excludes):
+        return False
+    parts = urlsplit(target if "://" in target else "https://" + target)
+    if not (target.startswith("*.") or parts.path.strip("/")):
+        return True
+    host = (parts.hostname or "").lower().removeprefix("*.")
+    return any(
+        p.startswith("*.") and (host == p[2:] or host.endswith("." + p[2:])) for p in excludes
+    )
 
 
 def unresolved_assets(program: Program) -> list[Asset]:

@@ -176,6 +176,10 @@ class RuntimeSettings(BaseSettings):
         alias="BAZ_IMAGE",
     )
     backend: str = Field(default="docker", alias="BAZ_RUNTIME_BACKEND")
+    # False brings the sandbox up without the Caido proxy (upstream Strix's
+    # no-proxy mode): traffic goes straight out, nothing is captured, and the
+    # proxy tools are not given to agents. For targets the proxy cannot reach.
+    proxy: bool = Field(default=True, alias="BAZ_PROXY")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="BAZ_MAX_CONTEXT_IMAGES")
 

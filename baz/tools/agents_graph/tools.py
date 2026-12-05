@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections import Counter
 from datetime import UTC, datetime
@@ -576,6 +577,17 @@ async def create_agent(
         )
 
     parent_history = list(ctx.turn_input) if inherit_context and ctx.turn_input else []
+    # Stack skills are added by the harness, outside the root's 5-skill cap:
+    # left to the root, no technology skill was loaded in whole scans of a
+    # Next.js app behind Cloudflare and an Express/MongoDB one.
+    added = _stack_skills(skill_list, task or "")
+    if added:
+        skill_list = [*skill_list, *added]
+        task = (
+            f"{task}\n\nBaz added the skills for the stack it saw on your hosts: "
+            f"{', '.join(added)}. Use them alongside your class skills."
+        )
+        logger.info("create_agent: stack skills for '%s': %s", name, added)
     try:
         prior_art = await asyncio.wait_for(
             asyncio.to_thread(_prior_art_block, skill_list, task or ""), 10
@@ -624,6 +636,61 @@ _PRIOR_ART_TECH = (
     "mongodb", "elasticsearch", "s3", "oauth", "saml", "jwt", "cloudflare",
 )  # fmt: skip
 _PRIOR_ART_CATEGORIES = ("vulnerabilities", "protocols")
+
+
+# Stack signal -> skill. Matched against the tester's task and the recorded
+# endpoints of the hosts it names; the most specific signals come first.
+_STACK_SKILLS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("nextjs", ("next.js", "nextjs", "/_next/")),
+    ("nestjs", ("nestjs",)),
+    ("express", ("express.js", "expressjs", "x-powered-by: express", "express/node")),
+    ("django", ("django", "csrfmiddlewaretoken")),
+    ("laravel", ("laravel",)),
+    ("rails", ("ruby on rails", "rails app", "/rails/")),
+    ("springboot", ("spring boot", "springboot", "/actuator")),
+    ("aspnet", ("asp.net", ".aspx", "__viewstate")),
+    ("fastapi", ("fastapi",)),
+    ("wordpress", ("wordpress", "/wp-json", "/wp-content")),
+    ("firebase", ("firebase",)),
+    ("supabase", ("supabase",)),
+    ("auth0", ("auth0",)),
+    ("graphql", ("graphql",)),
+    ("oauth", ("oauth", "/authorize", "openid", "oidc")),
+    ("saml", ("saml",)),
+    ("websocket", ("websocket", "socket.io", "wss://")),
+    ("nosql_injection", ("mongodb", "objectid", "mongoose")),
+    ("waf_bypass", ("cloudflare", "akamai", "imperva", "incapsula", "aws waf", "behind waf")),
+)
+_MAX_STACK_SKILLS = 2
+_HOST_IN_TEXT = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b")
+
+
+def _stack_skills(skills: list[str], task: str) -> list[str]:
+    """Technology skills a tester should carry for the stack its hosts show."""
+    if not any(_is_bug_class_skill(s.rsplit("/", 1)[-1]) for s in skills):
+        return []  # recon, leak and coordination agents test no stack
+    have = {s.rsplit("/", 1)[-1] for s in skills}
+    text = task.lower()
+    try:
+        from baz.recon import inventory  # noqa: PLC0415 - import cycle
+
+        hosts = set(_HOST_IN_TEXT.findall(text))
+        urls = [e["url"].lower() for e in inventory.endpoints() if e.get("host") in hosts]
+        text = text + "\n" + "\n".join(urls[:2000])
+    except Exception:  # noqa: BLE001 - endpoints only sharpen the match
+        logger.debug("stack skills: endpoint lookup failed", exc_info=True)
+    from baz.skills import get_all_skill_names  # noqa: PLC0415 - import cycle
+
+    available = get_all_skill_names()
+    out: list[str] = []
+    for skill, signals in _STACK_SKILLS:
+        if len(out) >= _MAX_STACK_SKILLS:
+            break
+        if skill in have or skill not in available:
+            continue
+        if any(sig in text for sig in signals):
+            out.append(skill)
+    return out
 
 
 def _is_bug_class_skill(name: str) -> bool:

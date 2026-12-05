@@ -9,6 +9,8 @@ from baz.agents import toolsets
 from baz.agents.factory import build_baz_agent
 from baz.core import hooks as hooks_mod
 from baz.core.inputs import child_initial_input, condense_parent_history
+from baz.tools.agents_graph.tools import _stack_skills
+from baz.tools.reporting.guide import guide_text
 
 
 if TYPE_CHECKING:
@@ -42,12 +44,42 @@ def test_child_without_skills_keeps_browser() -> None:
     assert "browser_navigate" in names
 
 
-def test_sqli_child_drops_browser_keeps_proxy() -> None:
+def test_sqli_child_keeps_browser_and_proxy() -> None:
+    # Bug-class testers keep the browser: SPAs, logged-in flows and hosts behind
+    # bot management are only reachable through it.
     names = _names(build_baz_agent(name="x", skills=["sql_injection"], is_root=False))
-    assert "browser_navigate" not in names
-    assert "devtools" not in names
+    assert "browser_navigate" in names
     assert "list_requests" in names
     assert "create_dependency_report" not in names
+    assert {"create_vulnerability_report", "reporting_guide"} <= names
+
+
+def test_recon_child_files_nothing_and_skips_browser_guide() -> None:
+    agent = build_baz_agent(
+        name="x", skills=["asset_discovery", "subfinder", "httpx"], is_root=False
+    )
+    names = _names(agent)
+    assert "create_vulnerability_report" not in names
+    assert "reporting_guide" not in names
+    assert "browser_navigate" not in names
+    assert "record_surface" in names
+
+
+def test_report_tools_are_slim_and_the_guide_is_full() -> None:
+    agent = build_baz_agent(name="x", skills=["xss"], is_root=False)
+    report = next(t for t in agent.tools if t.name == "create_vulnerability_report")
+    assert len(report.description) < 1000
+    assert "reporting_guide" in report.description
+    assert "CVSS calibration" in guide_text("create_vulnerability_report")
+    assert agent.tools[-1].name == "agent_finish"
+
+
+def test_stack_skills_follow_the_task_for_testers_only() -> None:
+    assert _stack_skills(["xss"], "og.com runs Next.js behind Cloudflare") == [
+        "nextjs",
+        "waf_bypass",
+    ]
+    assert _stack_skills(["asset_discovery"], "og.com runs Next.js") == []
 
 
 def test_mobile_child_drops_browser_and_proxy() -> None:

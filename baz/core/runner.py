@@ -289,6 +289,30 @@ async def _run_to_completion(coro: Any) -> None:
         raise asyncio.CancelledError
 
 
+_WEB_ASSET_KINDS = frozenset({"web", "wildcard", "ip"})
+
+
+def _program_assets(program: dict[str, Any]) -> list[dict[str, str]]:
+    """In-scope, bounty-eligible non-web assets from the program's saved scope table."""
+    directory = program.get("dir")
+    if not directory:
+        return []
+    try:
+        data = json.loads((Path(directory) / "scope.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("program scope.json unreadable in %s; asset coverage skipped", directory)
+        return []
+    return [
+        {"kind": str(a.get("kind") or "other"), "identifier": str(a.get("identifier") or "")}
+        for a in data.get("assets") or []
+        if isinstance(a, dict)
+        and a.get("in_scope")
+        and a.get("bounty")
+        and a.get("kind") not in _WEB_ASSET_KINDS
+        and str(a.get("identifier") or "").strip()
+    ]
+
+
 def _note_exit_reason(reason: str) -> None:
     """Record why the scan stopped so the end-of-scan beacon reports it."""
     report_state = get_global_report_state()
@@ -504,6 +528,7 @@ async def run_baz_scan(
     surface_inventory.set_scope_rules(
         list(program.get("includes") or []), list(program.get("excludes") or [])
     )
+    surface_inventory.set_program_assets(_program_assets(program))
 
     root_id: str | None = None
     if is_resume:

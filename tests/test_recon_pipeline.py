@@ -292,3 +292,46 @@ def test_shodan_key_reaches_the_sandbox_only_when_set(monkeypatch: pytest.Monkey
         }
     finally:
         loader._cached = None
+
+
+def test_program_assets_beyond_web_targets_are_owed_coverage() -> None:
+    scope = matrix.scope_from_targets(["*.example.com"])
+    inventory.set_program_assets(
+        [
+            {"kind": "android", "identifier": "com.example.app"},
+            {"kind": "contract", "identifier": "https://etherscan.io/token/0x" + "ab" * 20},
+        ]
+    )
+    ledger = matrix.build([], scope)
+    assert {a["kind"] for a in ledger["asset_gaps"]} == {"android", "contract"}
+    assert not matrix.is_complete(ledger)
+    rows = [
+        {"surface": "com.example.app", "risk_area": "android static", "outcome": "no_issue_found"},
+        {"surface": "0x" + "AB" * 20, "risk_area": "access control", "outcome": "no_issue_found"},
+    ]
+    assert matrix.build(rows, scope)["asset_gaps"] == []
+
+
+def test_duplicate_hosts_are_tested_through_their_twin() -> None:
+    scope = matrix.scope_from_targets(["*.example.com"])
+    inventory.upsert_host("app.example.com", tier="app")
+    inventory.upsert_host("app2.example.com")
+    inventory.set_tier("app2.example.com", "duplicate", "same app as app.example.com")
+    gaps = {g["host"] for g in matrix.build([], scope)["host_class_gaps"]}
+    assert gaps == {"app.example.com"}
+
+
+def test_stack_classes_follow_recorded_endpoints() -> None:
+    scope = matrix.scope_from_targets(["*.example.com"])
+    inventory.upsert_host("app.example.com", tier="app")
+    inventory.upsert_endpoint("https://app.example.com/oauth/authorize?client_id=1")
+    inventory.upsert_endpoint("https://app.example.com/api/graphql")
+    ledger = matrix.build(_full_rows("app.example.com"), scope)
+    gaps = {g["host"]: g["missing"] for g in ledger["host_class_gaps"]}
+    assert set(gaps["app.example.com"]) == {"oauth", "graphql"}
+    rows = [
+        *_full_rows("app.example.com"),
+        {"surface": "https://app.example.com/api/graphql", "risk_area": "GraphQL authz"},
+        {"surface": "https://app.example.com/oauth/authorize", "risk_area": "OAuth redirect_uri"},
+    ]
+    assert matrix.is_complete(matrix.build(rows, scope))

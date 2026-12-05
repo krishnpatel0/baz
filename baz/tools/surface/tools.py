@@ -87,8 +87,9 @@ async def record_surface(
         kind: ``host``, ``endpoint`` or ``lead``.
         values: Hostnames, URLs, or the leads themselves (URL, key, path); up to 500.
         tier: For hosts: ``app`` (serves an application: owes every bug class),
-            ``static`` (static/marketing: owes a baseline), ``redirect``, ``dead``.
-            Leave empty until probed.
+            ``static`` (static/marketing: owes a baseline), ``redirect``,
+            ``duplicate`` (same application as another host; name it in
+            ``detail``), ``dead``. Leave empty until probed.
         categories: For endpoints: bug classes their shape suggests (api, auth, upload,
             redirect, ssrf, lfi, sqli, xss, idor, rce, ssti, debug, js, sensitive_file).
         detail: What it is and where it was found (leads; optional for others).
@@ -134,13 +135,15 @@ async def set_host_tier(ctx: RunContextWrapper, host: str, tier: str, reason: st
     """Correct a host's tier, which decides what testing it owes.
 
     ``app`` owes every core bug class; ``static`` a baseline review;
-    ``redirect``, ``dead`` and ``out_of_scope`` nothing. Downgrade only with a
-    concrete reason (it redirects to another in-scope host; it serves a
-    parked page; the program excludes it).
+    ``redirect``, ``duplicate``, ``dead`` and ``out_of_scope`` nothing. Downgrade
+    only with a concrete reason (it redirects to another in-scope host; it is the
+    same application as <host> — same title, size, stack and backend — and is
+    tested through it; it serves a parked page; the program excludes it). Mark
+    clones ``duplicate`` instead of writing a row per class for each of them.
 
     Args:
         host: Hostname.
-        tier: app, static, redirect, dead or out_of_scope.
+        tier: app, static, redirect, duplicate, dead or out_of_scope.
         reason: Why.
     """
     if not reason.strip():
@@ -203,6 +206,7 @@ async def coverage_matrix(ctx: RunContextWrapper, max_hosts: int = 30) -> str:
                 for cls, hosts in sorted(by_class.items(), key=lambda kv: -len(kv[1]))
             },
             "open_leads": ledger["open_leads"][:30],
+            "asset_gaps": ledger.get("asset_gaps", []),
         },
         default=str,
     )

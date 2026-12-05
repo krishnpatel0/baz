@@ -50,8 +50,8 @@ Common patterns:
   `httpx -l hosts.txt -nf -sc -title -silent`
 - Vhost detection pass:
   `httpx -l hosts.txt -vhost -sc -title -silent -j -o httpx_vhost.jsonl`
-- Proxy-instrumented probing:
-  `httpx -l hosts.txt -sc -title -proxy http://127.0.0.1:48080 -silent -j -o httpx_proxy.jsonl`
+- httpx runs direct (outside the scan proxy) in the sandbox. Through Caido, a host whose CDN rejects the proxy's TLS shows as `502 [Caido]` though it is live — never trust a `Caido` title as the host's answer. Proxy a small run only when you need it captured:
+  `httpx -l few_hosts.txt -sc -title -proxy http://127.0.0.1:48080 -silent -j -o httpx_proxy.jsonl`
 - Response-storage pass for downstream content parsing:
   `httpx -l hosts.txt -fr -sr -srd recon/httpx_store -sc -title -server -cl -ct -location -probe -silent`
 

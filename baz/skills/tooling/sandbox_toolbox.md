@@ -7,6 +7,13 @@ description: Map of every tool and wordlist in the Baz sandbox by task — which
 
 Use the installed tool before writing your own. Each row: task → tool → note.
 
+Proxy: curl, python, sqlmap, dalfox, commix and the browser go through Caido, so
+test traffic is captured. Bulk probing tools run direct (wrappers in
+`/usr/local/baz-direct/bin`): httpx, katana, nuclei, naabu, subfinder, dnsx, tlsx,
+gau, waybackurls, waymore, gospider, ffuf, feroxbuster, gobuster, dirsearch, kr,
+x8, arjun, gowitness, getJS, subjs. A `502` page titled `Caido` is the proxy failing
+upstream, not the host: retry direct with `curl --noproxy '*'`.
+
 ## Recon and discovery
 
 | Task | Tools |

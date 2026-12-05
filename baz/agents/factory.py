@@ -65,6 +65,7 @@ from baz.tools.proxy.tools import (
     view_sitemap_entry,
 )
 from baz.tools.recon import cve_queue, tech_detect
+from baz.tools.reporting import guide as report_guide
 from baz.tools.reporting.tool import (
     capture_evidence,
     create_dependency_report,
@@ -893,10 +894,22 @@ def build_baz_agent(
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
     """
+    # Baz: trim tool groups this agent's role cannot use (see baz.agents.toolsets).
+    # Decided first, so the prompt only carries skills for the tools it gets.
+    dropped = toolsets.dropped_groups(
+        is_root=is_root,
+        skills=list(skills or []),
+        is_whitebox=is_whitebox,
+    )
+    if not getattr(load_settings().runtime, "proxy", True):
+        # No-proxy mode (BAZ_PROXY=off): no Caido, so no proxy history for anyone.
+        dropped = {**dropped, "proxy history": toolsets.PROXY_TOOLS}
     if instructions_override is not None:
         instructions = instructions_override
     else:
         instructions = render_system_prompt(
+            browser="browser" not in dropped,
+            files_reports="report filing" not in dropped,
             skills=skills,
             scan_mode=scan_mode,
             is_whitebox=is_whitebox,
@@ -923,12 +936,16 @@ def build_baz_agent(
         tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:
         tools = [*base_tools, *agent_tools, agent_finish]
-    # Baz: trim tool groups this agent's role cannot use (see baz.agents.toolsets).
-    dropped = toolsets.dropped_groups(
-        is_root=is_root,
-        skills=list(skills or []),
-        is_whitebox=is_whitebox,
-    )
+    # Report tools carry a short schema; their manual comes from reporting_guide.
+    # The guide sits right after the report tools it serves; registered extras and
+    # the lifecycle tool keep their places at the end.
+    report_at = [
+        i for i, t in enumerate(tools) if getattr(t, "name", "") in report_guide.SLIMMED_TOOLS
+    ]
+    if report_at:
+        slimmed = [report_guide.slim(t) if isinstance(t, FunctionTool) else t for t in tools]
+        last = report_at[-1] + 1
+        tools = [*slimmed[:last], report_guide.reporting_guide, *slimmed[last:]]
     tools = toolsets.select(tools, dropped)
     if instructions_override is None:
         instructions += toolsets.prompt_note(dropped)

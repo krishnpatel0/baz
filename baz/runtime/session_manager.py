@@ -310,8 +310,13 @@ async def create_or_reuse(
     extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None = None,
     status_sink: StatusSink | None = None,
     defer: bool = False,
+    proxy: bool | None = None,
 ) -> dict[str, Any]:
     """Return the existing session bundle for ``scan_id`` or create a new one.
+
+    ``proxy=False`` (default: the ``BAZ_PROXY`` setting) brings the sandbox up
+    without the Caido proxy, as upstream Strix's no-proxy mode: nothing is
+    routed through it and the bundle's ``caido_client`` is ``None``.
 
     Each ``local_sources`` entry exposes its host ``source_path`` at
     ``/workspace/<workspace_subdir>`` inside the container.
@@ -335,6 +340,7 @@ async def create_or_reuse(
 
     backend_name = load_settings().runtime.backend
     backend = get_backend(backend_name)
+    proxy = getattr(load_settings().runtime, "proxy", True) if proxy is None else proxy
 
     if backend_supports_bind_mounts(backend_name):
         bind_mounts = [*build_bind_mounts(local_sources), *_data_mounts(backend_name)]
@@ -357,50 +363,18 @@ async def create_or_reuse(
                 "HOST_GATEWAY": "host.docker.internal",
                 **_host_identity_env(),
                 **_recon_keys_env(),
-                "http_proxy": container_caido_url,
-                "https_proxy": container_caido_url,
-                "ALL_PROXY": container_caido_url,
-                # Intelligence lookups are infrastructure, not target traffic:
-                # vulnx/ProjectDiscovery, CISA KEV and advisory feeds should not
-                # be captured, rate-limited or blocked by Caido. Routing them
-                # through the proxy made every CVE lookup return the proxy's
-                # 500 error page.
-                "NO_PROXY": (
-                    "localhost,127.0.0.1,"
-                    "api.projectdiscovery.io,"
-                    "cveawg.mitre.org,"
-                    "nvd.nist.gov,"
-                    "services.nvd.nist.gov,"
-                    "www.cisa.gov,"
-                    "api.osv.dev,"
-                    "api.shodan.io,"
-                    "internetdb.shodan.io,"
-                    # Recon and 1-day sources (third-party data, never the target):
-                    # kept out of the proxy history testers read for target traffic.
-                    "crt.sh,"
-                    "web.archive.org,"
-                    "otx.alienvault.com,"
-                    "urlscan.io,"
-                    "api.hackertarget.com,"
-                    "sourcegraph.com,"
-                    "raw.githubusercontent.com,"
-                    "wordlists-cdn.assetnote.io,"
-                    "wordlists.assetnote.io,"
-                    "www.wpvulnerability.net,"
-                    "api.github.com,"
-                    "registry.npmjs.org,"
-                    "pypi.org,"
-                    "files.pythonhosted.org"
-                ),
+                **(_proxy_env(container_caido_url) if proxy else {_DISABLE_PROXY_ENV: "1"}),
             },
         ),
     )
+    exposed_ports = (_CONTAINER_CAIDO_PORT, *_BROWSER_PORTS) if proxy else tuple(_BROWSER_PORTS)
 
     logger.info(
-        "Creating sandbox session for scan %s (backend=%s, image=%s)",
+        "Creating sandbox session for scan %s (backend=%s, image=%s, proxy=%s)",
         scan_id,
         backend_name,
         image,
+        "caido" if proxy else "off",
     )
 
     async def _bring_up() -> tuple[Any, Any]:
@@ -409,7 +383,7 @@ async def create_or_reuse(
             backend(
                 image=image,
                 manifest=manifest,
-                exposed_ports=(_CONTAINER_CAIDO_PORT, *_BROWSER_PORTS),
+                exposed_ports=exposed_ports,
                 bind_mounts=bind_mounts,
                 **(await _prepare_labels(backend_name, scan_id)),
             )
@@ -442,7 +416,7 @@ async def create_or_reuse(
         deferred = DeferredSandboxSession(
             bring_up,
             manifest=manifest,
-            exposed_ports=(_CONTAINER_CAIDO_PORT, *_BROWSER_PORTS),
+            exposed_ports=exposed_ports,
         )
 
         async def _caido_when_up() -> Any:
@@ -454,26 +428,73 @@ async def create_or_reuse(
             "session": deferred,
             "caido_client": CaidoBootstrapHandle(
                 asyncio.create_task(_caido_when_up(), name=f"caido-bootstrap-{scan_id}")
-            ),
+            )
+            if proxy
+            else None,
         }
         _SESSION_CACHE[scan_id] = bundle
         logger.info("Sandbox session for scan %s deferred and cached", scan_id)
         return bundle
 
     client, session = await _bring_up()
-    host_caido_url = await _caido_url(session)
-    caido_client = CaidoBootstrapHandle(
-        asyncio.create_task(_caido(session, host_caido_url), name=f"caido-bootstrap-{scan_id}")
-    )
-
     bundle = {
         "client": client,
         "session": session,
-        "caido_client": caido_client,
+        "caido_client": CaidoBootstrapHandle(
+            asyncio.create_task(
+                _caido(session, await _caido_url(session)), name=f"caido-bootstrap-{scan_id}"
+            )
+        )
+        if proxy
+        else None,
     }
     _SESSION_CACHE[scan_id] = bundle
     logger.info("Sandbox session for scan %s ready and cached", scan_id)
     return bundle
+
+
+_DISABLE_PROXY_ENV = "BAZ_DISABLE_PROXY"
+
+
+def _proxy_env(container_caido_url: str) -> dict[str, str]:
+    """The proxy settings every sandbox process inherits while Caido is on."""
+    return {
+        "http_proxy": container_caido_url,
+        "https_proxy": container_caido_url,
+        "ALL_PROXY": container_caido_url,
+        # Intelligence lookups are infrastructure, not target traffic:
+        # vulnx/ProjectDiscovery, CISA KEV and advisory feeds should not
+        # be captured, rate-limited or blocked by Caido. Routing them
+        # through the proxy made every CVE lookup return the proxy's
+        # 500 error page.
+        "NO_PROXY": (
+            "localhost,127.0.0.1,"
+            "api.projectdiscovery.io,"
+            "cveawg.mitre.org,"
+            "nvd.nist.gov,"
+            "services.nvd.nist.gov,"
+            "www.cisa.gov,"
+            "api.osv.dev,"
+            "api.shodan.io,"
+            "internetdb.shodan.io,"
+            # Recon and 1-day sources (third-party data, never the target):
+            # kept out of the proxy history testers read for target traffic.
+            "crt.sh,"
+            "web.archive.org,"
+            "otx.alienvault.com,"
+            "urlscan.io,"
+            "api.hackertarget.com,"
+            "sourcegraph.com,"
+            "raw.githubusercontent.com,"
+            "wordlists-cdn.assetnote.io,"
+            "wordlists.assetnote.io,"
+            "www.wpvulnerability.net,"
+            "api.github.com,"
+            "registry.npmjs.org,"
+            "pypi.org,"
+            "files.pythonhosted.org"
+        ),
+    }
 
 
 MANAGED_LABEL = "baz.managed"

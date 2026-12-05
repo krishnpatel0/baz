@@ -49,7 +49,22 @@ CORE_CLASSES: dict[str, tuple[str, ...]] = {
     "file_upload": ("upload",),
 }
 STATIC_CLASSES = ("information_disclosure",)
-# A coverage row whose risk_area says "all classes" covers the whole host.
+# Classes a host owes only when its recorded endpoints show the feature:
+# class -> (coverage words, endpoint signals). The 15 core classes never asked
+# for GraphQL or OAuth testing, so stacks that had them finished untested.
+STACK_CLASSES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "graphql": (("graphql",), ("graphql",)),
+    "oauth": (
+        ("oauth", "openid", "oidc", "sso"),
+        ("/oauth", "/authorize", "openid-configuration", "/oidc"),
+    ),
+    "websocket": (("websocket", "socket.io"), ("socket.io", "websocket", "wss://")),
+}
+_CLASS_WORDS: dict[str, tuple[str, ...]] = {
+    **CORE_CLASSES,
+    **{name: words for name, (words, _) in STACK_CLASSES.items()},
+}
+# A catch-all risk_area ("all classes", "entire host") covers nothing; see _classes_for.
 _ALL = re.compile(r"\ball (bug |vulnerability )?classes\b|\bentire host\b", re.IGNORECASE)
 
 _IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
@@ -93,7 +108,15 @@ def _classes_for(risk_area: str) -> set[str]:
     text = risk_area.lower()
     if _ALL.search(text):
         return set()
-    return {name for name, words in CORE_CLASSES.items() if any(w in text for w in words)}
+    return {name for name, words in _CLASS_WORDS.items() if any(w in text for w in words)}
+
+
+def stack_classes(host: str) -> list[str]:
+    """Stack classes ``host`` owes, from the endpoints recorded on it."""
+    urls = " ".join(e["url"].lower() for e in inventory.endpoints(host=host))
+    if not urls:
+        return []
+    return [name for name, (_, signals) in STACK_CLASSES.items() if any(s in urls for s in signals)]
 
 
 def covered_classes(coverage: list[dict[str, Any]]) -> dict[str, set[str]]:
@@ -128,7 +151,7 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
     for h in hosts:
         tier = h.get("tier", "unknown")
         if tier == "app":
-            required: tuple[str, ...] = tuple(CORE_CLASSES)
+            required: tuple[str, ...] = (*CORE_CLASSES, *stack_classes(h["host"]))
         elif tier == "static":
             required = STATIC_CLASSES
         else:
@@ -152,9 +175,37 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
         "missing_cells": cells_missing,
         "open_leads": open_leads,
         "open_follow_ups": open_follow_ups(coverage, scope),
+        "asset_gaps": asset_gaps(coverage),
         "hosts_in_scope": len(hosts),
         "app_hosts": sum(1 for h in hosts if h.get("tier") == "app"),
     }
+
+
+_ASSET_HINTS = {
+    "android": "skills android_apps, mobile_instrumentation (apkeep -a <package> /workspace/apps)",
+    "ios": "skill ios_apps: no IPA without a jailbroken device, so test its backend APIs "
+    "(or not_applicable with that reason)",
+    "contract": "skills smart_contract_audit, solidity_vulnerabilities (verified source "
+    "from the explorer)",
+    "source": "skill source_aware_sast on the repository",
+}
+_CONTRACT_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def _asset_key(asset: dict[str, str]) -> str:
+    identifier = str(asset.get("identifier", "")).strip()
+    contract = _CONTRACT_RE.search(identifier)
+    return (contract.group(0) if contract else identifier).lower()
+
+
+def asset_gaps(coverage: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Program assets beyond the web targets with no coverage row naming them."""
+    surfaces = [str(e.get("surface", "")).lower() for e in coverage]
+    return [
+        {**a, "hint": _ASSET_HINTS.get(a.get("kind", ""), "read it and test what it names")}
+        for a in inventory.program_assets()
+        if not any(_asset_key(a) in s for s in surfaces)
+    ]
 
 
 def open_follow_ups(
@@ -187,6 +238,7 @@ def is_complete(ledger: dict[str, Any]) -> bool:
         or ledger["host_class_gaps"]
         or ledger["open_leads"]
         or ledger.get("open_follow_ups")
+        or ledger.get("asset_gaps")
     )
 
 
@@ -206,6 +258,16 @@ def gap_lines(ledger: dict[str, Any], max_hosts: int = 15) -> list[str]:
             f"{len(ledger['open_leads'])} open lead(s) {kinds}: verify each, then "
             "update_lead(status=confirmed|dismissed)"
         )
+    assets = ledger.get("asset_gaps") or []
+    if assets:
+        lines.append(
+            f"{len(assets)} in-scope program asset(s) beyond the web targets have no "
+            "coverage: give each its own agent, then record_coverage with the asset "
+            "itself (package id, contract address or the asset text) as surface"
+        )
+        lines.extend(
+            f"  [{a.get('kind')}] {str(a.get('identifier'))[:90]} → {a['hint']}" for a in assets
+        )
     follow_ups = ledger.get("open_follow_ups") or []
     if follow_ups:
         lines.append(
@@ -217,12 +279,14 @@ def gap_lines(ledger: dict[str, Any], max_hosts: int = 15) -> list[str]:
     if gaps:
         lines.append(
             f"{len(gaps)} host(s) with untested bug classes ({ledger['missing_cells']} hostxclass "
-            "cells): dispatch specialists, or record_coverage per class "
-            "(outcome=not_applicable, reason). A catch-all 'all bug classes' row does not "
-            "count. A host that blocks the tools (403, challenge page, 502) is not "
-            "unreachable until the browser and the origin-IP route also failed "
-            "(origin_and_waf, forbidden_and_hidden); only then re-tier it "
-            "record_surface(kind=host, tier=dead) with what was tried."
+            "cells): dispatch specialists. Hosts serving the same application as another "
+            "(same title, size, stack, backend) are set_host_tier(tier=duplicate) and "
+            "tested once, through one of them. One coverage row may name several classes "
+            "('CSRF, CORS: not_applicable, JSON API with bearer tokens'); a catch-all "
+            "'all bug classes' row counts for none. A host that blocks the tools (403, "
+            "challenge, 502) is not unreachable until the browser and the origin-IP route "
+            "also failed (origin_and_waf); hosts with the same block can then be re-tiered "
+            "dead together, citing that attempt."
         )
         lines.extend(
             f"  {g['host']} ({g['tier']}): {', '.join(g['missing'])}" for g in gaps[:max_hosts]

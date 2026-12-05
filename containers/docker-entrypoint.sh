@@ -17,10 +17,51 @@ if [ -n "${BAZ_HOST_UID:-}" ] && [ "${BAZ_HOST_UID}" != "0" ] && [ "${BAZ_HOST_U
   ' "$0" "$(id -u)" "$(id -g)" "$PATH" "$@"
 fi
 
+# No-proxy mode (BAZ_PROXY=off on the host, as upstream Strix's
+# STRIX_DISABLE_PROXY): no Caido, no proxy settings, traffic goes straight out.
+if [ "${BAZ_DISABLE_PROXY:-}" = "1" ]; then
+  echo "Proxy disabled — skipping Caido and proxy configuration."
+  mkdir -p /workspace/.agent-browser-screenshots
+  echo "✅ Container ready"
+  cd /workspace
+  exec "$@"
+fi
+
 CAIDO_PORT=48080
 CAIDO_LOG="/tmp/caido_startup.log"
 FALLBACK_MARKER=/tmp/baz-pass-through
 _ENTRY_CMD=("$@")
+
+# Bulk probing tools run direct, outside Caido. Through the proxy, any upstream
+# failure (a TLS handshake the target's CDN rejects, a DNS miss) comes back as
+# Caido's own "502 Caido" page: httpx recorded 58 live Cloudflare-fronted hosts
+# of one scan as 502, and they were written off as unreachable, while a direct
+# probe falls back to plain HTTP or reports the real failure. Capturing tens of
+# thousands of probe requests also buries the testing traffic in proxy history.
+# curl, python, sqlmap, dalfox, commix and the browser stay on the proxy, so
+# test traffic is still captured as evidence. Each binary is wrapped where it
+# lives (moved to <tool>.baz-real): agents' login shells put ~/go/bin ahead of
+# any wrapper directory, and timeout, xargs and nohup bypass shell functions.
+# Pass the tool's own -proxy flag to capture a run anyway. BAZ_DIRECT_TOOLS
+# overrides the list ("none" disables it).
+DIRECT_TOOLS_DEFAULT="httpx katana nuclei naabu subfinder dnsx tlsx gau waybackurls \
+waymore gospider hakrawler ffuf feroxbuster gobuster dirsearch kr x8 arjun gowitness \
+getJS subjs cdncheck asnmap shortscan cewler subzy uncover"
+install_direct_tools() {
+  local list="${BAZ_DIRECT_TOOLS:-$DIRECT_TOOLS_DEFAULT}" tool real
+  [ "$list" = "none" ] && return 0
+  for tool in $list; do
+    # Every copy an agent's login shell could run (not the Python venv's CLIs).
+    for real in $(bash -lc "type -ap $tool" 2>/dev/null | sort -u); do
+      case "$real" in /app/.venv/*) continue ;; esac
+      [ -x "$real" ] && [ ! -e "$real.baz-real" ] || continue
+      sudo mv "$real" "$real.baz-real"
+      printf '#!/bin/sh\n# baz-direct: run outside the scan proxy\nexec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy "%s.baz-real" "$@"\n' \
+        "$real" | sudo tee "$real" > /dev/null
+      sudo chmod 755 "$real"
+    done
+  done
+}
 
 # The container's environment points every tool at http://127.0.0.1:48080
 # (Caido). When Caido cannot run, nothing listens there and every curl, ffuf,
@@ -57,6 +98,7 @@ start_pass_through() {
 
 run_without_caido() {
   start_pass_through || true
+  install_direct_tools || true
   mkdir -p /workspace/.agent-browser-screenshots
   exec "${_ENTRY_CMD[@]}"
 }
@@ -300,6 +342,7 @@ echo ". /etc/profile.d/proxy.sh" >> ~/.bashrc
 echo ". /etc/profile.d/proxy.sh" >> ~/.zshrc
 
 . /etc/profile.d/proxy.sh
+install_direct_tools || true
 
 echo "✅ System-wide proxy configuration complete"
 

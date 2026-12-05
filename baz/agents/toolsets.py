@@ -27,6 +27,39 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 
+# Report-filing tools. Recon, mapping and dork agents never file: they record
+# leads for the testers. Their schemas (~25k characters) rode on every call.
+REPORT_TOOLS = frozenset(
+    {
+        "create_vulnerability_report",
+        "update_vulnerability_report",
+        "create_dependency_report",
+        "capture_evidence",
+        "reporting_guide",
+    }
+)
+_NO_REPORT_SKILLS = frozenset(
+    {
+        "reconnaissance/asset_discovery",
+        "reconnaissance/hidden_surface",
+        "reconnaissance/osint_org",
+        "reconnaissance/search_dorks",
+        "reconnaissance/shodan",
+        "reconnaissance/version_hunting",
+        "reconnaissance/parameter_discovery",
+        "reconnaissance/vhost_and_visual_recon",
+        "reconnaissance/javascript_analysis",
+        "tooling/subfinder",
+        "tooling/httpx",
+        "tooling/naabu",
+        "tooling/nmap",
+        "tooling/katana",
+        "tooling/ffuf",
+        "custom/shared_memory",
+        "custom/account_setup",
+    }
+)
+
 PROXY_TOOLS = frozenset(
     {
         "list_requests",
@@ -69,22 +102,11 @@ _NO_BROWSER_SKILLS = frozenset(
         "technologies/microsoft_onprem",
         "technologies/ci_cd_pipelines",
         "protocols/grpc",
+        # Bug-class testers always keep the browser: single-page apps, flows
+        # behind a login and hosts behind bot management are only reachable
+        # through it, whatever the class (an SQLi or SSRF tester included).
         "vulnerabilities/http_request_smuggling",
         "vulnerabilities/http2_desync",
-        "vulnerabilities/insecure_deserialization",
-        "vulnerabilities/jndi_injection",
-        "vulnerabilities/ldap_injection",
-        "vulnerabilities/nosql_injection",
-        "vulnerabilities/sql_injection",
-        "vulnerabilities/rce",
-        "vulnerabilities/ssrf",
-        "vulnerabilities/xxe",
-        "vulnerabilities/path_traversal_lfi_rfi",
-        "vulnerabilities/insecure_randomness",
-        "vulnerabilities/dns_rebinding",
-        "vulnerabilities/cryptographic_failures",
-        "vulnerabilities/rate_limit_bypass",
-        "vulnerabilities/application_dos",
         "tooling/nmap",
         "tooling/naabu",
         "tooling/subfinder",
@@ -183,6 +205,8 @@ def dropped_groups(
         and not _any_inside(names, _DEPENDENCY_CATEGORIES, _DEPENDENCY_SKILLS)
     ):
         drop["dependency reports"] = DEPENDENCY_TOOLS
+    if _all_outside(names, frozenset(), _NO_REPORT_SKILLS):
+        drop["report filing"] = REPORT_TOOLS
     return drop
 
 
@@ -210,6 +234,9 @@ _NOTES = {
     "dependency reports": "no `create_dependency_report` (report known-CVE components in "
     "open_items for the parent)",
     "root-only": "no `save_threat_model` (correct the model with `amend_threat_model`)",
+    "report filing": "no report-filing tools: you find, you do not file. Record every "
+    "lead with `record_surface(kind=lead)`, put anything urgent in a note, and tell your "
+    "parent, which sends a tester",
 }
 
 

@@ -94,6 +94,8 @@ broad sweep with no setup.
 | 200 on `.git/`, `.env`, `backup.zip` | a lead, not a finding | fetch and confirm content (`information_disclosure`) |
 
 Every hit is a lead: open it (`curl`/browser tool), confirm content, then test it
-with the relevant class skill. Traffic goes through the scan proxy automatically
-(`http_proxy` is set), so hits are in `list_requests`.
+with the relevant class skill. ffuf runs direct, not through the scan proxy (bulk
+fuzzing would bury test traffic and turn upstream TLS failures into fake 502s), so
+its hits are in its own output file; the `curl` you confirm a hit with is captured.
+Add `-x http://127.0.0.1:48080` only when you want a small run in `list_requests`.
 

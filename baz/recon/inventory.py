@@ -33,7 +33,9 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 KINDS = ("host", "endpoint", "lead")
-TIERS = ("unknown", "app", "static", "redirect", "dead", "out_of_scope")
+# ``duplicate``: the same application as another in-scope host (same title,
+# size, stack and backend), tested through that host rather than cell by cell.
+TIERS = ("unknown", "app", "static", "redirect", "duplicate", "dead", "out_of_scope")
 # Tiers that still owe testing, and what they owe.
 TESTED_TIERS = ("app", "static")
 
@@ -47,6 +49,7 @@ _MAX_LEADS = 5_000
 # Program scope rules (``--program``): host patterns (``host`` or ``*.domain``).
 _includes: list[str] = []
 _excludes: list[str] = []
+_program_assets: list[dict[str, str]] = []
 
 
 def _now() -> str:
@@ -112,6 +115,22 @@ def excluded_by(host: str, includes: list[str], excludes: list[str]) -> bool:
         return False
     best_include = max((_rule_score(host_pattern(p), name) for p in includes), default=-1)
     return best_exclude >= best_include
+
+
+def set_program_assets(assets: list[dict[str, str]]) -> None:
+    """In-scope, bounty-eligible program assets that are not web targets.
+
+    Apps, contracts, source and named APIs (``kind``, ``identifier``). The
+    coverage matrix owes each one a row: one scan was briefed on six of them
+    and started testing none.
+    """
+    with _lock:
+        _program_assets[:] = [dict(a) for a in assets]
+
+
+def program_assets() -> list[dict[str, str]]:
+    with _lock:
+        return [dict(a) for a in _program_assets]
 
 
 def set_scope_rules(includes: list[str], excludes: list[str]) -> None:
@@ -183,6 +202,7 @@ def reset() -> None:
             _items[kind].clear()
         _includes.clear()
         _excludes.clear()
+        _program_assets.clear()
         _path = None
 
 
