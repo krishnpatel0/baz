@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pytest
-
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 
 @pytest.fixture(autouse=True)
@@ -78,30 +72,3 @@ def _plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "dumb")
     for name in ("COLORTERM", "FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE"):
         monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _isolate_wallet_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep a developer's real mppx wallet out of the top-up tests.
-
-    ``baz cloud billing topup`` chooses the Stripe Link flow or the
-    preconfigured mppx wallet from these variables, so leaving them set would
-    silently switch which branch a test runs.
-    """
-    for name in ("MPPX_ACCOUNT", "MPPX_STRIPE_SECRET_KEY", "MPPX_STRIPE_PAYMENT_METHOD"):
-        monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture
-def configured_platform(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Configure a managed-platform URL the way a user would.
-
-    Baz has no default (the inherited one pointed at a domain Baz does not
-    own), so tests of the cloud client opt in through this fixture.
-    """
-    from baz.config.settings import ViewerSettings  # noqa: PLC0415 - keep conftest import-light
-
-    monkeypatch.setattr(ViewerSettings.model_fields["app_url"], "default", "https://app.baz.ai")
-    ViewerSettings.model_rebuild(force=True)
-    yield
-    ViewerSettings.model_rebuild(force=True)

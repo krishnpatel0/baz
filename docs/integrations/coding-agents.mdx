@@ -15,10 +15,9 @@ npx skills add krishnpatel0/baz
 
 | Skill | What your agent learns |
 |-------|------------------------|
-| `penetration-testing-with-baz` | Run headless scans against code, URLs, domains, or IPs — self-hosted CLI or managed cloud — with budget caps, and read the results |
-| `managed-pentesting-with-baz` | Drive the managed [app.baz.ai](https://app.baz.ai) platform over REST — no local Docker or LLM key needed |
+| `penetration-testing-with-baz` | Run headless scans against code, URLs, domains, or IPs with budget caps, and read the results |
 | `fix-security-vulnerabilities-with-baz` | Triage findings, fix root causes, and re-run Baz to verify each fix |
-| `ci-security-scanning-with-baz` | Add PR security scanning to GitHub Actions or any CI (self-hosted CLI or managed app) |
+| `ci-security-scanning-with-baz` | Add PR security scanning to GitHub Actions or any CI |
 | `application-security-testing` | Assess a whole product: choose the right test for each asset, then rank the findings into one remediation plan |
 | `web-app-penetration-testing` | Black-box pentest of a live web app or staging site — scope, credentials, and multi-account access-control testing |
 | `api-security-testing` | Test a REST/GraphQL API against the OWASP API Security Top 10 — schema-driven enumeration, BOLA/IDOR, authz |
@@ -31,21 +30,16 @@ Install a single skill with `npx skills add krishnpatel0/baz --skill penetration
 npx skills use krishnpatel0/baz@penetration-testing-with-baz | claude
 ```
 
-## Two ways to run — self-hosted or managed
+## How it runs
 
-Both use the same engine and produce the same validated findings and SARIF, so agents can pick per situation or combine them:
-
-- **Open-source CLI (self-hosted)** — runs locally in a Docker sandbox with your own LLM key. Free, fully local, air-gap capable. Best for local dev loops and full control.
-- **Managed cloud** — runs on Baz's infrastructure. Drive it with the `baz cloud` CLI (every REST operation has a `baz cloud <resource> <verb>` command) or the [app.baz.ai REST API](https://docs.app.baz.ai) directly. No Docker, no LLM key; adds team dashboards, scheduling, PR reviews, and downloadable PDF/DOCX reports (Enterprise plan). Best in sandboxed/CI environments and for teams. Sign in with `baz cloud login` (browser device sign-in, account created on first use) or create a token in the dashboard under **Settings → API Access**. The `managed-pentesting-with-baz` skill has the full flow.
+Baz runs locally in a Docker sandbox with your own LLM key (or a ChatGPT sign-in). Fully local and air-gap capable; there is no hosted service.
 
 ## Agent-Friendly Interfaces
 
 Everything an agent needs is machine-readable:
 
 - **Headless CLI** — `baz -n` runs without the TUI and exits with `0` (clean), `1` (error), or `2` (vulnerabilities found).
-- **Cloud CLI** — `baz cloud` prints JSON when stdout is not a terminal (or with `--json`), never prompts without a TTY, and exits with `0` (success), `1` (error), `2` (usage), `4` (authentication required), or `5` (payment required). Credit top-ups pay the Stripe machine-payment challenge with an agent wallet (`baz cloud billing topup --credits N --yes`). Account setup also runs from the CLI: `baz cloud workspaces list|create|use`, `baz cloud org members invite`, `baz cloud billing subscribe`, `baz cloud billing portal`, and `baz cloud integrations install github`. The last three print a hosted link the user opens to finish the payment or approve the installation.
-- **REST API** — the managed platform exposes a documented [OpenAPI](https://docs.app.baz.ai/openapi.json) at `https://app.baz.ai/api/v1` (scans, vulnerabilities, assets, PR reviews, schedules, webhooks) with bearer tokens and scopes.
-- **Structured results** — every run writes `vulnerabilities.json`, `vulnerabilities.csv`, `findings.sarif` (SARIF 2.1.0), and per-finding Markdown under `baz_runs/<run-name>/`; the cloud exposes the same as JSON plus SARIF export.
+- **Structured results** — every run writes `vulnerabilities.json`, `vulnerabilities.csv`, `findings.sarif` (SARIF 2.1.0), and per-finding Markdown under `baz_runs/<run-name>/`.
 - **Budget controls** — `--max-budget` and `--max-turns` give agents hard cost/time caps.
 - **`AGENTS.md`** — the [repository's agent guide](https://github.com/krishnpatel0/baz/blob/main/AGENTS.md) with a quick reference.
 - **`llms.txt`** — this documentation is indexed at [docs.baz.ai/llms.txt](https://docs.baz.ai/llms.txt) and fully exported at [docs.baz.ai/llms-full.txt](https://docs.baz.ai/llms-full.txt); every page is also available as Markdown by appending `.md` to its URL.

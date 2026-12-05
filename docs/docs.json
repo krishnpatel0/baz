@@ -72,18 +72,6 @@
             ]
           }
         ]
-      },
-      {
-        "tab": "Cloud",
-        "groups": [
-          {
-            "group": "Baz Cloud",
-            "pages": [
-              "cloud/overview",
-              "cloud/cli"
-            ]
-          }
-        ]
       }
     ],
     "global": {
@@ -104,9 +92,8 @@
   "navbar": {
     "links": [],
     "primary": {
-      "type": "button",
-      "label": "Try Baz Cloud",
-      "href": "https://app.baz.ai"
+      "type": "github",
+      "href": "https://github.com/krishnpatel0/baz"
     }
   },
   "footer": {

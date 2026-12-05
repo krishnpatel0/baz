@@ -13,7 +13,7 @@ The OWASP Top 10 is a taxonomy of risk categories, not a test suite — "OWASP T
 
 **Use the current edition: [OWASP Top 10:2025](https://owasp.org/Top10/)** (8th installment, superseding 2021). Ask the user before targeting an older edition — some compliance checklists still reference 2021, and a report labelled with the wrong edition is misleading. Key differences from 2021: **SSRF is folded into A01**, **A03 Software Supply Chain Failures** expands the old "Vulnerable and Outdated Components", and **A10 Mishandling of Exceptional Conditions** is new; A02 Security Misconfiguration moved 5→2.
 
-Install, LLM setup, and the managed-cloud alternative: **penetration-testing-with-baz**. For a run with no Docker and no LLM key, the same binary drives the managed platform: `baz cloud login`, then `baz cloud scans start ...` (details in **managed-pentesting-with-baz**).
+Install and LLM setup: **penetration-testing-with-baz**. Baz runs locally only: it needs Docker and an LLM key (or a ChatGPT sign-in).
 
 ## What is and is not testable by an agent
 
@@ -39,7 +39,7 @@ For APIs, run the same exercise against the **OWASP API Security Top 10 (2023)**
 Maximum category coverage comes from giving the agents both the source and a running instance, plus credentials at two privilege levels:
 
 ```bash
-baz -n \
+uv run --project "$BAZ_DIR" baz -n \
   -t https://github.com/org/app \
   -t https://staging.example.com \
   --scan-mode deep --max-budget 30 \
@@ -51,7 +51,7 @@ Out of scope: /billing/*, outbound email."
 
 - `--scan-mode deep` matters here: systematically walking ten categories is not a quick scan.
 - Without a second account, A01 results are structurally incomplete — say so in the report rather than leaving it implied.
-- Need an auditor-facing PDF? Run it through the managed platform and pull the technical report (**managed-pentesting-with-baz**).
+- Need an auditor-facing PDF? Open the run with `uv run --project "$BAZ_DIR" baz view <run>` and export the report as PDF from the viewer.
 
 ## Report honestly
 

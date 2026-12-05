@@ -102,7 +102,7 @@ We welcome feature ideas! Please:
 
 ## 🖥️ Local viewer SPA
 
-`baz view` serves a prebuilt web UI whose source lives in
+`uv run baz view` serves a prebuilt web UI whose source lives in
 `baz/interface/viewer/frontend/` (a Vite + React project) and whose built output is
 committed to `baz/interface/viewer/static/` and shipped in the package. End users never
 run a JS build. If you change anything under `baz/interface/viewer/frontend/`, rebuild

@@ -28,13 +28,16 @@ Target-specific workflows built on the same engine:
   docker build -f containers/Dockerfile -t baz-sandbox:dev .               # sandbox image
   export BAZ_LLM="openrouter/z-ai/glm-5.3"        # any LiteLLM model id, or vercel_ai_gateway/zai/glm-5.3
   export LLM_API_KEY="<key>"
-  baz -n -t ./ --scan-mode quick --max-budget 10  # headless scan; always use -n
+  export BAZ_DIR="$PWD"                           # the Baz folder
+  cd <project to test>
+  uv run --project "$BAZ_DIR" baz -n -t ./ --scan-mode quick --max-budget 10  # headless scan; always use -n
   ```
+  - Run every `baz` command through uv: `uv run baz ...` inside the Baz folder, `uv run --project "$BAZ_DIR" baz ...` anywhere else. `uv sync` installs Baz into its project environment, not onto `PATH`.
   - Requires Docker running. Scans take minutes (`quick`) to hours (`deep`) — run in the background.
   - Exit codes (headless): `0` clean, `1` fatal error, `2` vulnerabilities found. A `0` only covers what was analyzed — check `run.json` (`status`, `llm_usage.cost` vs the budget) before calling a run clean.
   - Artifacts in `baz_runs/<run-name>/`: `penetration_test_report.md`, `vulnerabilities/*.md`, `vulnerabilities.json`, `findings.sarif` (SARIF 2.1.0), `run.json`.
 
-- Tab completion: `source <(baz completions zsh)` (or `bash`), or `baz completions fish | source`.
+- Tab completion: `source <(uv run --project "$BAZ_DIR" baz completions zsh)` (or `bash`), or `uv run --project "$BAZ_DIR" baz completions fish | source`.
 
 
 - Only scan targets the user is authorized to test.

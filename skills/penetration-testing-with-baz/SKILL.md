@@ -1,6 +1,6 @@
 ---
 name: penetration-testing-with-baz
-description: Pentest a web app, API, codebase, repository, URL, domain, or IP with Baz — autonomous AI penetration testing that exploits and proves vulnerabilities (OWASP Top 10 and beyond — injection, XSS, SSRF, auth/access-control flaws, IDOR, business logic) instead of just flagging them. Runs self-hosted with the open-source CLI or via the managed app.baz.ai cloud, and returns validated findings with proof-of-concept exploits (Markdown, JSON, CSV, SARIF). Use when the user asks to pentest, hack, security-scan, security-audit, or find vulnerabilities in an app, API, website, or repo.
+description: Pentest a web app, API, codebase, repository, URL, domain, or IP with Baz — autonomous AI penetration testing that exploits and proves vulnerabilities (OWASP Top 10 and beyond — injection, XSS, SSRF, auth/access-control flaws, IDOR, business logic) instead of just flagging them. Runs locally in a Docker sandbox with your own LLM key, and returns validated findings with proof-of-concept exploits (Markdown, JSON, CSV, SARIF). Use when the user asks to pentest, hack, security-scan, security-audit, or find vulnerabilities in an app, API, website, or repo.
 license: Apache-2.0
 metadata:
   author: usebaz
@@ -9,42 +9,22 @@ metadata:
 
 # Run a Baz pentest
 
-Baz runs autonomous AI pentesting agents that dynamically exploit a target and only report findings validated with a working proof-of-concept. There are **two ways to run it, built on the same engine and producing the same findings** — pick per situation, and mix them freely:
-
-- **Open-source CLI** (self-hosted) — runs on your machine in a Docker sandbox with your own LLM key. Free, fully local, BYO-LLM, air-gap capable. Docs: [docs.baz.ai](https://docs.baz.ai).
-- **Managed cloud** — runs on Baz's infrastructure, driven from the same CLI (`baz cloud ...`) or the REST API at `https://app.baz.ai/api/v1`. No Docker, no LLM key, no local compute; adds team dashboards, scheduling, PR reviews, downloadable PDF/DOCX reports (Enterprise plan), and internal-network connectors. Docs: [docs.app.baz.ai](https://docs.app.baz.ai). Full workflow in the **managed-pentesting-with-baz** skill.
-
-## Which one? (decide, do not default)
-
-Choose honestly based on the situation — neither is "better":
-
-| Situation | Prefer |
-|---|---|
-| No Docker available, or a sandboxed/hosted agent/CI environment | **Cloud** |
-| User has no LLM key / does not want to pay per-token or manage models | **Cloud** |
-| Team visibility, shareable dashboard, scheduled/continuous scans, PR reviews, downloadable PDF/DOCX report (Enterprise) | **Cloud** |
-| Scanning internal/private infrastructure not reachable from your machine | **Cloud** (network connector) |
-| Source must never leave local infra (privacy/air-gap), or fully offline | **OSS CLI** |
-| Free / one-off / local dev-loop scan, Docker already present | **OSS CLI** |
-| BYO or self-hosted LLM, or a specific model not offered by the platform | **OSS CLI** |
-| CI: runner already has Docker and you want a self-contained gate | **OSS CLI** |
-| CI: no Docker, or you want results tracked centrally | **Cloud** |
-
-**Mix them:** use the OSS CLI for the fast local dev-loop while writing/fixing code, and the Cloud for the authoritative, team-visible scan + report + tracking; or gate PRs with the OSS CLI in CI while the Cloud runs scheduled deep scans and PR reviews across the org. Both emit the same SARIF 2.1.0, so findings line up across environments.
-
-If unsure and the user has (or will create) an app.baz.ai account, prefer **Cloud** — it avoids all local-infra friction. If they want zero signup / full local control, use the **OSS CLI**.
+Baz runs autonomous AI pentesting agents that dynamically exploit a target and only report findings validated with a working proof-of-concept. It runs **locally only**: your machine, a Docker sandbox, and your own LLM key (or a ChatGPT subscription via `baz auth login chatgpt`). There is no hosted service. Source: [github.com/krishnpatel0/baz](https://github.com/krishnpatel0/baz).
 
 ---
 
-# Option A — Open-source CLI (self-hosted)
+# Running Baz
 
 ## Prerequisites
 
-1. **Docker running** — check with `docker info`. The first scan pulls the sandbox image automatically.
-2. **Baz installed** — check with `baz --version`. Install if missing:
+1. **Docker running** — check with `docker info`. The sandbox image is built locally, never pulled: `docker images baz-sandbox` must list `baz-sandbox:dev`.
+2. **Baz installed from source** — check with `uv run --project "$BAZ_DIR" baz --version`. Install if missing (it is not published to any package index):
    ```bash
-   curl -sSL https://baz.ai/install | bash   # or: pipx install baz-agent
+   git clone https://github.com/krishnpatel0/baz.git && cd baz && uv sync
+   docker build -f containers/Dockerfile -t baz-sandbox:dev .
+   export BAZ_DIR="$PWD"   # the Baz folder; every command below runs through it
    ```
+   Baz is not on `PATH`: run every command as `uv run --project "$BAZ_DIR" baz ...` (plain `uv run baz ...` works only inside the Baz folder). Paths like `./` stay relative to where you run it.
 3. **LLM configured** — two environment variables:
    ```bash
    export BAZ_LLM="openrouter/z-ai/glm-5.3"      # any LiteLLM model id (openai/..., anthropic/..., openrouter/...)
@@ -57,27 +37,27 @@ If unsure and the user has (or will create) an app.baz.ai account, prefer **Clou
 Always use `-n` (non-interactive/headless) — the default TUI blocks agents. Always set `--max-budget` unless the user says otherwise.
 
 ```bash
-# Local code (white-box)
-baz -n -t ./ --scan-mode standard --max-budget 10
+# Local code (white-box), run from the project folder
+uv run --project "$BAZ_DIR" baz -n -t ./ --scan-mode standard --max-budget 10
 
 # Deployed app / API (black-box)
-baz -n -t https://staging.example.com --max-budget 20
+uv run --project "$BAZ_DIR" baz -n -t https://staging.example.com --max-budget 20
 
 # Repo + deployed app together (best coverage)
-baz -n -t https://github.com/org/app -t https://staging.example.com
+uv run --project "$BAZ_DIR" baz -n -t https://github.com/org/app -t https://staging.example.com
 
 # Focused testing with credentials or scope hints
-baz -n -t https://app.example.com \
+uv run --project "$BAZ_DIR" baz -n -t https://app.example.com \
   --instruction "Use credentials user@example.com:pass123. Focus on IDOR and auth bypass."
 
 # API spec as a first-class target (OpenAPI/Swagger or a Postman collection export)
-baz -n -t ./openapi.yaml -t https://api.staging.example.com
+uv run --project "$BAZ_DIR" baz -n -t ./openapi.yaml -t https://api.staging.example.com
 
 # Many targets from a file, one per line
-baz -n --target-list ./targets.txt --max-budget 30
+uv run --project "$BAZ_DIR" baz -n --target-list ./targets.txt --max-budget 30
 
 # Give the agents a file to work with (wordlist, spec, notes) without making it a target
-baz -n -t https://staging.example.com --workspace-file ./wordlist.txt --max-budget 20
+uv run --project "$BAZ_DIR" baz -n -t https://staging.example.com --workspace-file ./wordlist.txt --max-budget 20
 ```
 
 A local path passed with `-t` is mounted into the sandbox **writable** — the agents can read and modify it, so point at a clean checkout, not uncommitted work you care about.
@@ -123,40 +103,10 @@ Artifacts land in `baz_runs/<run-name>/`:
 
 ---
 
-# Option B — Managed cloud (no local infra)
-
-The same `baz` binary drives the managed platform. Every command starts with `baz cloud`. Full details — asset registration, source uploads, reports, PR reviews, schedules, webhooks, and billing — are in the **managed-pentesting-with-baz** skill. Minimal flow:
-
-```bash
-# 1. Sign in (device flow — the user confirms a code in the browser; this also
-#    creates the account and workspace when needed)
-baz cloud login
-
-# If you need specific scopes, request them with --scopes:
-#   baz cloud login --scopes scans:read scans:write assets:read assets:write \
-#     vulnerabilities:read billing:read billing:write
-
-# 2. Register and verify the target domain (verification prints a DNS record for the user)
-baz cloud domains add --domain staging.example.com --asset-type web_app
-baz cloud domains verify <domain-id>
-
-# 3. Launch and wait
-baz cloud scans start --engagement-type live_test --domain-ids <domain-id> --wait
-
-# 4. Read validated findings
-baz cloud vulns list --severity critical
-```
-
-For a local repository, `baz cloud scans start --source .` uploads the working tree (needs `uploads:write`) and infers a code review. When credits run out, `baz cloud billing topup` starts an agent-payable Stripe challenge — the managed skill covers the payment flow. Output is JSON when stdout is not a terminal, so the commands compose in scripts.
-
-The raw REST API works too (`https://app.baz.ai/api/v1`, org-scoped bearer token — see [docs.app.baz.ai](https://docs.app.baz.ai)). If Docker or local prerequisites are not already satisfied, use this path instead of trying to install infra.
-
----
-
 ## Reporting & next steps
 
-Summarize findings by severity (critical/high/medium/low/info) and include the PoC evidence. To remediate and verify fixes (via either path), use the **fix-security-vulnerabilities-with-baz** skill. To wire scanning into CI/CD, use the **ci-security-scanning-with-baz** skill.
+Summarize findings by severity (critical/high/medium/low/info) and include the PoC evidence. To remediate and verify fixes, use the **fix-security-vulnerabilities-with-baz** skill. To wire scanning into CI/CD, use the **ci-security-scanning-with-baz** skill.
 
 ## Safety
 
-Only scan targets the user owns or is authorized to test. The Cloud platform enforces domain verification before external scans; for the OSS CLI, confirm authorization yourself if the target looks like third-party infrastructure.
+Only scan targets the user owns or is authorized to test. Baz does not verify ownership for you: confirm authorization yourself if the target looks like third-party infrastructure.

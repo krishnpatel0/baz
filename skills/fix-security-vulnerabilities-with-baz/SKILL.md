@@ -1,6 +1,6 @@
 ---
 name: fix-security-vulnerabilities-with-baz
-description: Fix security vulnerabilities found by a Baz pentest (open-source CLI or app.baz.ai cloud) — triage by severity, patch the root cause rather than the symptom, and re-run Baz to prove each fix actually closes the exploit. Handles injection, XSS, SSRF, broken access control, IDOR, and other validated findings. Use after a Baz scan reports findings, or when the user asks to remediate, patch, or fix security issues from a baz_runs report, vulnerabilities.json, findings.sarif, or a cloud scan.
+description: Fix security vulnerabilities found by a Baz pentest — triage by severity, patch the root cause rather than the symptom, and re-run Baz to prove each fix actually closes the exploit. Handles injection, XSS, SSRF, broken access control, IDOR, and other validated findings. Use after a Baz scan reports findings, or when the user asks to remediate, patch, or fix security issues from a baz_runs report, vulnerabilities.json or findings.sarif.
 license: Apache-2.0
 metadata:
   author: usebaz
@@ -18,7 +18,6 @@ Get the findings from wherever the scan ran:
 - **OSS CLI** — artifacts in `baz_runs/<run-name>/`:
   - `vulnerabilities/*.md` — one finding per file: description, severity, PoC steps or script, affected code locations, remediation guidance.
   - `vulnerabilities.json` — the same findings as JSON (ids, severity, CWE/CVE, `code_locations` with `fix_before`/`fix_after` suggestions when available).
-- **Cloud (app.baz.ai)** — pull findings with the CLI: `baz cloud vulns list --scan-id <scan-id> --json` (or `baz cloud scans get <scan-id> --json | jq '.vulnerabilities'`, or `baz cloud vulns list --severity critical` org-wide). Each finding carries `severity, cwe, endpoint, method, impact, technical_analysis, poc_description, poc_script_code` and, for code findings, `code_file`/`code_diff`/`code_before`/`code_after`. After a fix is verified, mark it with `baz cloud vulns update <id> --status fixed`. See the **managed-pentesting-with-baz** skill for `baz cloud login` and scopes.
 
 Order work by severity: critical → high → medium → low. Every Baz finding was validated with a working proof-of-concept, so do not dismiss findings as false positives without re-testing the PoC yourself.
 
@@ -55,10 +54,10 @@ fi
 # multi-commit fix branch. If no base resolves, ask the user for the base branch
 # (or use the focused --instruction verification below, which needs no diff base).
 [ -n "$DIFF_BASE" ] || { echo "Set DIFF_BASE to the branch your fix will merge into." >&2; exit 1; }
-baz -n -t ./ --scan-mode quick --scope-mode diff --diff-base "$DIFF_BASE" --max-budget 5
+uv run --project "$BAZ_DIR" baz -n -t ./ --scan-mode quick --scope-mode diff --diff-base "$DIFF_BASE" --max-budget 5
 
 # Or re-test with the original finding as focus (no diff base needed)
-baz -n -t ./ --instruction "Verify the SQL injection in app/api/search.py is fixed. Original PoC: <poc>" --max-budget 5
+uv run --project "$BAZ_DIR" baz -n -t ./ --instruction "Verify the SQL injection in app/api/search.py is fixed. Original PoC: <poc>" --max-budget 5
 ```
 Exit codes: `2` = findings remain (read the new `baz_runs/<run>/vulnerabilities/` and iterate); `0` = clean **for what was analyzed**. Before trusting a `0`, confirm the run wasn't cut short — check `run.json` for a completed status and compare its `llm_usage.cost` with `--max-budget`: a hard budget stop leaves `status: "stopped"`, but a run that wrapped up on a budget warning records `"completed"` with partial coverage. Give verification enough budget to finish, and prefer re-running the specific PoC as the ground-truth signal.
 

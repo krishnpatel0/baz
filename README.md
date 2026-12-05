@@ -69,8 +69,11 @@ docker build -f containers/Dockerfile -t baz-sandbox:dev .   # the sandbox image
 export BAZ_LLM="openrouter/z-ai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 
-baz --target https://your-app.com
+uv run baz --target https://your-app.com
 ```
+
+Run every `baz` command through `uv run` from the repository folder: Baz is
+installed into the project's own environment by `uv sync`, not onto your `PATH`.
 
 Results go to `baz_runs/<run-name>`. Your configuration is saved to
 `~/.baz/cli-config.json`, and API keys stay there, never in the repository.
@@ -83,30 +86,30 @@ Results go to `baz_runs/<run-name>`. Your configuration is saved to
 
 ```bash
 # Web app, domain/wildcard, IP
-baz --target https://your-app.com
-baz --target example.com
-baz --target 192.168.1.42
+uv run baz --target https://your-app.com
+uv run baz --target example.com
+uv run baz --target 192.168.1.42
 
 # Source code: local directory or repository (white-box)
-baz --target ./my-project
-baz --target https://github.com/org/repo
+uv run baz --target ./my-project
+uv run baz --target https://github.com/org/repo
 
 # Source + deployed app together
-baz -t https://github.com/org/app -t https://staging.your-app.com
+uv run baz -t https://github.com/org/app -t https://staging.your-app.com
 
 # API contract: OpenAPI/Swagger, Postman export, or a live Postman collection
-baz --target ./openapi.yaml --target https://api.your-app.com
-baz --target "postman://<collection-uuid>?env=<environment-uuid>"   # needs POSTMAN_API_KEY
+uv run baz --target ./openapi.yaml --target https://api.your-app.com
+uv run baz --target "postman://<collection-uuid>?env=<environment-uuid>"   # needs POSTMAN_API_KEY
 
 # Targets from a file
-baz --target-list ./targets.txt
+uv run baz --target-list ./targets.txt
 ```
 
 ### 🎯 Bug-bounty program mode (`--program`)
 
 ```bash
-baz --program https://hackerone.com/<program>
-baz --program https://bugcrowd.com/<program> --target extra.example.com
+uv run baz --program https://hackerone.com/<program>
+uv run baz --program https://bugcrowd.com/<program> --target extra.example.com
 ```
 
 Baz imports the program page (HackerOne, Bugcrowd, Intigriti, YesWeHack):
@@ -140,10 +143,10 @@ Baz imports the program page (HackerOne, Bugcrowd, Intigriti, YesWeHack):
 ### Other commands
 
 ```bash
-baz view [RUN]              # local dashboard: findings, live agent map, past runs
-baz auth login chatgpt      # run on a ChatGPT subscription (BAZ_LLM=chatgpt/<model>)
-baz knowledge ...           # build or inspect the disclosed-report / payload library
-baz completions zsh         # shell completion (zsh, bash, fish)
+uv run baz view [RUN]              # local dashboard: findings, live agent map, past runs
+uv run baz auth login chatgpt      # run on a ChatGPT subscription (BAZ_LLM=chatgpt/<model>)
+uv run baz knowledge ...           # build or inspect the disclosed-report / payload library
+uv run baz completions zsh         # shell completion (zsh, bash, fish)
 ```
 
 ---
@@ -248,7 +251,7 @@ jobs:
         env:
           BAZ_LLM: ${{ secrets.BAZ_LLM }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-        run: baz -n -t ./ --scan-mode quick --fail-on high
+        run: uv run --project /tmp/baz baz -n -t ./ --scan-mode quick --fail-on high
 ```
 
 In CI, quick reviews are scoped to the pull request's changed files automatically.
