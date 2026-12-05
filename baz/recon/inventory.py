@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import tempfile
 import threading
 from datetime import UTC, datetime
@@ -40,6 +41,8 @@ _lock = threading.RLock()
 _items: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in KINDS}
 _path: Path | None = None
 _MAX_ENDPOINTS = 20_000
+# A host name or IP address as urlsplit returns it (IPv6 without brackets).
+_HOST_RE = re.compile(r"[a-z0-9_.:-]+")
 _MAX_LEADS = 5_000
 # Program scope rules (``--program``): host patterns (``host`` or ``*.domain``).
 _includes: list[str] = []
@@ -51,15 +54,25 @@ def _now() -> str:
 
 
 def host_of(value: str) -> str:
-    """Lower-case hostname of a URL or bare host (``*.`` and ports stripped)."""
-    raw = value.strip()
+    """Lower-case hostname of a URL or bare host (``*.`` and ports stripped).
+
+    Only the first word counts: agents paste httpx lines such as
+    ``data.mona.co (status=200 title="" server=cloudflare)``, and keeping the
+    rest made 240 hosts of one scan unmatchable against scope, so they were
+    never required to be tested. Anything that is not a valid host name gives "".
+    """
+    words = value.strip().split()
+    if not words:
+        return ""
+    raw = words[0].strip("()<>,;'\"`")
     if "://" not in raw:
         raw = "http://" + raw
     try:
         host = urlsplit(raw).hostname or ""
     except ValueError:
         return ""
-    return host.lower().removeprefix("*.").strip(".")
+    host = host.lower().removeprefix("*.").strip(".")
+    return host if _HOST_RE.fullmatch(host) else ""
 
 
 def apex_of(host: str) -> str:
@@ -113,6 +126,23 @@ def is_excluded(host: str) -> bool:
         return bool(_excludes) and excluded_by(host, _includes, _excludes)
 
 
+def in_program_scope(host: str) -> bool | None:
+    """Whether a program's scope table puts ``host`` in scope; ``None`` without a program.
+
+    A program lists exact hosts (``og.com``, ``merchant.crypto.com``) and
+    wildcards (``*.mona.co``). Only a wildcard covers subdomains: treating a bare
+    host as a wildcard sent testers to ``chat.og.com`` when the program names
+    only ``og.com``.
+    """
+    with _lock:
+        if not _includes:
+            return None
+        name = host_of(host)
+        if max((_rule_score(p, name) for p in _includes), default=-1) < 0:
+            return False
+        return not (_excludes and excluded_by(name, _includes, _excludes))
+
+
 # --- persistence --------------------------------------------------------------
 
 
@@ -133,6 +163,16 @@ def hydrate(state_dir: Path) -> None:
             entries = data.get(kind) if isinstance(data, dict) else None
             if isinstance(entries, dict):
                 _items[kind].update({k: v for k, v in entries.items() if isinstance(v, dict)})
+        # Older runs stored pasted probe lines as host names; key them by the host.
+        for key in list(_items["host"]):
+            name = host_of(key)
+            if name == key:
+                continue
+            record = _items["host"].pop(key)
+            if name and "." in name and name not in _items["host"]:
+                record["host"] = name
+                record["apex"] = apex_of(name)
+                _items["host"][name] = record
 
 
 def reset() -> None:

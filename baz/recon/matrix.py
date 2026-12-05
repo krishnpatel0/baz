@@ -82,9 +82,17 @@ def scope_from_targets(targets: list[str]) -> list[dict[str, str]]:
 
 
 def _classes_for(risk_area: str) -> set[str]:
+    """The core classes a coverage row's risk area names.
+
+    A catch-all row ("all bug classes", "entire host") names none. One scan
+    closed 11 of its 14 in-scope targets with a single "all bug classes:
+    not_applicable, behind a WAF" row each, and the matrix took that as every
+    class tested. Each class needs its own row; a host that is really
+    unreachable is re-tiered ``dead`` with the reason instead.
+    """
     text = risk_area.lower()
     if _ALL.search(text):
-        return set(CORE_CLASSES)
+        return set()
     return {name for name, words in CORE_CLASSES.items() if any(w in text for w in words)}
 
 
@@ -100,6 +108,9 @@ def covered_classes(coverage: list[dict[str, Any]]) -> dict[str, set[str]]:
 
 
 def _in_scope(host: str, scope: list[dict[str, str]]) -> bool:
+    program = inventory.in_program_scope(host)
+    if program is not None:  # a program's table is exact: only `*.x` covers subdomains
+        return program
     for item in scope:
         if item["kind"] == "domain" and (host == item["host"] or host.endswith("." + item["host"])):
             return True
@@ -140,13 +151,43 @@ def build(coverage: list[dict[str, Any]], scope: list[dict[str, str]]) -> dict[s
         "host_class_gaps": host_gaps,
         "missing_cells": cells_missing,
         "open_leads": open_leads,
+        "open_follow_ups": open_follow_ups(coverage, scope),
         "hosts_in_scope": len(hosts),
         "app_hosts": sum(1 for h in hosts if h.get("tier") == "app"),
     }
 
 
+def open_follow_ups(
+    coverage: list[dict[str, Any]], scope: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """In-scope rows whose latest outcome for that surface and risk area is ``needs_follow_up``.
+
+    One scan finished with 12 of them open, a WAF bypass among them: a
+    follow-up is work still owed, not a footnote for the report. A later row
+    for the same surface and risk area (or an ``update_coverage``) closes it.
+    """
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in coverage:
+        key = (str(entry.get("surface", "")), str(entry.get("risk_area", "")).lower())
+        latest[key] = entry
+    out = []
+    for (surface, _), entry in latest.items():
+        if entry.get("outcome") != "needs_follow_up":
+            continue
+        host = inventory.host_of(surface)
+        if host and not _IP_RE.match(host) and not _in_scope(host, scope):
+            continue
+        out.append({"surface": surface, "risk_area": str(entry.get("risk_area", ""))})
+    return out
+
+
 def is_complete(ledger: dict[str, Any]) -> bool:
-    return not (ledger["untiered_hosts"] or ledger["host_class_gaps"] or ledger["open_leads"])
+    return not (
+        ledger["untiered_hosts"]
+        or ledger["host_class_gaps"]
+        or ledger["open_leads"]
+        or ledger.get("open_follow_ups")
+    )
 
 
 def gap_lines(ledger: dict[str, Any], max_hosts: int = 15) -> list[str]:
@@ -165,11 +206,23 @@ def gap_lines(ledger: dict[str, Any], max_hosts: int = 15) -> list[str]:
             f"{len(ledger['open_leads'])} open lead(s) {kinds}: verify each, then "
             "update_lead(status=confirmed|dismissed)"
         )
+    follow_ups = ledger.get("open_follow_ups") or []
+    if follow_ups:
+        lines.append(
+            f"{len(follow_ups)} coverage row(s) still needs_follow_up: give each to an agent "
+            "to finish, then update_coverage with the final outcome"
+        )
+        lines.extend(f"  {f['surface']} — {f['risk_area']}" for f in follow_ups[:max_hosts])
     gaps = ledger["host_class_gaps"]
     if gaps:
         lines.append(
             f"{len(gaps)} host(s) with untested bug classes ({ledger['missing_cells']} hostxclass "
-            "cells): dispatch specialists, or record_coverage(outcome=not_applicable, reason)"
+            "cells): dispatch specialists, or record_coverage per class "
+            "(outcome=not_applicable, reason). A catch-all 'all bug classes' row does not "
+            "count. A host that blocks the tools (403, challenge page, 502) is not "
+            "unreachable until the browser and the origin-IP route also failed "
+            "(origin_and_waf, forbidden_and_hidden); only then re-tier it "
+            "record_surface(kind=host, tier=dead) with what was tried."
         )
         lines.extend(
             f"  {g['host']} ({g['tier']}): {', '.join(g['missing'])}" for g in gaps[:max_hosts]

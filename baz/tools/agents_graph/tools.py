@@ -577,6 +577,15 @@ async def create_agent(
 
     parent_history = list(ctx.turn_input) if inherit_context and ctx.turn_input else []
     try:
+        prior_art = await asyncio.wait_for(
+            asyncio.to_thread(_prior_art_block, skill_list, task or ""), 10
+        )
+    except Exception:  # noqa: BLE001 - prior art is a bonus, never a spawn failure
+        logger.debug("create_agent: prior-art lookup failed", exc_info=True)
+        prior_art = ""
+    if prior_art:
+        task = f"{task}\n\n{prior_art}"
+    try:
         result = await spawner(
             parent_ctx=inner,
             name=name,
@@ -605,6 +614,65 @@ async def create_agent(
         result,
         ensure_ascii=False,
         default=str,
+    )
+
+
+# Stack words worth adding to a prior-art query when the task names them.
+_PRIOR_ART_TECH = (
+    "next.js", "nextjs", "react", "angular", "vue", "express", "django", "laravel",
+    "rails", "spring", "asp.net", "graphql", "wordpress", "firebase", "supabase",
+    "mongodb", "elasticsearch", "s3", "oauth", "saml", "jwt", "cloudflare",
+)  # fmt: skip
+_PRIOR_ART_CATEGORIES = ("vulnerabilities", "protocols")
+
+
+def _is_bug_class_skill(name: str) -> bool:
+    from baz.skills import skill_search_dirs  # noqa: PLC0415 - import cycle
+
+    return any(
+        (root / category / f"{name}.md").is_file()
+        for root in skill_search_dirs()
+        for category in _PRIOR_ART_CATEGORIES
+    )
+
+
+def _prior_art_block(skills: list[str], task: str) -> str:
+    """Top disclosed reports for a tester's bug classes, put into its task.
+
+    The library (15k disclosed reports, offline) went unused in whole scans
+    although the prompt asks for it; handing each specialist the closest
+    accepted reports for its class and stack makes it start from how the bug
+    was really proven and paid.
+    """
+    from baz.knowledge import store  # noqa: PLC0415 - optional, heavy
+
+    text = task.lower()
+    techs = [t for t in _PRIOR_ART_TECH if t in text][:2]
+    lines: list[str] = []
+    for skill in skills:
+        name = skill.rsplit("/", 1)[-1]
+        if len(lines) >= 9 or not _is_bug_class_skill(name):
+            continue
+        words = name.replace("_", " ")
+        hits: list[Any] | None = None
+        for query, cls in [*((f"{words} {t}", name) for t in techs), (words, name), (words, None)]:
+            hits = store.search_reports(query, vuln_class=cls, limit=3)
+            if hits is None:
+                return ""  # library not built
+            if hits:
+                break
+        for hit in hits or []:
+            if any(hit.title[:60] in line for line in lines):
+                continue  # the same report filed twice on the platform
+            bounty = f", ${hit.bounty:,.0f}" if hit.bounty else ""
+            lines.append(f"- [{name}] #{hit.id} {hit.title[:110]} ({hit.program}{bounty})")
+    if not lines:
+        return ""
+    return (
+        "Prior art from the disclosed-report library for your classes (read the closest "
+        "one or two with get_disclosed_report before testing, and search_disclosed_reports "
+        "again when a technique stalls; they show how the bug was proven, never evidence "
+        "about this target):\n" + "\n".join(lines)
     )
 
 

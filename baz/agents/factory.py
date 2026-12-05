@@ -509,6 +509,35 @@ def _log_shell_command(ctx: Any, parsed: dict[str, Any]) -> None:
     logger.info("exec_command agent=%s: %s", agent or "-", command)
 
 
+# Repeated identical commands per agent. One recon agent re-sent the same
+# `sleep 240; ps ...` check 154 times while naabu ran: 54M tokens, a quarter of
+# the scan, spent waiting. Repeats get a nudge; pure wait-and-check commands are
+# refused after _POLL_REFUSE_AT tries.
+_REPEAT_NOTE_AT = 4
+_POLL_REFUSE_AT = 10
+_POLL_RE = re.compile(r"^\s*sleep\s+\d+")
+_repeat_counts: dict[str, dict[str, int]] = {}
+
+
+def _count_repeat(ctx: Any, command: str) -> int:
+    inner = getattr(ctx, "context", None)
+    agent = str(inner.get("agent_id") or "-") if isinstance(inner, dict) else "-"
+    counts = _repeat_counts.setdefault(agent, {})
+    if len(counts) > 500:
+        counts.clear()
+    counts[command] = counts.get(command, 0) + 1
+    return counts[command]
+
+
+_POLL_ADVICE = (
+    "Stop polling: a long job does not finish sooner for being checked. Run it in "
+    "the background with a hard cap (`timeout 900 <cmd> > out.txt 2>&1 &`), keep "
+    "its scope small (naabu -top-ports 100 or an explicit port list, a few hosts per "
+    "run), and do other work meanwhile; read the output file once, later. If it is "
+    "still running after ~15 minutes, kill it and narrow the scope."
+)
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
     invoke_tool = tool.on_invoke_tool
     tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
@@ -531,6 +560,13 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
             _log_shell_command(ctx, parsed)
+        command = " ".join(str(parsed.get("cmd") or "").split()) if isinstance(parsed, dict) else ""
+        repeats = _count_repeat(ctx, command) if command else 0
+        if repeats >= _POLL_REFUSE_AT and _POLL_RE.match(command):
+            return (
+                f"exec_command: not run. This exact wait-and-check command was sent "
+                f"{repeats} times. {_POLL_ADVICE}"
+            )
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
@@ -545,7 +581,13 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
         if forced_tty and isinstance(result, str):
             result = _strip_terminal_codes(result)
         if isinstance(parsed, dict):
-            return _annotate_running_non_tty(parsed, result)
+            result = _annotate_running_non_tty(parsed, result)
+        if repeats >= _REPEAT_NOTE_AT and isinstance(result, str):
+            result += (
+                f"\nNote: you have run this exact command {repeats} times. If you are "
+                f"waiting on something, {_POLL_ADVICE[0].lower()}{_POLL_ADVICE[1:]} "
+                "If you are re-testing, change something or move on."
+            )
         return result
 
     tool.on_invoke_tool = invoke

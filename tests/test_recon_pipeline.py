@@ -169,11 +169,46 @@ def test_matrix_is_complete_when_everything_is_done() -> None:
     assert matrix.is_complete(ledger), matrix.gap_lines(ledger)
 
 
-def test_all_classes_row_covers_a_whole_host() -> None:
+def test_all_classes_row_covers_nothing() -> None:
+    # One scan closed 11 of 14 targets with a single "all bug classes" row each;
+    # a host that is not an app is tiered static/dead instead.
     covered = matrix.covered_classes(
         [{"surface": "https://cdn.example.com", "risk_area": "all classes — static asset host"}]
     )
-    assert covered["cdn.example.com"] == set(matrix.CORE_CLASSES)
+    assert covered["cdn.example.com"] == set()
+
+
+def test_program_scope_is_exact_unless_wildcard() -> None:
+    inventory.set_scope_rules(["og.com", "*.mona.co"], ["crypto.com"])
+    try:
+        assert matrix._in_scope("og.com", [])
+        assert not matrix._in_scope("chat.og.com", [])
+        assert matrix._in_scope("data.mona.co", [])
+        assert not matrix._in_scope("crypto.com", [])
+    finally:
+        inventory.set_scope_rules([], [])
+
+
+def test_host_of_ignores_pasted_probe_details() -> None:
+    assert inventory.host_of('data.mona.co (status=200 title="" server=cloudflare)') == (
+        "data.mona.co"
+    )
+
+
+def test_open_follow_ups_keep_the_matrix_incomplete() -> None:
+    scope = matrix.scope_from_targets(["*.example.com"])
+    inventory.upsert_host("app.example.com", tier="app")
+    rows = _full_rows("app.example.com")
+    rows.append(
+        {"surface": "https://app.example.com/q", "risk_area": "XSS", "outcome": "needs_follow_up"}
+    )
+    ledger = matrix.build(rows, scope)
+    assert ledger["open_follow_ups"]
+    assert not matrix.is_complete(ledger)
+    rows.append(
+        {"surface": "https://app.example.com/q", "risk_area": "XSS", "outcome": "no_issue_found"}
+    )
+    assert matrix.is_complete(matrix.build(rows, scope))
 
 
 # --- finish depth gate --------------------------------------------------------------

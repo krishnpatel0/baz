@@ -54,6 +54,7 @@ Critical correctness rules:
 - Prefer `-verify` before handing ports to follow-up scanners.
 
 Usage rules:
+- Long sweeps run in the background with a hard cap and an output file, never polled in a loop: `timeout 900 naabu -list hosts.txt -top-ports 100 ... -o naabu.txt > naabu.log 2>&1 &`, then do other work and read `naabu.txt` once. Split big host lists into batches rather than raising the timeout.
 - Keep host discovery behavior explicit (`-Pn` or default discovery).
 - Use `-j -o <file>` for automation pipelines.
 - Prefer `-p 22,80,443,8080,8443` or `-top-ports 100` before considering larger sweeps.
