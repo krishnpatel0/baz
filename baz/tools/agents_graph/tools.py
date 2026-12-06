@@ -17,6 +17,7 @@ from baz.config import load_settings
 from baz.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from baz.core.execution import notify_parent_on_terminal
 from baz.core.hooks import LLM_TURN_KEY
+from baz.recon.inventory import selfhosted_scope_missing
 from baz.report.state import get_global_report_state
 from baz.skills import validate_requested_skills
 
@@ -552,9 +553,13 @@ async def create_agent(
     parent_id = inner.get("agent_id")
     spawner = inner.get("spawn_child_agent")
 
-    if coordinator is None or parent_id is None:
+    missing = selfhosted_scope_missing(inner.get("program"))
+    if missing or coordinator is None or parent_id is None:
         return json.dumps(
-            {"success": False, "error": "Agent coordinator or agent_id missing in context"},
+            {
+                "success": False,
+                "error": missing or "Agent coordinator or agent_id missing in context",
+            },
             ensure_ascii=False,
             default=str,
         )

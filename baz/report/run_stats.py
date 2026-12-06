@@ -89,6 +89,7 @@ _PAPERWORK_TOOLS = {
     "update_coverage",
     "record_surface",
     "set_host_tier",
+    "set_program_scope",
     "update_lead",
     "create_vulnerability_report",
     "update_vulnerability_report",

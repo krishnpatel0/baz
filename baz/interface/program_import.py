@@ -31,7 +31,7 @@ import httpx
 
 from baz.config import load_settings
 from baz.interface.utils import resolve_workspace_files
-from baz.recon.inventory import excluded_by
+from baz.recon.inventory import apex_of, excluded_by, read_saved_scope
 
 
 if TYPE_CHECKING:
@@ -915,6 +915,133 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
     # The signup identities (this alias and the research mailbox) follow in the
     # RESEARCH IDENTITIES block the runner adds to every root task.
     return "\n".join(lines)
+
+
+SELFHOSTED_DIR = PROGRAMS_DIR / "selfhosted"
+# Sites that host other companies' documents: their name says nothing about
+# whose program it is, so the program is named by the page's path instead.
+_DOC_HOSTS = {
+    "notion.site", "notion.so", "github.com", "github.io", "gitlab.com", "gitbook.io",
+    "google.com", "medium.com", "atlassian.net", "zendesk.com", "freshdesk.com",
+    "intercom.help", "helpscoutdocs.com", "readme.io", "substack.com",
+}  # fmt: skip
+
+
+def selfhosted_handle(url: str) -> str:
+    """A stable short name for a self-hosted program (``readme.com``, ``notion.site-acme-bug``)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    apex = apex_of(host)
+    if apex not in _DOC_HOSTS:
+        return apex
+    path = re.sub(r"[^a-z0-9]+", "-", parts.path.lower()).strip("-")
+    return f"{apex}-{path}"[:80].strip("-")
+
+
+def selfhosted_brief(url: str, includes: list[str], excludes: list[str]) -> str:
+    """The task block for a self-hosted program: the agents read the policy themselves."""
+    saved = ""
+    if includes:
+        saved = (
+            "\nAn earlier scan of this program saved this scope (installed now; read the "
+            "policy again and call set_program_scope if it changed):\n"
+            + "".join(f"- in scope: {p}\n" for p in includes)
+            + "".join(f"- out of scope: {p}\n" for p in excludes)
+        )
+    return f"""SELF-HOSTED BUG BOUNTY PROGRAM: {url}
+The company runs this program itself: no platform, no API, no scope table. Nothing about
+it is known yet. You extract everything from its own pages before anything is tested.
+{saved}
+Step 1, yourself, before spawning any agent or testing anything: read the program.
+- Read {url} as text first: curl it and extract the text (python3 with BeautifulSoup).
+  Use the browser only when that text lacks the policy (a JavaScript shell, a challenge
+  page), and then read it with a snapshot or the page text; if the site shows a human
+  challenge, read the newest web.archive.org copy and note its date. Do not click
+  through tabs, "Learn more" buttons or dialogs: take each link's href and fetch that URL
+  the same way; a cookie or consent dialog is declined or ignored, never fought. Follow
+  every link that is part of the policy: scope,
+  rules, rewards, exclusions, FAQ, hall of fame, "how to report", terms, plus
+  /.well-known/security.txt on the company's main domain. Stay on the company's own
+  documentation; do not log in anywhere yet.
+- Extract: in-scope assets (hosts, wildcards, URLs, apps with their package ids,
+  contracts, repositories, desktop apps, extensions), out-of-scope assets, vulnerability
+  types that are excluded or not paid, reward table, testing rules (rate limits, banned
+  tools or techniques, required header or user agent, account rules such as "only your
+  own accounts" or a required email format, no testing of other customers),
+  where and how to report (email, form, required fields, encryption key), disclosure
+  rules, and whether it pays at all (a page that only thanks is a VDP: say so).
+- Write /workspace/program/policy.md: the program name and URL, every page you read with
+  its URL, the policy text copied in full (not summarised), then your structured
+  extraction of the points above.
+- Call set_program_scope(in_scope, out_of_scope, source_urls, notes) with the hosts
+  and wildcards exactly as the policy names them, and write the exclusions it returns to
+  /workspace/program/exclusions.txt. This is the only call that installs the scope (the
+  proxy's scope_rules and set_host_tier do not): record_surface and create_agent are
+  refused until it is made.
+- Scope rules: test only what the policy names. When it names products or "our
+  services" instead of hosts, the scope is the company's own domains as wildcards
+  (*.example.com, not just example.com and the page's host) plus its official apps and
+  software; the products in its own list of paid reports are in scope. Never
+  third-party services it uses (helpdesk, status page, payment or auth vendors, CDNs,
+  hosted docs) unless the policy names them: list those in notes, by name.
+- Exclusions that depend on each host ("subdomains that are CNAMEs to third parties",
+  "customer instances", "hosts run by partners") cannot be installed as hosts: put them in
+  the rules note and tell every recon agent to check each host before recording it
+  (dig CNAME, ownership) and to set_host_tier(out_of_scope) the ones that match. The program page's
+  own host is in scope only if the policy says so. When the scope is truly unclear, ask
+  the user with wait_for_user, giving your best reading, and keep reading the policy
+  while you wait.
+- Reward table and excluded classes decide priority: hunt what pays, skip what the
+  policy says it does not reward.
+- If the page redirects to a bug bounty platform (BugBase, HackerOne, Bugcrowd, ...),
+  the steps stay the same: read the program there, call set_program_scope, and name
+  that platform as the only place to submit.
+- Read the scope table to its last row: every asset row's domain goes in in_scope (a
+  row named "Mutual Fund" whose asset is *growwmf.in means growwmf.in and *.growwmf.in).
+- If the URL is not a security or bug bounty policy, or the program says it is closed
+  or paused, stop: finish with a note saying so.
+
+Step 2: hunt as for any BUG BOUNTY PROGRAM in your task: write the "program rules" note
+every agent reads, pass the rules and the out-of-scope list in every child's task,
+record the in-scope hosts with record_surface, give apps, contracts and other assets
+their own agents (asset_acquisition first), and spawn the account agent.
+
+Reports: write them with the normal reporting tools. Baz never submits anything: in each
+report, follow the program's required report format, and say where it is submitted
+(the email address or form from the policy) so the user can send it."""
+
+
+def apply_selfhosted(args: argparse.Namespace) -> None:
+    """Start a scan from a self-hosted program page (``--selfhosted URL``).
+
+    No API exists for these programs: the agents read the page and set the
+    scope themselves (``set_program_scope``). The page's URL is the only seed
+    target; ``args.program_info`` marks the run as self-hosted, so a scope an
+    earlier scan saved is installed again.
+    """
+    url = (args.selfhosted or "").strip()
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ProgramImportError(f"{url!r} is not an http(s) URL of the program's page.")
+    handle = selfhosted_handle(url)
+    directory = SELFHOSTED_DIR / handle
+    directory.mkdir(parents=True, exist_ok=True)
+    includes, excludes = read_saved_scope(directory)
+
+    given = list(args.target or [])
+    args.target = given if url in given else [*given, url]
+    brief = selfhosted_brief(url, includes, excludes)
+    args.instruction = f"{brief}\n\n{args.instruction}" if args.instruction else brief
+    args.program_info = {
+        "platform": "selfhosted",
+        "handle": handle,
+        "name": handle,
+        "url": url,
+        "dir": str(directory),
+        "includes": includes,
+        "excludes": excludes,
+        "email_alias": "",
+    }
 
 
 def apply_program(args: argparse.Namespace) -> Program:

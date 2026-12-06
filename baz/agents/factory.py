@@ -80,6 +80,7 @@ from baz.tools.surface import (
     list_surfaces,
     record_surface,
     set_host_tier,
+    set_program_scope,
     update_lead,
 )
 from baz.tools.thinking.tool import think
@@ -768,6 +769,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     list_surfaces,
     record_surface,
     set_host_tier,
+    set_program_scope,
     update_lead,
     coverage_matrix,
     test_accounts,

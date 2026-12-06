@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from agents import RunContextWrapper, function_tool
@@ -97,6 +99,9 @@ async def record_surface(
     """
     if kind not in ("host", "endpoint", "lead"):
         return json.dumps({"error": "kind must be host, endpoint or lead"})
+    inner = ctx.context if isinstance(ctx.context, dict) else {}
+    if missing := inventory.selfhosted_scope_missing(inner.get("program")):
+        return json.dumps({"error": missing})
     if tier and tier not in inventory.TIERS:
         return json.dumps({"error": f"tier must be one of {list(inventory.TIERS)}"})
     origin = [source or "agent"]
@@ -127,6 +132,107 @@ async def record_surface(
     if refused:
         result["refused"] = refused
         result["note"] = "refused: invalid, out of scope for the program, or inventory full"
+    return json.dumps(result)
+
+
+@function_tool(timeout=30)
+async def set_program_scope(
+    ctx: RunContextWrapper,
+    in_scope: list[str],
+    out_of_scope: list[str],
+    source_urls: list[str],
+    notes: str = "",
+) -> str:
+    """Install the scope you read from a self-hosted program's own policy pages.
+
+    For every scan whose task starts with SELF-HOSTED BUG BOUNTY PROGRAM
+    (``--selfhosted``), also when the page turns out to redirect to a platform
+    such as BugBase: required before any host is recorded or agent spawned.
+    Call it after reading the whole policy, including every row of its scope
+    table; call it again if
+    a page you find later (scope page, FAQ, changelog) changes the scope. From
+    then on hosts the policy excludes are refused and the coverage matrix tracks
+    only in-scope hosts. The scope is saved, so a resumed or later scan of the
+    same program starts from it.
+
+    Args:
+        in_scope: Hosts and host wildcards the policy puts in scope, as it names
+            them (``app.example.com``, ``*.example.com``, ``api.*.example.com``;
+            a URL counts as its host). Apps, contracts and repositories go in
+            /workspace/program/policy.md, not here.
+        out_of_scope: Hosts and wildcards the policy excludes.
+        source_urls: Every page the scope came from.
+        notes: Scope conditions that are not hosts ("only the latest app
+            version", "staging needs the header X-Bug-Bounty"), one per line.
+    """
+    inner = ctx.context if isinstance(ctx.context, dict) else {}
+    program = inner.get("program") or {}
+    if program.get("platform") != "selfhosted":
+        return json.dumps(
+            {
+                "error": "only for --selfhosted scans: this scan's scope comes from its program "
+                "import or its targets"
+            }
+        )
+    assets = [v for v in [*in_scope, *out_of_scope] if inventory.names_shared_asset(v)]
+    ignored: list[str] = []
+
+    def patterns(values: list[str]) -> list[str]:
+        out: list[str] = []
+        for value in values:
+            if value in assets:
+                continue
+            pattern = inventory.host_pattern(value)
+            # A host has a dot (or is an IPv6 address); "auth vendors" is not one.
+            if pattern and ("." in pattern.removeprefix("*.") or ":" in pattern):
+                out.append(pattern)
+            else:
+                ignored.append(value)
+        return list(dict.fromkeys(out))
+
+    includes = patterns(in_scope)
+    excludes = patterns(out_of_scope)
+    if not includes:
+        return json.dumps(
+            {
+                "error": "in_scope holds no host or host wildcard; give the hosts the policy "
+                "names (for 'all our services', the company's own domains as wildcards)"
+            }
+        )
+    inventory.set_scope_rules(includes, excludes)
+    directory = Path(str(program.get("dir") or ""))
+    if str(program.get("dir") or "").strip():
+        directory.mkdir(parents=True, exist_ok=True)
+        saved = {
+            "url": program.get("url", ""),
+            "in_scope": includes,
+            "out_of_scope": excludes,
+            "source_urls": [u for u in source_urls if str(u).strip()],
+            "notes": notes.strip(),
+            "updated": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        (directory / inventory.SCOPE_FILE).write_text(json.dumps(saved, indent=2), "utf-8")
+    fixed = [p.removeprefix("*") for p in excludes if "*" not in p.removeprefix("*.")]
+    result: dict[str, Any] = {
+        "in_scope": includes,
+        "out_of_scope": excludes,
+        "exclusions_txt": fixed,
+        "next": "write exclusions_txt one per line to /workspace/program/exclusions.txt "
+        "(grep -v -F -f filter for host lists), then record_surface the in-scope hosts",
+    }
+    if ignored:
+        result["ignored"] = ignored
+        result["ignored_note"] = (
+            "not host names: nothing was installed for them. Categories such as 'third-party "
+            "services' go in notes and policy.md; name the actual hosts when you know them"
+        )
+    if assets:
+        result["not_hosts"] = assets
+        result["not_hosts_note"] = (
+            "links to repositories, apps, packages or contracts on shared sites: not host "
+            "scope (the site itself is not in scope). List them in policy.md and give each "
+            "its own agent (asset_acquisition first) when in scope; skip them when excluded"
+        )
     return json.dumps(result)
 
 

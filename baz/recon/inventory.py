@@ -151,6 +151,62 @@ def set_scope_rules(includes: list[str], excludes: list[str]) -> None:
         _excludes[:] = [p for p in (host_pattern(v) for v in excludes) if p]
 
 
+SCOPE_FILE = "scope.json"
+# Sites that hold other people's assets: a link with a path on one of them names
+# a repository, app, package or contract there, never the site itself.
+SHARED_HOSTS = {
+    "github.com", "gitlab.com", "bitbucket.org", "play.google.com", "apps.apple.com",
+    "chromewebstore.google.com", "chrome.google.com", "addons.mozilla.org",
+    "microsoftedge.microsoft.com", "marketplace.visualstudio.com", "www.npmjs.com",
+    "npmjs.com", "pypi.org", "hub.docker.com", "etherscan.io", "bscscan.com",
+    "polygonscan.com", "arbiscan.io", "basescan.org", "solscan.io",
+}  # fmt: skip
+
+
+def names_shared_asset(value: str) -> bool:
+    """Whether ``value`` is a link to something hosted on a shared site (a repo, an app)."""
+    raw = value.strip().lower()
+    rest = raw.split("://", 1)[-1]
+    host, _, path = rest.partition("/")
+    return host.removeprefix("www.") in {h.removeprefix("www.") for h in SHARED_HOSTS} and bool(
+        path.strip("/")
+    )
+
+
+def read_saved_scope(directory: str | Path) -> tuple[list[str], list[str]]:
+    """The in/out-of-scope patterns an agent saved for a self-hosted program ([] if none)."""
+    if not str(directory).strip():
+        return [], []
+    try:
+        data = json.loads((Path(directory) / SCOPE_FILE).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    return (
+        [str(p) for p in data.get("in_scope") or [] if str(p).strip()],
+        [str(p) for p in data.get("out_of_scope") or [] if str(p).strip()],
+    )
+
+
+def selfhosted_scope_missing(program: dict[str, Any] | None) -> str:
+    """Why a self-hosted scan must not record hosts or spawn agents yet ("" when it may).
+
+    A self-hosted program has no scope until the root agent reads the policy and
+    calls set_program_scope; before that nothing would keep agents in scope.
+    """
+    if (program or {}).get("platform") != "selfhosted":
+        return ""
+    with _lock:
+        if _includes:
+            return ""
+    return (
+        "Self-hosted program without a scope yet: read the whole policy, write "
+        "/workspace/program/policy.md, then call set_program_scope(in_scope, out_of_scope, "
+        "source_urls, notes). Hosts are recorded and agents spawned only after that."
+    )
+
+
 def is_excluded(host: str) -> bool:
     with _lock:
         return bool(_excludes) and excluded_by(host, _includes, _excludes)

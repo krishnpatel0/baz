@@ -533,9 +533,13 @@ async def run_baz_scan(
 
     surface_inventory.hydrate(state_dir)
     program = scan_config.get("program") or {}
-    surface_inventory.set_scope_rules(
-        list(program.get("includes") or []), list(program.get("excludes") or [])
-    )
+    includes = list(program.get("includes") or [])
+    excludes = list(program.get("excludes") or [])
+    if program.get("platform") == "selfhosted" and not includes:
+        # --selfhosted: the agents extract the scope during the scan and save it
+        # (set_program_scope); a resumed run starts from what they saved.
+        includes, excludes = surface_inventory.read_saved_scope(program.get("dir") or "")
+    surface_inventory.set_scope_rules(includes, excludes)
     surface_inventory.set_program_assets(_program_assets(program))
 
     root_id: str | None = None

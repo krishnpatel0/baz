@@ -5,6 +5,7 @@ from baz.tools.surface.tools import (
     list_surfaces,
     record_surface,
     set_host_tier,
+    set_program_scope,
     update_lead,
 )
 
@@ -14,5 +15,6 @@ __all__ = [
     "list_surfaces",
     "record_surface",
     "set_host_tier",
+    "set_program_scope",
     "update_lead",
 ]

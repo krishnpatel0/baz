@@ -17,6 +17,8 @@ from agents.tool_context import ToolContext
 from baz.interface import program_import as pi
 from baz.recon import inventory, matrix
 from baz.tools.accounts import tools as accounts
+from baz.tools.agents_graph.tools import create_agent
+from baz.tools.surface import record_surface, set_program_scope
 
 
 if TYPE_CHECKING:
@@ -834,3 +836,131 @@ def test_an_in_scope_inner_wildcard_is_a_target_that_scopes_only_matching_hosts(
         inventory.set_scope_rules([], [])
     brief = pi.program_brief(program, _settings())
     assert "enumerate hosts under example.com" in brief
+
+
+# --- --selfhosted ------------------------------------------------------------------
+
+
+def _selfhosted_args(url: str, **extra: Any) -> argparse.Namespace:
+    return argparse.Namespace(selfhosted=url, target=None, instruction=None, **extra)
+
+
+def test_selfhosted_seeds_the_page_and_a_brief_for_the_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pi, "SELFHOSTED_DIR", tmp_path)
+    args = _selfhosted_args("https://docs.readme.com/main/docs/bug-bounty-program")
+    args.instruction = "focus on IDOR"
+    pi.apply_selfhosted(args)
+    assert args.target == ["https://docs.readme.com/main/docs/bug-bounty-program"]
+    assert args.instruction.startswith("SELF-HOSTED BUG BOUNTY PROGRAM: https://docs.readme.com")
+    assert "set_program_scope" in args.instruction
+    assert args.instruction.endswith("focus on IDOR")
+    info = args.program_info
+    assert info["platform"] == "selfhosted"
+    assert info["handle"] == "readme.com"
+    assert info["includes"] == []
+    assert (tmp_path / "readme.com").is_dir()
+
+
+def test_selfhosted_on_a_document_host_is_named_by_its_path() -> None:
+    assert pi.selfhosted_handle("https://acme.notion.site/Bug-Bounty-123") == (
+        "notion.site-bug-bounty-123"
+    )
+    assert pi.selfhosted_handle("https://www.fastmail.com/bug-bounty/") == "fastmail.com"
+
+
+def test_selfhosted_rejects_what_is_not_a_web_page() -> None:
+    with pytest.raises(pi.ProgramImportError):
+        pi.apply_selfhosted(_selfhosted_args("readme.com/bug-bounty"))
+
+
+async def test_agent_sets_the_scope_and_a_later_scan_reuses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pi, "SELFHOSTED_DIR", tmp_path)
+    args = _selfhosted_args("https://example.com/security/bug-bounty")
+    pi.apply_selfhosted(args)
+    call = {
+        "in_scope": ["*.example.com", "https://api.example.io/v1", "github.com/example/cli"],
+        "out_of_scope": ["status.example.com", "*.help.example.com", "github.com/example/old"],
+        "source_urls": ["https://example.com/security/bug-bounty"],
+        "notes": "only your own accounts",
+    }
+    context = {"program": args.program_info}
+    try:
+        raw = await set_program_scope.on_invoke_tool(
+            _ctx("set_program_scope", call, context), json.dumps(call)
+        )
+        result = json.loads(raw)
+        assert result["in_scope"] == ["*.example.com", "api.example.io"]
+        assert result["exclusions_txt"] == ["status.example.com", ".help.example.com"]
+        assert result["not_hosts"] == ["github.com/example/cli", "github.com/example/old"]
+        assert inventory.in_program_scope("github.com") is False
+        assert inventory.in_program_scope("app.example.com") is True
+        assert inventory.in_program_scope("status.example.com") is False
+        assert inventory.in_program_scope("example.org") is False
+    finally:
+        inventory.set_scope_rules([], [])
+
+    again = _selfhosted_args("https://example.com/security/bug-bounty")
+    pi.apply_selfhosted(again)
+    assert again.program_info["includes"] == ["*.example.com", "api.example.io"]
+    assert again.program_info["excludes"] == ["status.example.com", "*.help.example.com"]
+    assert "An earlier scan of this program saved this scope" in again.instruction
+
+
+async def test_set_program_scope_is_refused_outside_selfhosted_scans() -> None:
+    call = {"in_scope": ["*.example.com"], "out_of_scope": [], "source_urls": []}
+    for program in ({}, {"platform": "hackerone", "handle": "x"}):
+        raw = await set_program_scope.on_invoke_tool(
+            _ctx("set_program_scope", call, {"program": program}), json.dumps(call)
+        )
+        assert "error" in json.loads(raw)
+    assert inventory.in_program_scope("app.example.com") is None
+
+
+def test_a_link_into_a_shared_site_is_an_asset_not_a_host() -> None:
+    assert inventory.names_shared_asset("https://github.com/readmeio/rdme")
+    assert inventory.names_shared_asset("play.google.com/store/apps/details?id=com.x")
+    assert not inventory.names_shared_asset("github.com")
+    assert not inventory.names_shared_asset("https://readmeio.github.io/docs")
+    assert not inventory.names_shared_asset("https://dash.readme.com/project/x")
+
+
+async def test_selfhosted_scan_records_nothing_before_its_scope_is_set() -> None:
+    program = {"platform": "selfhosted", "handle": "example.com", "dir": ""}
+    call = {"kind": "host", "values": ["app.example.com"]}
+    raw = await record_surface.on_invoke_tool(
+        _ctx("record_surface", call, {"program": program}), json.dumps(call)
+    )
+    assert "set_program_scope" in json.loads(raw)["error"]
+    spawn = {"name": "Recon", "task": "map example.com"}
+    raw = await create_agent.on_invoke_tool(
+        _ctx("create_agent", spawn, {"program": program}), json.dumps(spawn)
+    )
+    assert "set_program_scope" in json.loads(raw)["error"]
+    try:
+        inventory.set_scope_rules(["*.example.com"], [])
+        assert inventory.selfhosted_scope_missing(program) == ""
+    finally:
+        inventory.set_scope_rules([], [])
+    assert inventory.selfhosted_scope_missing({"platform": "hackerone"}) == ""
+
+
+async def test_set_program_scope_ignores_words_that_are_not_hosts() -> None:
+    program = {"platform": "selfhosted", "handle": "example.com", "dir": ""}
+    call = {
+        "in_scope": ["*.example.com"],
+        "out_of_scope": ["third-party", "auth", "cname", "status.example.com"],
+        "source_urls": [],
+    }
+    try:
+        raw = await set_program_scope.on_invoke_tool(
+            _ctx("set_program_scope", call, {"program": program}), json.dumps(call)
+        )
+        result = json.loads(raw)
+        assert result["out_of_scope"] == ["status.example.com"]
+        assert result["ignored"] == ["third-party", "auth", "cname"]
+    finally:
+        inventory.set_scope_rules([], [])

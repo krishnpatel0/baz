@@ -11,7 +11,7 @@ from typing import cast
 from baz.config import apply_config_override
 from baz.config.settings import DEFAULT_MAX_TURNS
 from baz.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
-from baz.interface.program_import import ProgramImportError, apply_program
+from baz.interface.program_import import ProgramImportError, apply_program, apply_selfhosted
 from baz.interface.scan_setup import attach_workspace_mount, build_targets_info
 from baz.interface.update_check import self_update
 from baz.interface.utils import (
@@ -153,6 +153,15 @@ Examples:
         "(combined with --target), apps/contracts/other assets and the full policy go to "
         "the agents, out-of-scope hosts are never tested. HackerOne needs H1_API_USERNAME "
         "and H1_API_TOKEN.",
+    )
+    parser.add_argument(
+        "--selfhosted",
+        type=str,
+        metavar="URL",
+        help="A program the company runs itself (its own bug bounty or security page, no "
+        "platform). The agents read that page and the pages it links to, extract scope, "
+        "rules, rewards, exclusions and the reporting channel, install the scope, then "
+        "hunt. Needs no keys. Combines with --target and --instruction.",
     )
     parser.add_argument(
         "--instruction",
@@ -426,6 +435,19 @@ Examples:
         except (ProgramImportError, ValueError) as error:
             parser.error(f"--program: {error}")
 
+    if args.selfhosted:
+        if args.program:
+            parser.error("Use either --program or --selfhosted, not both.")
+        if args.resume is not None:
+            parser.error(
+                "Cannot combine --resume with --selfhosted: the resumed run keeps the "
+                "program it was started with."
+            )
+        try:
+            apply_selfhosted(args)
+        except ProgramImportError as error:
+            parser.error(f"--selfhosted: {error}")
+
     if args.resume is not None:
         if args.target or args.target_list:
             parser.error(
@@ -449,7 +471,7 @@ Examples:
         except ResumeError as exc:
             parser.error(str(exc))
     else:
-        if not args.target and not args.target_list and not args.program:
+        if not args.target and not args.target_list and not args.program and not args.selfhosted:
             if args.non_interactive:
                 parser.error(
                     "the following arguments are required: -t/--target or --target-list "

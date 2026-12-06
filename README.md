@@ -19,6 +19,7 @@
 
 [Quick Start](#-quick-start) •
 [Program mode](#-bug-bounty-program-mode---program) •
+[Self-hosted mode](#-self-hosted-program-mode---selfhosted) •
 [How it works](#-how-a-scan-works) •
 [Skills](#-skills-161) •
 [Outputs](#-what-a-run-produces) •
@@ -123,6 +124,28 @@ Baz imports the program page (HackerOne, Bugcrowd, Intigriti, YesWeHack):
 - An account agent registers the test accounts (an attacker, a victim, one per
   role) and confirms them by email, so testers log in instead of signing up.
 - HackerOne needs `H1_API_USERNAME` and `H1_API_TOKEN`.
+
+### 🏠 Self-hosted program mode (`--selfhosted`)
+
+```bash
+uv run baz --selfhosted https://docs.readme.com/main/docs/bug-bounty-program
+uv run baz --selfhosted https://www.fastmail.com/bug-bounty/ --instruction "focus on IDOR"
+```
+
+For programs a company runs itself, with no platform and no API. Needs no keys.
+
+- Before anything is tested, the root agent reads the page and the policy pages
+  it links to (scope, rules, rewards, FAQ, `security.txt`), using the browser
+  when the page is rendered by JavaScript.
+- It writes the full policy and its extraction to `/workspace/program/policy.md`:
+  scope, exclusions, reward table, testing rules, required headers, account
+  rules, and where to report.
+- It installs the scope with `set_program_scope`. From then on, out-of-scope
+  hosts are refused and the coverage matrix tracks only in-scope ones.
+- Hunting then runs exactly as in `--program` mode.
+- The scope is saved under `~/.baz/programs/selfhosted/<site>/`. The next scan
+  of the same program, or a resumed one, starts from it.
+- Baz never submits anything. Each report says where the program wants it sent.
 
 ### Scan modes and scope
 
