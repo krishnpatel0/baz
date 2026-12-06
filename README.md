@@ -269,7 +269,20 @@ export BAZ_GITHUB_TOKEN="..."      # GitHub API limits for leak hunting (an ambi
 export PDCP_API_KEY="..."          # vulnx CVE-lookup rate limit
 export H1_API_USERNAME="..." H1_API_TOKEN="..."   # --program on HackerOne
 export POSTMAN_API_KEY="..."       # postman:// targets
+
+# Identities the agents sign up and log in with (codes are read over IMAP)
+export BAZ_RESEARCH_EMAIL="you.research@gmail.com"     # first address, except on HackerOne programs
+export BAZ_RESEARCH_EMAIL_APP_PASSWORD="..."           # Gmail app password (IMAP), never the account password
+export BAZ_MAIL_USER="you@gmail.com"                   # mailbox your platform alias forwards to
+export BAZ_MAIL_APP_PASSWORD="..."                     # its app password
+export BAZ_GOOGLE_PLAY_EMAIL="you.research@gmail.com"  # Google Play account for Android app downloads
+export BAZ_GOOGLE_PLAY_AAS_TOKEN="aas_et/..."          # its Play token (apkeep --oauth-token prints it)
 ```
+
+Values set this way are saved to `~/.baz/cli-config.json` on the next run, so
+they only need to be set once; you can also edit that file directly. Keys and
+tokens are passed into the sandbox as environment variables and never appear
+in prompts, notes or reports.
 
 Any [LiteLLM provider](https://docs.litellm.ai/docs/providers) works, including
 OpenRouter, Vercel AI Gateway, Anthropic, OpenAI, Vertex AI, Bedrock, Azure,

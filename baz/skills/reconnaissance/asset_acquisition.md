@@ -13,21 +13,61 @@ the analysis tools: unpack and read it, or run it only where its skill says.
 
 ## Android (`android_apps`)
 
-Package id from the scope (`com.example.app`, or `id=` in a Play link).
+Package id from the scope (`com.example.app`, or `id=` in a Play link). Sources,
+in this order, and **only these**:
 
-```bash
-mkdir -p /workspace/apps && cd /workspace/apps
-apkeep -a com.example.app -d apk-pure -o acknowledge_dangers=true .   # mirror, no account
-apkeep -a com.example.app -d f-droid .                                # open-source apps
-# Google Play itself needs the user's Google account token: only if configured,
-# apkeep -a com.example.app -e "$GOOGLE_EMAIL" -t "$GOOGLE_AAS_TOKEN" --accept-tos .
-```
+1. The program's own build (a download link, TestFlight-style test build, or a
+   file in `/workspace/program/`).
+2. **Google Play**, the real source, signed in as the research Gmail (the
+   first address in your RESEARCH IDENTITIES). apkeep needs that account's Play
+   token (`aas_et/...`):
+   - Configured (the usual case): `GOOGLE_PLAY_EMAIL` and `GOOGLE_PLAY_AAS_TOKEN`
+     are set in the sandbox.
+     ```bash
+     mkdir -p /workspace/apps && cd /workspace/apps
+     apkeep -a com.example.app -d google-play -e "$GOOGLE_PLAY_EMAIL" \
+       -t "$GOOGLE_PLAY_AAS_TOKEN" --accept-tos .
+     ```
+   - Otherwise saved by an earlier scan?
+     `test_accounts(action="list", site="play.google.com")` (one account shared
+     by every program and target); its `password` field holds the token, used
+     the same way with `-t '<token>'`.
+   - Not saved: Google's sign-in is a person's step (password and Google's
+     automated-browser checks), so it goes into your one batched hand-off
+     (`account_setup`, section 3): ask the user to open
+     `https://accounts.google.com/EmbeddedSetup`, sign in as the research
+     Gmail, accept, and paste the value of the `oauth_token` cookie (it works
+     once, within minutes). Then exchange it yourself and save the token for
+     every later scan:
+     ```bash
+     apkeep -a com.example.app -d google-play -e <research gmail> --oauth-token '<oauth_token>' --accept-tos .
+     # prints "AAS Token: aas_et/..." and downloads the app
+     ```
+     `test_accounts(save, site="play.google.com", email_address=<research gmail>,
+     password=<the aas_et token>, role="google-play", notes="Play token for apkeep")`.
+   Never print the token in a note, report or message. An app that is
+   region-locked or not offered to that account fails here: say so and go to 3.
+3. APKPure, then F-Droid (open-source apps), both through apkeep:
+   ```bash
+   apkeep -a com.example.app -d apk-pure -o acknowledge_dangers=true .
+   apkeep -a com.example.app -d f-droid .
+   ```
 
-APKPure often returns an `.xapk` (split APKs): `unzip -q app.xapk -d app`;
-`app/<package>.apk` is the base APK with the code, `config.*.apk` are
-resources and native libraries.
+**Never scrape other APK sites** (apkmirror, apkcombo, apkmonk, apkdone,
+uptodown, archives, GitHub uploads by strangers): their copies may be
+modified, they sit behind bot protection, and searching them burns the whole
+turn budget. When 1–3 all fail, stop: write a note
+(`create_note(title="app not obtainable: <package>", category="plan")`) saying
+which sources failed and that one Google sign-in by the user (step 2) unlocks
+Google Play for this and every later scan, record coverage `not_applicable`
+with that reason, and finish. Test the app's backend through the web targets meanwhile.
 
-**A mirror copy is evidence only after its signature matches the company's.**
+Downloads can arrive as an `.xapk` or as split APKs (`unzip -q app.xapk -d app`
+for the first): `<package>.apk` / `base.apk` is the one with the code,
+`config.*.apk` hold resources and native libraries.
+
+**A copy from APKPure or F-Droid is evidence only after its signature matches
+the company's** (a Google Play download is the official build already).
 Read the signer, then compare it with the fingerprints the company publishes for
 that package in `/.well-known/assetlinks.json` on its domains (main site, app
 link and wallet domains, the deep-link hosts from the manifest):

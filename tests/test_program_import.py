@@ -459,8 +459,9 @@ async def test_accounts_identity_save_and_list(
         "agent_id": "a1",
     }
     identity = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert identity["email"] == "hunter42+1@wearehackerone.com"
-    assert identity["alternate_email"] == "research+1@gmail.com"
+    # The research mailbox first, the platform alias second.
+    assert identity["email"] == "research+1@gmail.com"
+    assert identity["alternate_email"] == "hunter42+1@wearehackerone.com"
     assert len(identity["password"]) >= 12
     saved = await _call(
         accounts.test_accounts,
@@ -475,11 +476,11 @@ async def test_accounts_identity_save_and_list(
     )
     assert saved["site"] == "www.whatnot.com"
     second = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert second["email"] == "hunter42+2@wearehackerone.com"
+    assert second["email"] == "research+2@gmail.com"
     # handed out but not saved yet: the next caller still gets a new one
     third = await _call(accounts.test_accounts, {"action": "new_identity"}, context)
-    assert third["email"] == "hunter42+3@wearehackerone.com"
-    assert third["alternate_email"] == "research+3@gmail.com"
+    assert third["email"] == "research+3@gmail.com"
+    assert third["alternate_email"] == "hunter42+3@wearehackerone.com"
     listed = await _call(
         accounts.test_accounts, {"action": "list", "site": "www.whatnot.com"}, context
     )
@@ -719,3 +720,60 @@ def test_a_disclosure_program_targets_its_in_scope_assets() -> None:
     assert pi.scan_targets(program) == ["app.example.com"]
     program.assets = program.assets[1:]
     assert pi.scan_targets(program) == ["*.example.org"]
+
+
+@pytest.mark.asyncio
+async def test_a_hackerone_program_signs_up_with_the_hackerone_alias_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(research_email="research@gmail.com")
+    monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
+    hackerone = {
+        "program": {
+            "dir": str(tmp_path / "h1"),
+            "platform": "hackerone",
+            "email_alias": "hunter42@wearehackerone.com",
+        }
+    }
+    identity = await _call(accounts.test_accounts, {"action": "new_identity"}, hackerone)
+    assert identity["email"] == "hunter42+1@wearehackerone.com"
+    assert identity["alternate_email"].startswith("research+")
+    bugcrowd = {
+        "program": {
+            "dir": str(tmp_path / "bc"),
+            "platform": "bugcrowd",
+            "email_alias": "hunter42@bugcrowdninja.com",
+        }
+    }
+    identity = await _call(accounts.test_accounts, {"action": "new_identity"}, bugcrowd)
+    assert identity["email"].startswith("research+")
+    assert identity["alternate_email"].startswith("hunter42+")
+    note = accounts.identities_note(hackerone["program"])
+    assert note.index("wearehackerone") < note.index("research@gmail.com")
+
+
+@pytest.mark.asyncio
+async def test_the_google_play_account_is_shared_by_every_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(research_email="research@gmail.com")
+    monkeypatch.setattr(accounts, "load_settings", lambda: SimpleNamespace(integrations=settings))
+    monkeypatch.setattr(accounts, "SHARED_PATH", tmp_path / "shared.json")
+    first = {"program": {"dir": str(tmp_path / "one"), "platform": "hackerone"}}
+    other = {"program": {"dir": str(tmp_path / "two"), "platform": "bugcrowd"}}
+    await _call(
+        accounts.test_accounts,
+        {
+            "action": "save",
+            "site": "play.google.com",
+            "email_address": "research@gmail.com",
+            "password": "aas_et/token",
+            "role": "google-play",
+        },
+        first,
+    )
+    found = await _call(
+        accounts.test_accounts, {"action": "list", "site": "play.google.com"}, other
+    )
+    assert [a["role"] for a in found["accounts"]] == ["google-play"]
+    assert not (tmp_path / "one" / "accounts.json").exists()

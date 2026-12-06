@@ -37,6 +37,10 @@ from baz.utils.secret_files import write_secret_text
 
 
 ACCOUNTS_ROOT = Path.home() / ".baz" / "accounts"
+# Accounts that belong to the researcher, not to one target (the Google Play
+# sign-in apkeep uses): kept once and seen by every scan.
+SHARED_SITES = frozenset({"play.google.com"})
+SHARED_PATH = ACCOUNTS_ROOT / "shared.json"
 _file_lock = threading.Lock()
 # Addresses handed out by new_identity in this process and not saved yet, so two
 # agents (or attacker and victim) never get the same one.
@@ -68,11 +72,29 @@ def _load(path: Path) -> list[dict[str, Any]]:
     return [a for a in data if isinstance(a, dict)] if isinstance(data, list) else []
 
 
-def _base_address(inner: dict[str, Any]) -> str:
-    """The program's research alias, else the research mailbox, else the main mailbox."""
+def _platform_alias(inner: dict[str, Any]) -> str:
+    """The program's platform alias (``user@wearehackerone.com``), else the HackerOne one."""
     alias = str((inner.get("program") or {}).get("email_alias") or "")
+    username = load_settings().integrations.hackerone_username
+    return alias or (f"{username}@wearehackerone.com" if username else "")
+
+
+def _addresses(inner: dict[str, Any]) -> tuple[str, str]:
+    """``(first, second)`` signup addresses, in the researcher's order of preference.
+
+    On a HackerOne program the HackerOne alias comes first (the platform ties
+    activity to it), the research mailbox second. Everywhere else, other
+    platforms and targets outside a program, the research mailbox comes first.
+    """
     settings = load_settings().integrations
-    return alias or settings.research_email or settings.mail_user or ""
+    research = settings.research_email or ""
+    alias = _platform_alias(inner)
+    on_hackerone = (inner.get("program") or {}).get("platform") == "hackerone"
+    preferred = [alias, research] if on_hackerone else [research, alias]
+    ordered = [a for a in preferred if a] or [settings.mail_user or ""]
+    first = ordered[0]
+    second = next((a for a in ordered[1:] if a.lower() != first.lower()), "")
+    return first, second
 
 
 def _tagged(address: str, tag: int) -> str:
@@ -109,15 +131,22 @@ def identities_note(program: dict[str, Any]) -> str:
     alias = str(program.get("email_alias") or "")
     if not alias and s.hackerone_username:
         alias = f"{s.hackerone_username}@wearehackerone.com"
-    lines: list[str] = []
+    entries: list[str] = []
+    if s.research_email:
+        entries.append(f"research mailbox {s.research_email} (+1, +2, ... tags)")
     if alias:
         user, _, domain = alias.partition("@")
         forwards = f", forwarding to {s.mail_user}" if s.mail_user else ""
-        lines.append(f"- platform alias {alias} ({user}+1@{domain}, +2, ...){forwards}")
-    if s.research_email:
-        lines.append(f"- research mailbox {s.research_email} (+1, +2, ... tags work too)")
-    if not lines:
+        alias_entry = f"platform alias {alias} ({user}+1@{domain}, +2, ...){forwards}"
+        if program.get("platform") == "hackerone":
+            entries.insert(0, alias_entry)
+        else:
+            entries.append(alias_entry + "; first instead when the program requires it")
+    if not entries:
         return ""
+    lines = [
+        f"- {order}: {entry}" for order, entry in zip(("first", "second"), entries, strict=False)
+    ]
     readable = {box[0] for box in mailboxes()}
     mail = (
         "read_mail reads " + ", ".join(sorted(readable)) + "."
@@ -126,7 +155,9 @@ def identities_note(program: dict[str, Any]) -> str:
         "user for confirmation codes with wait_for_user, or keep accounts as unverified."
     )
     return (
-        "RESEARCH IDENTITIES for test accounts (sign up with these, never with anything else):\n"
+        "RESEARCH IDENTITIES for everything that needs an account: every signup, "
+        "registration, login, API key, token or developer-portal request, on the target "
+        "or on a service you need for the test (use these, never anything else):\n"
         + "\n".join(lines)
         + "\nGet an unused address and a fresh password from test_accounts(new_identity), "
         "and save every account with test_accounts(save). " + mail
@@ -186,20 +217,22 @@ async def test_accounts(
         notes: Anything the next agent needs (2FA, team id, how it was confirmed).
     """
     inner = _inner(ctx)
-    path = accounts_path(inner)
     site_key = host_of(site) or site.strip().lower()
+    path = SHARED_PATH if site_key in SHARED_SITES else accounts_path(inner)
     if action == "list":
         accounts = _load(path)
-        if site_key:
+        if not site_key:
+            accounts += _load(SHARED_PATH)
+        else:
             accounts = [a for a in accounts if a.get("site") == site_key]
         return json.dumps({"accounts": accounts, "file": str(path)}, ensure_ascii=False)
     if action == "new_identity":
-        base = _base_address(inner)
+        base, second = _addresses(inner)
         if not base:
             return json.dumps(
                 {
-                    "error": "No research alias or mailbox is configured "
-                    "(BAZ_RESEARCH_EMAIL or BAZ_MAIL_USER)."
+                    "error": "No research mailbox or platform alias is configured "
+                    "(BAZ_RESEARCH_EMAIL, H1_API_USERNAME or BAZ_MAIL_USER)."
                 }
             )
         with _file_lock:
@@ -208,11 +241,12 @@ async def test_accounts(
                 "email": _next_free(base, used),
                 "plain_alias": base,
                 "password": new_password(),
-                "note": "If the site rejects '+' in the email, use plain_alias (once per site).",
+                "note": "Sign up with email. Use alternate_email for the second identity "
+                "or when the site rejects the first address. If a site rejects '+' in "
+                "the email, use plain_alias (once per site).",
             }
-            research = load_settings().integrations.research_email
-            if research and research.lower() != base.lower():
-                identity["alternate_email"] = _next_free(research, used)
+            if second:
+                identity["alternate_email"] = _next_free(second, used)
             _handed_out.update(
                 identity[k].lower() for k in ("email", "alternate_email") if k in identity
             )

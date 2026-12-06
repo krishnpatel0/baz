@@ -19,9 +19,12 @@ extra role (seller, admin of an org you create, …) on each main app, saved wit
    sandbox or staging signup, a researcher form, or "register with
    `<username>@wearehackerone.com`". Use it first and follow it to the letter
    (required alias, required header).
-3. `test_accounts(action="new_identity")` gives the email (the research alias
-   with a `+N` tag), an `alternate_email` on the other mailbox for sites that
-   reject the alias or for the second identity, and a strong password.
+3. `test_accounts(action="new_identity")` gives the email to use first (on a
+   HackerOne program the `@wearehackerone.com` alias, everywhere else the
+   research mailbox, each with a `+N` tag), an `alternate_email` (the other
+   one) for the second identity or a site that rejects the first address, and
+   a strong password. Use these for every signup,
+   login, API key or token request on the target, never another address.
 
 ## 1. Sign up like a person, in the browser
 

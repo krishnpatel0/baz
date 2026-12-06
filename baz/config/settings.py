@@ -255,6 +255,13 @@ class IntegrationSettings(BaseSettings):
     research_email_app_password: str | None = Field(
         default=None, alias="BAZ_RESEARCH_EMAIL_APP_PASSWORD", repr=False
     )
+    # Google Play account for downloading in-scope Android apps with apkeep: the
+    # account's email and its Play (AAS) token. Exported into the sandbox as
+    # GOOGLE_PLAY_EMAIL / GOOGLE_PLAY_AAS_TOKEN (skill asset_acquisition).
+    google_play_email: str | None = Field(default=None, alias="BAZ_GOOGLE_PLAY_EMAIL")
+    google_play_aas_token: str | None = Field(
+        default=None, alias="BAZ_GOOGLE_PLAY_AAS_TOKEN", repr=False
+    )
     # Shodan API key, exported into the sandbox as SHODAN_API_KEY for recon
     # (host, port, banner and certificate search; see skill asset_discovery).
     shodan_api_key: str | None = Field(default=None, alias="SHODAN_API_KEY", repr=False)

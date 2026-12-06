@@ -80,6 +80,9 @@ _RECON_KEYS = {
     "SHODAN_API_KEY": "shodan_api_key",
     "GITHUB_TOKEN": "github_token",
     "PDCP_API_KEY": "pdcp_api_key",
+    # Google Play downloads of in-scope Android apps (skill asset_acquisition).
+    "GOOGLE_PLAY_EMAIL": "google_play_email",
+    "GOOGLE_PLAY_AAS_TOKEN": "google_play_aas_token",
 }
 
 
