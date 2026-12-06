@@ -78,7 +78,7 @@ installed into the project's own environment by `uv sync`, not onto your `PATH`.
 Results go to `baz_runs/<run-name>`. Your configuration is saved to
 `~/.baz/cli-config.json`, and API keys stay there, never in the repository.
 
-**Updating:** `git pull && uv sync`; rebuild the image when `containers/` changed.
+**Updating:** `uv run baz --update` pulls Baz's latest `main` (it refuses while you have uncommitted changes, and never rewrites local commits), runs `uv sync` when dependencies changed, and tells you to rebuild the image when `containers/` changed. Baz also checks once a day and shows a notice when there is something new.
 
 ---
 

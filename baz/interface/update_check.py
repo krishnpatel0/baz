@@ -1,10 +1,11 @@
-"""Update notifications and self-update for the .baz/CLI.
+"""Update notifications and self-update for the Baz CLI.
 
 Follows the pattern used by tools like gh, uv, and pip: a background,
 rate-limited (once per 24h) check against the release source, a cached
 result in ``~/.baz``, a non-intrusive notice with the upgrade command
-for the detected install method, and a ``baz --update`` self-update
-path for the standalone binary install.
+for the detected install method, and ``baz --update``. A git checkout
+(how Baz is installed) compares itself with Baz's main branch and
+fast-forwards to it; a standalone binary replaces itself.
 """
 
 from __future__ import annotations
@@ -43,6 +44,12 @@ GITHUB_REPO = "krishnpatel0/baz"
 # to someone else, so package-manager installs are never told to upgrade
 # from it (a source checkout updates with `git pull`).
 PYPI_PACKAGE: str | None = None
+# A git checkout (the way Baz is installed) updates from here, whatever the
+# checkout's own remotes are called: `origin` may well be upstream Strix.
+SOURCE_URL = f"https://github.com/{GITHUB_REPO}.git"
+SOURCE_BRANCH = "main"
+GIT_TIMEOUT_SECONDS = 120
+REBUILD_COMMAND = "docker build -f containers/Dockerfile -t baz-sandbox:dev ."
 CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 REQUEST_TIMEOUT_SECONDS = 5
 
@@ -62,9 +69,34 @@ def is_binary_install() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def source_root() -> Path | None:
+    """The git checkout this Baz runs from, or None for any other install."""
+    root = Path(__file__).resolve().parents[2]
+    if (root / ".git").exists() and (root / "pyproject.toml").is_file():
+        return root
+    return None
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(root), *args],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=GIT_TIMEOUT_SECONDS,
+    )
+
+
+def _is_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
+    """Whether ``ancestor`` is already in ``descendant``'s history (False if unknown here)."""
+    return _git(root, "merge-base", "--is-ancestor", ancestor, descendant).returncode == 0
+
+
 def get_install_method() -> str:
     if is_binary_install():
         return "binary"
+    if source_root() is not None:
+        return "source"
     prefix = str(Path(sys.prefix)).replace("\\", "/")
     if "/pipx/" in prefix or prefix.endswith("/pipx"):
         return "pipx"
@@ -77,6 +109,7 @@ def get_upgrade_command(method: str | None = None) -> str:
     method = method or get_install_method()
     commands = {
         "binary": "baz --update",
+        "source": "uv run baz --update",
         "pipx": "pipx upgrade baz-agent",
         "uv": "uv tool upgrade baz-agent",
         "pip": "pip install --upgrade baz-agent",
@@ -177,10 +210,44 @@ def skip_version(version: str) -> None:
     _write_cache(skipped_version=version)
 
 
+def _fetch_source_head() -> str | None:
+    """The newest commit on Baz's main branch, without fetching anything into the checkout."""
+    root = source_root()
+    if root is None:
+        return None
+    try:
+        result = _git(root, "ls-remote", SOURCE_URL, f"refs/heads/{SOURCE_BRANCH}")
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("source update check failed", exc_info=True)
+        return None
+    head = result.stdout.split()[0] if result.returncode == 0 and result.stdout.strip() else ""
+    return head or None
+
+
 def _refresh_cache() -> None:
+    if source_root() is not None and not is_binary_install():
+        head = _fetch_source_head()
+        if head:
+            _write_cache(source_head=head, checked_at=time.time())
+        return
     latest = _fetch_latest_version()
     if latest:
         _write_cache(latest_version=latest, checked_at=time.time())
+
+
+def _source_update(cache: dict[str, object]) -> str | None:
+    """``main@<sha>`` when Baz's main has commits this checkout does not, else None."""
+    root = source_root()
+    head = cache.get("source_head")
+    if root is None or not isinstance(head, str) or not head:
+        return None
+    try:
+        local = _git(root, "rev-parse", "HEAD").stdout.strip()
+        if not local or head == local or _is_ancestor(root, head, local):
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return f"{SOURCE_BRANCH}@{head[:7]}"
 
 
 def start_background_check() -> None:
@@ -203,6 +270,11 @@ def get_available_update(*, respect_skip: bool = True) -> str | None:
     if _background_thread is not None:
         _background_thread.join(timeout=0.2)
     cache = _read_cache()
+    if source_root() is not None and not is_binary_install():
+        available = _source_update(cache)
+        if available and respect_skip and cache.get("skipped_version") == available:
+            return None
+        return available
     latest = cache.get("latest_version")
     current = get_version()
     if not isinstance(latest, str) or current == "unknown" or not _is_newer(latest, current):
@@ -269,6 +341,8 @@ def prompt_update_if_available(console: Console) -> bool:
     method = get_install_method()
     if method == "binary":
         return self_update(console, version=latest)
+    if method == "source":
+        return update_source_checkout(console)
     return run_package_upgrade(console, method)
 
 
@@ -384,14 +458,100 @@ def _download_and_replace(version: str, target: str, console: Console) -> bool:
     return True
 
 
+def update_source_checkout(console: Console, root: Path | None = None) -> bool:  # noqa: PLR0911
+    """Fast-forward a git checkout to Baz's main, then refresh what depends on it.
+
+    Refuses on local changes and on a branch that has diverged from main, so
+    nothing of the user's is ever overwritten. Python dependencies are synced
+    only when they changed; a changed sandbox image is reported with the
+    command that rebuilds it (a long build, so it is never started unasked).
+    """
+    root = root or source_root()
+    if root is None or shutil.which("git") is None:
+        console.print("[bold red]No git checkout (or no git) to update.[/]")
+        return False
+    try:
+        dirty = _git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+        if dirty:
+            console.print(
+                "[#eab308]You have uncommitted changes in the Baz checkout;[/] commit or "
+                "stash them first ([#60a5fa]git stash[/]), then run the update again."
+            )
+            return False
+        old = _git(root, "rev-parse", "HEAD").stdout.strip()
+        console.print(f"[dim]Fetching {SOURCE_BRANCH} from[/] {SOURCE_URL}")
+        fetched = _git(root, "fetch", "--quiet", SOURCE_URL, SOURCE_BRANCH)
+        if fetched.returncode != 0:
+            console.print(f"[bold red]Fetch failed:[/] {fetched.stderr.strip()[:300]}")
+            return False
+        new = _git(root, "rev-parse", "FETCH_HEAD").stdout.strip()
+        if new == old or _is_ancestor(root, new, old):
+            _write_cache(source_head=new, checked_at=time.time())
+            console.print("[#22c55e]Baz is already up to date.[/]")
+            return True
+        merged = _git(root, "merge", "--ff-only", "FETCH_HEAD")
+        if merged.returncode != 0:
+            console.print(
+                "[#eab308]This checkout has commits that are not on Baz's main, so it "
+                "cannot simply move forward.[/] Merge it yourself: "
+                "[#60a5fa]git merge FETCH_HEAD[/]"
+            )
+            return False
+        commits = _git(root, "log", "--oneline", f"{old}..{new}").stdout.splitlines()
+        changed = _git(root, "diff", "--name-only", old, new).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError) as e:
+        console.print(f"[bold red]Update failed:[/] {e}")
+        return False
+
+    console.print(f"[#22c55e]✓ Updated Baz:[/] {len(commits)} new commit(s)")
+    for line in commits[:10]:
+        console.print(f"  [dim]{line}[/]")
+    if len(commits) > 10:
+        console.print(f"  [dim]... and {len(commits) - 10} more[/]")
+    _sync_dependencies(console, root, changed)
+    if any(path.startswith("containers/") for path in changed):
+        console.print(
+            "[#eab308]The sandbox image changed.[/] Rebuild it before the next scan, "
+            f"from {root}: [#60a5fa]{REBUILD_COMMAND}[/]"
+        )
+    _write_cache(source_head=new, checked_at=time.time())
+    console.print("[dim]Run your baz command again to use the new version.[/]")
+    return True
+
+
+def _sync_dependencies(console: Console, root: Path, changed: list[str]) -> None:
+    """``uv sync`` when the dependency files changed (it can't replace a running baz.exe)."""
+    if not {"pyproject.toml", "uv.lock"} & set(changed):
+        return
+    if shutil.which("uv") is None:
+        console.print("[#eab308]Dependencies changed:[/] run [#60a5fa]uv sync[/] in the checkout.")
+        return
+    console.print("[dim]Dependencies changed; running uv sync[/]")
+    try:
+        result = subprocess.run(["uv", "sync"], cwd=root, check=False)  # noqa: S607
+    except OSError:
+        result = None
+    if result is None or result.returncode != 0:
+        console.print(
+            "[#eab308]uv sync did not finish[/] (on Windows a running baz holds its "
+            "files): run [#60a5fa]uv sync[/] in the checkout once baz has exited."
+        )
+
+
 def self_update(console: Console | None = None, version: str | None = None) -> bool:
-    """Replace the running standalone binary with the latest release.
+    """Bring this Baz up to date: a git checkout pulls main, a binary replaces itself.
 
     Returns True on success. For package-manager installs this only
     prints the right upgrade command and returns False.
     """
     console = console or Console()
+    if not is_binary_install() and source_root() is not None:
+        return update_source_checkout(console)
+    return _update_binary(console, version)
 
+
+def _update_binary(console: Console, version: str | None) -> bool:
+    """Replace the standalone binary with the latest release (or print the package command)."""
     if not is_binary_install():
         method = get_install_method()
         console.print(

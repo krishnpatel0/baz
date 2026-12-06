@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import platform
+import subprocess
 import time
 from pathlib import Path
 
@@ -18,6 +19,10 @@ def _isolated_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BAZ_NO_UPDATE_CHECK", raising=False)
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
+    # The suite runs inside a git checkout; the release and package-manager
+    # paths are tested as installs that are not one (the source tests below
+    # point source_root at their own repositories).
+    monkeypatch.setattr(update_check, "source_root", lambda: None)
 
 
 @pytest.mark.parametrize(
@@ -223,3 +228,109 @@ def test_self_update_uses_linux_arm64_release(monkeypatch: pytest.MonkeyPatch) -
 
     assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0") is True
     assert requested_update == [("1.1.0", "linux-arm64")]
+
+
+# --- git checkout installs ---------------------------------------------------------
+
+
+def _run_git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 - fixed git arguments on test repositories
+        ["git", *args],  # noqa: S607
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(repo: Path, name: str, text: str) -> str:
+    target = repo / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    _run_git(repo, "add", "-A")
+    _run_git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", name)
+    return _run_git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """An upstream repository on branch main and a clone of it standing in for Baz."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _run_git(upstream, "init", "-q", "-b", "main")
+    _commit(upstream, "pyproject.toml", "[project]\nname = 'baz'\n")
+    clone = tmp_path / "clone"
+    _run_git(tmp_path, "clone", "-q", str(upstream), str(clone))
+    monkeypatch.setattr(update_check, "source_root", lambda: clone)
+    monkeypatch.setattr(update_check, "SOURCE_URL", str(upstream))
+    monkeypatch.setattr(update_check, "is_binary_install", lambda: False)
+    return upstream, clone
+
+
+def _console() -> tuple[Console, io.StringIO]:
+    out = io.StringIO()
+    return Console(file=out, width=200), out
+
+
+@pytest.mark.usefixtures("checkout")
+def test_source_install_is_detected_and_named() -> None:
+    assert update_check.get_install_method() == "source"
+    assert update_check.get_upgrade_command() == "uv run baz --update"
+
+
+def test_source_update_fast_forwards_and_reports_an_image_change(
+    checkout: tuple[Path, Path],
+) -> None:
+    upstream, clone = checkout
+    new = _commit(upstream, "containers/Dockerfile", "FROM scratch\n")
+    console, out = _console()
+    assert update_check.self_update(console) is True
+    assert _run_git(clone, "rev-parse", "HEAD") == new
+    text = " ".join(out.getvalue().split())  # rich wraps long lines
+    assert "1 new commit" in text
+    assert update_check.REBUILD_COMMAND in text
+
+
+def test_source_update_refuses_local_changes(checkout: tuple[Path, Path]) -> None:
+    upstream, clone = checkout
+    _commit(upstream, "a.txt", "upstream\n")
+    (clone / "pyproject.toml").write_text("local edit\n", encoding="utf-8")
+    before = _run_git(clone, "rev-parse", "HEAD")
+    console, out = _console()
+    assert update_check.self_update(console) is False
+    assert "uncommitted changes" in out.getvalue()
+    assert _run_git(clone, "rev-parse", "HEAD") == before
+
+
+def test_source_update_never_rewrites_a_diverged_branch(checkout: tuple[Path, Path]) -> None:
+    upstream, clone = checkout
+    _commit(upstream, "a.txt", "upstream\n")
+    mine = _commit(clone, "b.txt", "local work\n")
+    console, out = _console()
+    assert update_check.self_update(console) is False
+    assert "git merge FETCH_HEAD" in out.getvalue()
+    assert _run_git(clone, "rev-parse", "HEAD") == mine
+
+
+@pytest.mark.usefixtures("checkout")
+def test_source_update_when_already_current() -> None:
+    console, out = _console()
+    assert update_check.self_update(console) is True
+    assert "already up to date" in out.getvalue()
+
+
+def test_source_notice_only_for_commits_the_checkout_lacks(checkout: tuple[Path, Path]) -> None:
+    upstream, clone = checkout
+    current = _run_git(clone, "rev-parse", "HEAD")
+    update_check._write_cache(source_head=current)
+    assert update_check.get_available_update() is None
+    newer = _commit(upstream, "a.txt", "upstream\n")
+    update_check._write_cache(source_head=newer)
+    assert update_check.get_available_update() == f"main@{newer[:7]}"
+    update_check.skip_version(f"main@{newer[:7]}")
+    assert update_check.get_available_update() is None
+
+
+def test_source_head_comes_from_the_baz_repository(checkout: tuple[Path, Path]) -> None:
+    upstream, _ = checkout
+    assert update_check._fetch_source_head() == _run_git(upstream, "rev-parse", "HEAD")

@@ -119,9 +119,9 @@ Examples:
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Update baz to the latest version and exit. Self-updates the "
-        "standalone binary install; for pip/pipx/uv installs, prints the "
-        "matching upgrade command instead.",
+        help="Update baz to the latest version and exit. A git checkout pulls "
+        "Baz's main branch (refusing if you have local changes) and syncs "
+        "dependencies; a standalone binary replaces itself.",
     )
 
     parser.add_argument(
