@@ -88,20 +88,31 @@ def apex_of(host: str) -> str:
 # --- program scope rules ----------------------------------------------------------
 
 
+_INNER_WILDCARD = re.compile(r"^(?:[a-z0-9-]+\.)+\*(?:\.[a-z0-9-]+)+$")
+
+
 def _rule_score(pattern: str, host: str) -> int:
     """How specifically ``pattern`` names ``host``; -1 when it does not match.
 
-    An exact host beats any wildcard; a longer wildcard beats a shorter one.
+    An exact host beats any wildcard; an inner wildcard (``status.*.example.com``)
+    beats a leading one, since it pins labels on both sides; a longer leading
+    wildcard beats a shorter one.
     """
     if pattern.startswith("*."):
         base = pattern[2:]
         return len(base) if host == base or host.endswith("." + base) else -1
+    if "*" in pattern:
+        regex = re.escape(pattern).replace(r"\*", r"[a-z0-9-]+(?:\.[a-z0-9-]+)*")
+        return 500 + len(pattern) if re.fullmatch(regex, host) else -1
     return 1000 + len(pattern) if host == pattern else -1
 
 
 def host_pattern(value: str) -> str:
-    """``host`` or ``*.domain`` for a host, wildcard or URL; "" when it names no host."""
+    """``host``, ``*.domain`` or ``a.*.domain`` for a host, wildcard or URL; "" otherwise."""
     raw = value.strip().lower()
+    bare = raw.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+    if _INNER_WILDCARD.match(bare):
+        return bare
     wildcard = raw.startswith("*.") or "://*." in raw
     name = host_of(raw)
     return f"*.{name}" if wildcard and name else name

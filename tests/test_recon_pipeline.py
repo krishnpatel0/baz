@@ -278,7 +278,13 @@ def test_shodan_key_reaches_the_sandbox_only_when_set(monkeypatch: pytest.Monkey
     from baz.runtime.session_manager import _recon_keys_env  # noqa: PLC0415
 
     try:
-        for var in ("SHODAN_API_KEY", "BAZ_GITHUB_TOKEN", "PDCP_API_KEY"):
+        for var in (
+            "SHODAN_API_KEY",
+            "BAZ_GITHUB_TOKEN",
+            "PDCP_API_KEY",
+            "BAZ_GOOGLE_PLAY_EMAIL",
+            "BAZ_GOOGLE_PLAY_AAS_TOKEN",
+        ):
             monkeypatch.setenv(var, "")
         monkeypatch.setenv("GITHUB_TOKEN", "ambient-ci-token")  # never exported
         loader._cached = None

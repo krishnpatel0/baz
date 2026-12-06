@@ -180,6 +180,24 @@ def is_placeholder(identifier: str) -> bool:
     return len(labels) >= 3 and bool(_PLACEHOLDER_LABEL.match(labels[0]))
 
 
+_INNER_WILDCARD = re.compile(r"^(?:[a-z0-9-]+\.)+\*(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]{1,62}$")
+
+
+def is_inner_wildcard(host: str) -> bool:
+    """``api.*.example.com``: a wildcard in the middle of a host name.
+
+    The ``*`` stands for one or more labels. Recon enumerates the hosts under
+    the domain after it, and only the hosts matching the whole pattern are in
+    scope (the surface inventory enforces it).
+    """
+    return bool(_INNER_WILDCARD.match(host.lower()))
+
+
+def inner_wildcard_base(pattern: str) -> str:
+    """The domain an inner wildcard enumerates under: ``api.*.example.com`` -> ``example.com``."""
+    return pattern.rsplit("*.", 1)[-1]
+
+
 def target_for(identifier: str) -> str | None:  # noqa: PLR0911
     """A clean scan target (host, ``*.domain``, IP or URL) for one candidate, or None."""
     raw = identifier.strip().strip("'\"<>")
@@ -197,6 +215,8 @@ def target_for(identifier: str) -> str | None:  # noqa: PLR0911
         return None
     if _is_ip(host):
         return host if not parts.path.strip("/*") else f"{parts.scheme}://{host}{parts.path}"
+    if is_inner_wildcard(host):
+        return host  # api.*.example.com: a wildcard, it covers every path
     if not _HOST_RE.match(host) or "*" in host[2:]:
         return None
     path = parts.path.rstrip("*.")
@@ -707,7 +727,7 @@ def _normalise_kinds(program: Program) -> None:
             continue
         if asset.kind == "other" and any("/" in str(t) for t in targets):
             continue
-        asset.kind = "wildcard" if any(str(t).startswith("*.") for t in targets) else "web"
+        asset.kind = "wildcard" if any("*" in str(t) for t in targets) else "web"
 
 
 def fetch_program(
@@ -762,7 +782,11 @@ def save_program(program: Program, root: Path | None = None) -> Path:
     (directory / "scope.json").write_text(json.dumps(scope, indent=2), encoding="utf-8")
     # One host pattern per line, for agents to filter recon output with
     # (wildcards become a "." suffix match: *.example.com -> .example.com).
-    exclusions = [p.removeprefix("*") for p in exclusion_patterns(program)]
+    # Inner wildcards (status.*.example.com) cannot be a fixed string; the brief
+    # lists them and the surface inventory enforces them.
+    exclusions = [
+        p.removeprefix("*") for p in exclusion_patterns(program) if "*" not in p.removeprefix("*.")
+    ]
     (directory / "exclusions.txt").write_text(
         "".join(f"{p}\n" for p in exclusions), encoding="utf-8"
     )
@@ -771,8 +795,9 @@ def save_program(program: Program, root: Path | None = None) -> Path:
 
 _KIND_HINTS = {
     "android": "an agent with skills `asset_acquisition`, `android_apps`: fetch the APK "
-    "(Google Play first with the configured GOOGLE_PLAY_* account, then APKPure with the "
-    "signature checked against the company's assetlinks.json), "
+    "(official Google Play first with the configured GOOGLE_PLAY_* account; only if it is "
+    "not offered there, the vendor's own download, F-Droid, then APKPure, each checked "
+    "against the company's signing certificate), "
     "then static analysis only (no device or emulator) and the backend APIs it calls",
     "ios": "NOT tested by Baz (an iOS app needs an Apple ID and a jailbroken device): spawn "
     "no agent for it; its backend APIs are covered by the web targets",
@@ -804,6 +829,32 @@ def _unresolved_line(asset: Asset) -> str:
     bounty = "bounty" if asset.bounty else "no bounty"
     note = f" Program note: {_cell(asset.notes, 200)}" if asset.notes.strip() else ""
     return f"- [{asset.kind}, {bounty}] {_cell(asset.identifier, 120)}: {hint}.{note}"
+
+
+def _out_of_scope_lines(program: Program) -> list[str]:
+    """The brief's out-of-scope section: excluded hosts, then everything else excluded.
+
+    Apps, repositories, extensions and products count too: a source-review
+    agent working through github.com/org/* must skip the excluded repositories.
+    """
+    excluded = exclusion_patterns(program)
+    other = [s for s in program.out_of_scope if not target_for(s) and s not in excluded]
+    other.extend(
+        a.identifier
+        for a in program.assets
+        if not a.in_scope and a.kind not in WEB_KINDS and a.identifier.strip()
+    )
+    other = list(dict.fromkeys(other))
+    if not (excluded or other):
+        return []
+    return [
+        "\nOut of scope: never send traffic to these, never download, review or test them. "
+        "Filter every host list before probing: grep -v -F -f "
+        "/workspace/program/exclusions.txt (an inner wildcard such as status.*.example.com "
+        "matches any label in its place: filter those too)",
+        *(f"- {x}" for x in excluded),
+        *(f"- {_cell(x, 200)}" for x in other),
+    ]
 
 
 def program_brief(program: Program, settings: IntegrationSettings) -> str:
@@ -840,23 +891,21 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
             a = by_target.get(t) or next(
                 (x for x in program.assets if x.in_scope and t in x.notes.lower()), None
             )
+            how = (
+                f"Inner wildcard: enumerate hosts under {inner_wildcard_base(t)}, then test only "
+                f"those matching {t} (the rest of {inner_wildcard_base(t)} is not in scope). "
+                if is_inner_wildcard(t)
+                else ""
+            )
             lines.append(
                 f"| {t} | {a.kind if a else ''} | {a.severity if a else ''} | "
-                f"{_cell(a.notes) if a else ''} |"
+                f"{how}{_cell(a.notes) if a else ''} |"
             )
     rest = unresolved_assets(program)
     if rest:
         lines.append("\nOther in-scope assets (not auto-targeted; handle as noted):")
         lines.extend(_unresolved_line(a) for a in rest)
-    excluded = exclusion_patterns(program)
-    free_text = [s for s in program.out_of_scope if not target_for(s)]
-    if excluded or free_text:
-        lines.append(
-            "\nOut of scope: never send traffic to these. Filter every host list before "
-            "probing: grep -v -F -f /workspace/program/exclusions.txt"
-        )
-        lines.extend(f"- {x}" for x in excluded)
-        lines.extend(f"- {_cell(x, 200)}" for x in free_text)
+    lines.extend(_out_of_scope_lines(program))
     alias = email_alias(program.platform, settings)
     if program.requirements:
         lines.append("\nTesting requirements:")

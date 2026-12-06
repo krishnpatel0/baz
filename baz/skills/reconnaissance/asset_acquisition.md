@@ -14,13 +14,10 @@ the analysis tools: unpack and read it, or run it only where its skill says.
 ## Android (`android_apps`)
 
 Package id from the scope (`com.example.app`, or `id=` in a Play link). Sources,
-in this order, and **only these**:
+in this order, and **only these** authentic ones:
 
-1. The program's own build (a download link, TestFlight-style test build, or a
-   file in `/workspace/program/`).
-2. **Google Play**, the real source, signed in as the research Gmail (the
-   first address in your RESEARCH IDENTITIES). apkeep needs that account's Play
-   token (`aas_et/...`):
+1. **Google Play**, the official store: always first. Signed in as the research
+   Gmail; apkeep needs that account's Play token (`aas_et/...`):
    - Configured (the usual case): `GOOGLE_PLAY_EMAIL` and `GOOGLE_PLAY_AAS_TOKEN`
      are set in the sandbox.
      ```bash
@@ -45,29 +42,44 @@ in this order, and **only these**:
      ```
      `test_accounts(save, site="play.google.com", email_address=<research gmail>,
      password=<the aas_et token>, role="google-play", notes="Play token for apkeep")`.
-   Never print the token in a note, report or message. An app that is
-   region-locked or not offered to that account fails here: say so and go to 3.
-3. APKPure, then F-Droid (open-source apps), both through apkeep:
+   Never print the token in a note, report or message. apkeep printing only
+   "Downloading ..." and writing no file means Google Play does not offer the
+   app to that account (region or device): say so and go on to 2.
+2. **The vendor itself**: the program's own build (a download link, a test
+   build, a file in `/workspace/program/`), or an APK the company publishes on
+   its own domains (a "Download APK" link on its site or help center, often for
+   regions without Google Play). Find it from the company's pages and the
+   program policy, never through search results that lead to other sites.
+3. **F-Droid**, for open-source apps: built from the app's public source and
+   signed by F-Droid (or by the developer, for reproducible builds).
+   ```bash
+   apkeep -a com.example.app -d f-droid .
+   ```
+4. **APKPure**, the one mirror allowed, and only as a last resort: its copy
+   counts only after the certificate check below matches.
    ```bash
    apkeep -a com.example.app -d apk-pure -o acknowledge_dangers=true .
-   apkeep -a com.example.app -d f-droid .
    ```
 
 **Never scrape other APK sites** (apkmirror, apkcombo, apkmonk, apkdone,
 uptodown, archives, GitHub uploads by strangers): their copies may be
 modified, they sit behind bot protection, and searching them burns the whole
-turn budget. When 1–3 all fail, stop: write a note
+turn budget. When 1–4 all fail, stop: write a note
 (`create_note(title="app not obtainable: <package>", category="plan")`) saying
-which sources failed and that one Google sign-in by the user (step 2) unlocks
-Google Play for this and every later scan, record coverage `not_applicable`
-with that reason, and finish. Test the app's backend through the web targets meanwhile.
+which sources failed and why, record coverage `not_applicable` with that
+reason, and finish. Test the app's backend through the web targets meanwhile.
+
+Note in every finding where the APK came from (Google Play, vendor, F-Droid,
+APKPure), its version, its SHA-256 and the certificate check.
 
 Downloads can arrive as an `.xapk` or as split APKs (`unzip -q app.xapk -d app`
 for the first): `<package>.apk` / `base.apk` is the one with the code,
 `config.*.apk` hold resources and native libraries.
 
-**A copy from APKPure or F-Droid is evidence only after its signature matches
-the company's** (a Google Play download is the official build already).
+**Any copy not from Google Play is checked against the company's signing
+certificate** (a Google Play download is the official build already). A vendor
+download must match it; an APKPure copy that does not match is discarded; an
+F-Droid build may carry F-Droid's own signature, which is expected: say so.
 Read the signer, then compare it with the fingerprints the company publishes for
 that package in `/.well-known/assetlinks.json` on its domains (main site, app
 link and wallet domains, the deep-link hosts from the manifest):

@@ -777,3 +777,60 @@ async def test_the_google_play_account_is_shared_by_every_program(
     )
     assert [a["role"] for a in found["accounts"]] == ["google-play"]
     assert not (tmp_path / "one" / "accounts.json").exists()
+
+
+def test_inner_wildcard_exclusions_and_excluded_non_web_assets() -> None:
+    from baz.recon.inventory import excluded_by  # noqa: PLC0415
+
+    program = pi.Program(
+        platform="hackerone",
+        handle="x",
+        name="X",
+        url="https://hackerone.com/x",
+        offers_bounty=True,
+        policy="",
+        assets=[
+            pi.Asset(kind="wildcard", identifier="*.example.com"),
+            pi.Asset(kind="web", identifier="status.*.example.com", in_scope=False),
+            pi.Asset(kind="source", identifier="https://github.com/example/*"),
+            pi.Asset(
+                kind="source", identifier="https://github.com/example/private", in_scope=False
+            ),
+        ],
+    )
+    excludes = pi.exclusion_patterns(program)
+    assert "status.*.example.com" in excludes
+    assert excluded_by("status.eu.example.com", ["*.example.com"], excludes)
+    assert not excluded_by("api.example.com", ["*.example.com"], excludes)
+    brief = pi.program_brief(program, _settings())
+    out_of_scope = brief[brief.index("Out of scope") :]
+    assert "- status.*.example.com" in out_of_scope
+    assert "- https://github.com/example/private" in out_of_scope
+
+
+def test_an_in_scope_inner_wildcard_is_a_target_that_scopes_only_matching_hosts() -> None:
+    from baz.recon import inventory  # noqa: PLC0415
+
+    program = pi.Program(
+        platform="hackerone",
+        handle="x",
+        name="X",
+        url="https://hackerone.com/x",
+        offers_bounty=True,
+        policy="",
+        assets=[pi.Asset(kind="other", identifier="api.*.example.com")],
+    )
+    pi._normalise_kinds(program)
+    assert program.assets[0].kind == "wildcard"
+    targets = pi.scan_targets(program)
+    assert targets == ["api.*.example.com"]
+    assert pi.unresolved_assets(program) == []
+    inventory.set_scope_rules(targets, [])
+    try:
+        assert inventory.in_program_scope("api.eu.example.com") is True
+        assert inventory.in_program_scope("www.example.com") is False
+        assert inventory.in_program_scope("example.com") is False
+    finally:
+        inventory.set_scope_rules([], [])
+    brief = pi.program_brief(program, _settings())
+    assert "enumerate hosts under example.com" in brief

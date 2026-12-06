@@ -15,8 +15,10 @@ are out of scope.
 
 ## 1. Get and unpack
 
-APK: the program's own build, else `reconnaissance/asset_acquisition` (apkeep,
-signer checked against the company's assetlinks.json). Then:
+APK: `reconnaissance/asset_acquisition`: the official Google Play first (the
+configured account), and only when the app is not offered there the vendor's
+own download, F-Droid, then APKPure, each checked against the company's
+signing certificate. Then:
 
 ```bash
 cd /workspace/apps/<package>
