@@ -11,7 +11,9 @@ account they control where the program expected a trusted one.
 
 ## Tooling
 
-Neither `solana` nor `anchor` is in the sandbox. Read-only work needs only the
+The sandbox has the `solana` CLI and a minimal Rust toolchain (`cargo`) for
+LiteSVM PoC tests; `anchor` is not installed (the IDL is in the repo's
+`target/idl/`, or install it on demand below). Read-only work needs only the
 JSON-RPC API:
 
 ```bash
@@ -20,19 +22,23 @@ curl -s $RPC -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"me
 curl -s $RPC -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getProgramAccounts","params":["<PROGRAM_ID>",{"encoding":"base64","dataSlice":{"offset":0,"length":0}}]}' | jq '.result | length'
 ```
 
-For local PoCs install the official toolchain (this runs vendor install scripts;
-do it only for a program you are actively testing):
-
 ```bash
-sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"      # solana CLI
-cargo install --git https://github.com/coral-xyz/anchor avm --locked && avm install latest && avm use latest
-# PoC harnesses: litesvm (fast, in-process) or solana-program-test; Trident for fuzzing
 solana program dump -u m <PROGRAM_ID> prog.so                       # deployed bytecode
+# Anchor only when you need it (builds from source, about 10 minutes):
+# cargo install --git https://github.com/coral-xyz/anchor avm --locked && avm install latest && avm use latest
+# PoC harnesses: litesvm (fast, in-process; `cargo add litesvm` in a test crate) or
+# solana-program-test; Trident for fuzzing
 solana account -u m <ACCOUNT> --output json                         # live account state
 ```
 
-Source: the program's repo at the deployed hash (verify with `solana-verify` /
-OtterSec verified builds) or IDL (`anchor idl fetch <PROGRAM_ID> -u m`).
+Source: the program's repo at the deployed hash. OtterSec's verified-build
+registry says which repo and commit match the deployed binary, with no key:
+`curl -s https://verify.osec.io/status/<PROGRAM_ID>`. Many programs also embed a
+`security.txt` naming their source and contact (`strings prog.so | grep -A12
+'=======BEGIN SECURITY.TXT'`). With neither, the program is close to a black
+box: work from the IDL, the live accounts and the transactions others send it
+(`getSignaturesForAddress`, then `getTransaction`), and prove anything on a
+LiteSVM copy of the deployed binary.
 
 ## Vulnerability classes
 

@@ -1,73 +1,187 @@
 ---
 name: smart_contract_audit
-description: Smart-contract bug hunting methodology for Immunefi/HackerOne/Code4rena-style programs — scoping deployed contracts, source retrieval, static analysis, invariant thinking, and proving every finding with a Foundry mainnet-fork PoC
+description: Smart-contract bug hunting for Immunefi/HackerOne/Code4rena-style programs — scoping deployed contracts, keyless source retrieval (Sourcify, Blockscout, Heimdall for unverified bytecode), rebuilding the exact compilation, slither, invariant fuzzing (Foundry, echidna, medusa) and symbolic checks (halmos), and proving every finding with a Foundry mainnet-fork PoC
 ---
 
 # Smart Contract Audit and Bug Bounty Workflow
 
 Web3 programs pay for **demonstrated loss or lock of funds**, not for code smells.
-Every claim must come with a runnable Foundry test on a fork of the live chain
-that shows the attacker's balance going up or the protocol's funds becoming
-stuck. Read `web3/solidity_vulnerabilities` for the class reference and
+Every claim comes with a runnable Foundry test on a fork of the live chain that
+shows the attacker's balance going up or the protocol's funds becoming stuck.
+Read `web3/solidity_vulnerabilities` for the class reference and
 `web3/defi_exploits` for economic attacks.
 
-## 0. Tooling (install on demand in the sandbox)
+## 0. Tools (all in the sandbox)
 
-Preinstalled: Foundry (`forge`, `cast`, `anvil`, `chisel`), `slither`, `solc-select`.
+Foundry (`forge`, `cast`, `anvil`, `chisel`), `slither`, `echidna`,
+`medusa`, `halmos`, `heimdall`, `solc-select`. No API key is needed for any
+step below. Public RPCs: `https://ethereum-rpc.publicnode.com`, and
+`https://<chain>-rpc.publicnode.com` for base, arbitrum-one, optimism, polygon-bor,
+bsc. They rate-limit: pin a block, keep fork tests few, and use `ETH_RPC_URL`
+when the operator gave one. Never use a funded key; PoCs use fork-local
+addresses only, and nothing is ever broadcast.
+
+## 1. Scope and source
+
+- Program page: in-scope **addresses** and chains, repos and commits, the impact
+  table (Critical: direct theft of user funds, permanent freezing, insolvency;
+  High: theft of unclaimed yield, temporary freezing; Medium: griefing, DoS; Low:
+  promised returns not delivered), out-of-scope list (often oracle manipulation
+  with flash loans, 51% attacks, known issues, admin-key risks), and the
+  published audits (their findings are known issues).
+- **One agent per protocol.** Group its addresses; the shared state between them
+  is where bugs are.
+
+Per address, in `/workspace/apps/<protocol>/<address>/`:
 
 ```bash
-solc-select install 0.8.24 && solc-select use 0.8.24   # match the contract's pragma
-forge --version && slither --version
-# optional, on demand: pipx install halmos (symbolic tests); cargo install aderyn
+A=0x...; CHAIN=1          # chain id: 1 eth, 8453 base, 10 optimism, 42161 arbitrum, 137 polygon, 56 bsc
+# Verified? Name, compiler, and the implementation behind a proxy (Blockscout knows
+# every proxy pattern; `cast implementation` only reads the EIP-1967 slot):
+curl -s "https://eth.blockscout.com/api/v2/smart-contracts/$A" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('name'),d.get('is_verified'),d.get('compiler_version'),[i['address_hash'] for i in d.get('implementations') or []])"
+# Fastest analysis of a verified contract: slither fetches and compiles it itself
+slither "sourcify-$CHAIN:$A" --json slither.json
 ```
 
-You need an RPC URL for forking (`ETH_RPC_URL`; public endpoints work for
-light use, an archive node for historical blocks). Ask the operator for one if
-none is configured; never use a funded private key — PoCs use fork-local
-addresses only.
+**Rebuild the exact compilation as a Foundry project** (needed for your own
+tests and the fuzzers). Sourcify gives every source file and the
+compiler settings; files under the developer's absolute paths keep their
+relative layout, and import-style paths (`@openzeppelin/...`) get a remapping:
 
-## 1. Scope
+```bash
+curl -s "https://sourcify.dev/server/v2/contract/$CHAIN/$A?fields=sources,compilation" > sourcify.json
+python3 - <<'EOF'
+import json, os
+d = json.load(open("sourcify.json")); c = d["compilation"]; s = c["compilerSettings"]
+absolute = [k for k in d["sources"] if k.startswith("/")]
+root = os.path.commonpath([os.path.dirname(k) for k in absolute]) if absolute else ""
+remaps = set(s.get("remappings") or [])
+for k, f in d["sources"].items():
+    q = os.path.join("src", os.path.relpath(k, root) if k.startswith("/") else k)
+    os.makedirs(os.path.dirname(q), exist_ok=True); open(q, "w").write(f["content"])
+    if not k.startswith("/"): remaps.add(f"{k.split('/')[0]}/=src/{k.split('/')[0]}/")
+opt = s.get("optimizer") or {}
+open("foundry.toml", "w").write(
+    '[profile.default]\nsrc = "src"\ntest = "test"\nlibs = ["lib"]\n'
+    f'solc_version = "{c["compilerVersion"].split("+")[0]}"\n'
+    f'optimizer = {str(opt.get("enabled", False)).lower()}\noptimizer_runs = {opt.get("runs", 200)}\n'
+    f'evm_version = "{s.get("evmVersion", "paris")}"\nremappings = {json.dumps(sorted(remaps))}\n')
+print(c["name"], c["compilerVersion"])
+EOF
+forge build
+```
 
-- Read the program page: in-scope contract **addresses** and chains, in-scope repos/commits, impact table (Critical: direct theft of user funds, permanent freezing, protocol insolvency; High: theft of unclaimed yield, temporary freezing; Medium: griefing, DoS; Low: contract fails to deliver promised returns without loss), and the out-of-scope list (often: oracle manipulation with flash loans on some programs, 51% attacks, known issues, centralization/admin-key risks, issues requiring compromised keys).
-- Map deployed addresses to source: `cast etherscan-source <addr> -d src/ --chain mainnet` (needs `ETHERSCAN_API_KEY`) or the repo at the deployed commit. For proxies: `cast implementation <proxy>` (EIP-1967 slot) and audit the **implementation**, then check `initialize` state on both.
-- Note the live state that matters: TVL per contract (`cast balance`, `cast call <token> "balanceOf(address)(uint256)" <pool>`), owner/admin (`cast call <c> "owner()(address)"`), paused flags, oracle sources.
+Not on Sourcify but verified on Blockscout: its `source_code` and
+`additional_sources` give the same files. With `ETHERSCAN_API_KEY` set,
+`cast etherscan-source $A -d src --chain <chain>` also works.
+
+**Unverified contract:** decompile the bytecode and read it as best you can;
+findings then need a fork PoC more than ever, since the source is a guess.
+
+```bash
+heimdall decompile $A --rpc-url https://ethereum-rpc.publicnode.com --include-sol -o heimdall/
+cast code $A --rpc-url <rpc> | cast selectors          # function selectors; match them with cast 4byte
+```
+
+Note the live state that matters: TVL per contract (`cast balance`,
+`cast call <token> "balanceOf(address)(uint256)" <pool>`), owner and admin
+(`cast call <c> "owner()(address)"`, the EIP-1967 admin slot), paused flags,
+caps, oracle sources, and every external contract it calls.
 
 ## 2. Understand before hunting
 
-For each contract write down (in notes, `create_note`):
-- **Value flows**: every function that moves tokens/ETH in or out, and who can call it.
-- **Invariants**: e.g. `sum(userShares) == totalShares`, `totalAssets >= totalDebt`, "a user can withdraw at most what they deposited plus yield", "only the owner of a position can close it", "price used for liquidation comes from a manipulation-resistant oracle".
-- **Trust boundaries**: external calls (tokens, oracles, other protocols, callbacks), privileged roles, upgradeability.
-- **Assumptions about tokens**: standard ERC20? fee-on-transfer, rebasing, 6/8/18 decimals, ERC777 hooks, tokens that return `false`, USDT-style approve?
+For each contract write down (in a note):
+
+- **Value flows**: every function that moves tokens or ETH in or out, and who can call it.
+- **Invariants**: `sum(userShares) == totalShares`, `totalAssets >= totalDebt`,
+  "a user withdraws at most what they deposited plus yield", "only a position's
+  owner can close it", "the liquidation price comes from a manipulation-resistant
+  oracle".
+- **Trust boundaries**: external calls (tokens, oracles, other protocols,
+  callbacks), privileged roles, upgradeability.
+- **Token assumptions**: fee-on-transfer, rebasing, 6/8/18 decimals, ERC777
+  hooks, tokens returning `false`, USDT-style approve.
 
 Findings are violations of these invariants by an unprivileged caller.
 
 ## 3. Static passes (leads, not findings)
 
 ```bash
-slither . --exclude-dependencies --filter-paths "test|lib|node_modules" \
-  --print human-summary
-slither . --detect reentrancy-eth,reentrancy-no-eth,arbitrary-send-eth,unprotected-upgrade,\
-suicidal,controlled-delegatecall,uninitialized-state,unchecked-transfer,incorrect-equality,\
-divide-before-multiply,weak-prng,tx-origin --exclude-dependencies
+slither . --exclude-dependencies --filter-paths "test|lib|node_modules" --print human-summary
+slither . --exclude-dependencies --detect reentrancy-eth,reentrancy-no-eth,arbitrary-send-eth,\
+unprotected-upgrade,suicidal,controlled-delegatecall,uninitialized-state,unchecked-transfer,\
+incorrect-equality,divide-before-multiply,weak-prng,tx-origin
 ```
 
 Then grep with intent:
 
 | grep | Look at |
 |---|---|
-| `delegatecall`, `.call{`, `.call(` | target and data controlled by caller? return value checked? reentrancy |
+| `delegatecall`, `.call{`, `.call(` | target and data controlled by the caller? return value checked? reentrancy |
 | `initialize`, `initializer`, `reinitializer`, `_disableInitializers` | unprotected or re-callable initializers (implementation contracts too) |
-| `onlyOwner`, `onlyRole`, `require(msg.sender` | missing on state-changing functions; roles granted to wrong address |
-| `ecrecover`, `ECDSA.recover`, `permit`, `signature` | replay (nonce/chainid/contract), malleability, zero-address recover |
-| `block.timestamp`, `blockhash`, `block.prevrandao` | randomness / timing assumptions |
-| `getReserves`, `slot0`, `latestAnswer`, `latestRoundData`, `balanceOf(address(this))` | spot-price / donation manipulation; stale oracle checks |
-| `unchecked {`, casts `uint128(`, `int256(` | overflow/truncation |
-| `/ ` before `*`, `mulDiv`, rounding direction | precision loss, rounding in attacker's favour |
-| loops over arrays of users/positions | unbounded gas → DoS |
-| `transfer(`, `send(` (2300 gas), `safeTransfer` missing | stuck funds / unchecked returns |
+| `onlyOwner`, `onlyRole`, `require(msg.sender` | missing on state-changing functions; roles granted to the wrong address |
+| `ecrecover`, `ECDSA.recover`, `permit`, `signature` | replay (nonce, chain id, contract), malleability, zero-address recover |
+| `block.timestamp`, `blockhash`, `block.prevrandao` | randomness and timing assumptions |
+| `getReserves`, `slot0`, `latestAnswer`, `latestRoundData`, `balanceOf(address(this))` | spot-price and donation manipulation; stale oracle checks |
+| `unchecked {`, casts `uint128(`, `int256(` | overflow and truncation |
+| `/` before `*`, `mulDiv`, rounding direction | precision loss, rounding in the attacker's favour |
+| loops over users or positions | unbounded gas, DoS |
+| `transfer(`, `send(` (2300 gas), missing `safeTransfer` | stuck funds, unchecked returns |
 
-## 4. Prove with a Foundry fork test
+## 4. Break the invariants with tools
+
+The invariants from step 2 become tests; the tools search for inputs that break
+them. A broken invariant is a lead to turn into a fork PoC.
+
+**Foundry fuzz and invariant tests** (first choice; they run against the rebuilt
+project or a fork):
+
+```solidity
+contract VaultInvariants is Test {
+    Vault vault; Handler handler;
+    function setUp() public { vault = new Vault(...); handler = new Handler(vault); targetContract(address(handler)); }
+    function invariant_solvent() public view { assertGe(token.balanceOf(address(vault)), vault.totalAssets()); }
+}
+```
+```bash
+forge test --match-contract VaultInvariants -vvv     # [invariant] runs/depth in foundry.toml
+```
+
+The **handler** wraps the real entry points with bounded inputs (`bound(x, 1, 1e24)`)
+and several actors, so the fuzzer explores realistic sequences.
+
+**echidna / medusa** (property fuzzers, often deeper on long call sequences):
+properties are `function echidna_<name>() public returns (bool)` (echidna) or
+`function property_<name>() public returns (bool)` (medusa) in a contract that
+deploys the system in its constructor and exposes the actions as public
+functions. Put that contract under `src/` (or another source dir), **not
+`test/`**: medusa compiles through crytic-compile, which skips `test/`, and then
+finds nothing to fuzz.
+
+```bash
+echidna src/Properties.sol --contract Properties --test-limit 100000
+medusa init      # writes medusa.json; set fuzzing.targetContracts to ["Properties"]
+medusa fuzz      # [FAILED] Property Test: ... comes with the shrunk call sequence
+```
+
+**halmos** (symbolic: proves a property for every input, best for math and
+rounding): tests named `check_*` with symbolic arguments, run with the z3
+solver that is installed (halmos's default solver is not, and it may not
+download one):
+
+```bash
+halmos --contract MathCheck --function check_ --solver z3   # a FAIL prints the counterexample
+```
+
+## 5. Prove with a Foundry fork test
+
+Keep the PoC in its own project, compiled with a current solc, and talk to the
+deployed contracts through interfaces: the target may be compiled with an old
+compiler (USDC's implementation is 0.6.12) that your test cannot share.
+
+```bash
+mkdir -p /workspace/apps/<protocol>/poc && cd $_ && forge init --no-git --force .
+```
 
 ```solidity
 // test/Exploit.t.sol
@@ -88,8 +202,8 @@ contract ExploitTest is Test {
     address attacker = makeAddr("attacker");
 
     function setUp() public {
-        vm.createSelectFork(vm.envString("ETH_RPC_URL"), 19_000_000); // pin a block
-        deal(address(USDC), attacker, 1_000e6);                        // attacker's own capital
+        vm.createSelectFork("https://ethereum-rpc.publicnode.com", 19_000_000); // pin a block
+        deal(address(USDC), attacker, 1_000e6);                                   // attacker's own capital
     }
 
     function testExploit() public {
@@ -106,26 +220,35 @@ contract ExploitTest is Test {
 ```
 
 ```bash
-forge init poc --no-commit && cd poc   # or work inside the target repo
-forge test --match-test testExploit -vvvv --fork-url "$ETH_RPC_URL"
+forge test --match-test testExploit -vvvv
 ```
 
 PoC rules:
+
 - Pin the fork block; state the block number and date in the report.
-- Attacker starts with only what it could realistically have (its own funds, or a flash loan — model it with the real flash-loan provider or `deal` plus a note).
-- Show the **victim side** too: whose funds were lost (`assertLt` on pool/user balances) or that a user can no longer withdraw (expect revert).
-- Use `-vvvv` traces in evidence; capture the terminal output as the report's proof (`evidence_steps` command step running `forge test`).
-- For "stuck funds", show a legitimate user's withdraw reverting after the attack.
+- The attacker starts with only what it could really have: its own funds, or a
+  flash loan from a real provider (or `deal` plus a note saying so).
+- Show the **victim side** too: whose funds were lost (`assertLt` on pool or user
+  balances), or that a user can no longer withdraw (expect the revert).
+- Keep the `-vvvv` trace and the terminal output as the proof (an `evidence_steps`
+  command step running `forge test`).
+- For stuck funds, show a legitimate user's withdraw reverting after the attack.
 
-## 5. Severity and report
+## 6. Severity and report
 
-- Map to the program's impact table, not CVSS. Quantify: funds at risk = TVL in affected contracts at the fork block.
-- Report layout (Immunefi style; Baz exports `immunefi.md`): Summary, Vulnerability details (code lines with links at the commit), Impact (category from their table + amount), Proof of Concept (the full test + command + output), Recommended fix.
+- Map to the program's impact table, not CVSS. Quantify: funds at risk = TVL in
+  the affected contracts at the fork block.
+- Report (Immunefi style; Baz exports `immunefi.md`): summary, vulnerability
+  details (code lines at the deployed commit or the Sourcify file), impact
+  (category from their table and the amount), proof of concept (the full test,
+  the command and its output), recommended fix.
 
 ## Anti-patterns
 
-- Findings without a PoC — most web3 programs close them.
-- Admin/owner-only "attacks", compromised-key scenarios, or governance doing its job — out of scope almost everywhere.
-- Testing on mainnet (sending transactions) instead of a fork. **Never broadcast.**
-- Ignoring `paused`/caps/whitelists present on the live deployment (your fork has them — if the exploit needs them off, it isn't live).
-- Reporting issues in out-of-scope contracts, test files, or already-known issues listed in audits.
+- Findings without a PoC: most web3 programs close them.
+- Admin-only "attacks", compromised-key scenarios, governance doing its job.
+- Sending transactions to a live chain instead of a fork. **Never broadcast.**
+- Ignoring `paused`, caps and allowlists on the live deployment: the fork has
+  them; if the exploit needs them off, it is not live.
+- Reporting static-analysis output, out-of-scope contracts, test files, or issues
+  already in the published audits.

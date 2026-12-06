@@ -56,17 +56,19 @@ upstream, not the host: retry direct with `curl --noproxy '*'`.
 
 | Task | Tools |
 |---|---|
-| Android static | `apkeep` (download an app by package id), `apktool`, `jadx`, `apkleaks` |
-| Dynamic (needs operator device/emulator) | `adb`, `frida`, `frida-ps`, `objection` |
+| Android (static only) | `apkeep` (download by package id), `apksigner` (verify the signer), `apktool`, `jadx`, `apkleaks` |
 | Reversing | `radare2`/`r2`, `rabin2`, `strings`, `gdb`, `strace`, `ltrace`, `upx` — Ghidra on demand: `sudo apt-get install -y ghidra` |
 | Firmware | `binwalk`, `unsquashfs`, `qemu-<arch>` (e.g. `qemu-arm`, `qemu-mips`) |
 | Fuzzing | `afl-fuzz` (afl++), `clang -fsanitize=fuzzer,address` |
 
 ## Web3
 
-`forge`, `cast`, `anvil`, `chisel` (Foundry), `slither`, `solc-select`. On demand:
-Solana CLI / Anchor (`web3/solana_programs`), `halmos`, `echidna`. Forking needs an
-RPC URL (`ETH_RPC_URL`) from the operator.
+`forge`, `cast`, `anvil`, `chisel` (Foundry: build, fuzz and invariant tests,
+mainnet-fork PoCs), `slither` (static analysis), `echidna` and
+`medusa` (property fuzzing), `halmos` (symbolic tests), `heimdall` (decompile an
+unverified contract from its bytecode), `solc-select`. Forking works on public
+RPCs (`https://ethereum-rpc.publicnode.com` and the same per chain);
+`ETH_RPC_URL` from the operator is faster. Solana: `web3/solana_programs`.
 
 ## Infrastructure and post-exploitation
 

@@ -17,10 +17,11 @@ have opengrep semgrep ast-grep sg tree-sitter bandit govulncheck
 echo "== auth / exploitation"
 have jwt_tool jwtxpl john hydra ysoserial phpggc php java grpcurl
 echo "== mobile / reversing / firmware / native"
-have apktool jadx adb frida frida-ps objection apkleaks r2 rabin2 gdb strace ltrace binwalk upx \
+have apkeep apktool jadx apksigner apkleaks r2 rabin2 gdb strace ltrace binwalk upx \
      unsquashfs qemu-arm afl-fuzz clang
 echo "== web3"
-have forge cast anvil chisel slither solc-select
+have forge cast anvil chisel slither solc-select crytic-compile echidna medusa halmos z3 heimdall \
+     cargo rustc solana
 echo "== infrastructure / post-exploitation"
 have redis-cli mysql psql ldapsearch smbclient nxc impacket-secretsdump snmpwalk showmount rsync \
      mosquitto_sub swaks socat tcpdump proxychains4 7z

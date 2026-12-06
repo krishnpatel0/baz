@@ -1,9 +1,15 @@
+# Every stage starts from this exact Kali image. `:latest` alone changes
+# whenever Kali publishes, which throws away the whole build cache (an
+# hours-long rebuild). Move to a newer Kali on purpose: update the digest
+# (`docker buildx imagetools inspect kalilinux/kali-rolling:latest`).
+ARG BASE_IMAGE=kalilinux/kali-rolling:latest@sha256:84f3e2652478d27ec240743a5935be6948c409e099207f407517f7891ab56321
+
 # ---------------------------------------------------------------------------
 # Builder stage: compile the Go tools here so the Go toolchain (~225MB) and the
 # module/build caches never reach the runtime image. The resulting binaries are
 # statically linked and copied into the final stage.
 # ---------------------------------------------------------------------------
-FROM kalilinux/kali-rolling:latest AS gobuilder
+FROM ${BASE_IMAGE} AS gobuilder
 
 RUN apt-get update && \
     apt-get install -y kali-archive-keyring && \
@@ -57,7 +63,7 @@ RUN GOBIN=/out/gitleaks go install -v -ldflags "-X github.com/zricethezav/gitlea
 # habit), never the whole package. Missing files fail the build loudly: the
 # previous curated copy used `|| true` and silently shipped empty folders.
 # ---------------------------------------------------------------------------
-FROM kalilinux/kali-rolling:latest AS wordlists
+FROM ${BASE_IMAGE} AS wordlists
 RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
     apt-get install -y --no-install-recommends seclists
 RUN set -eu; \
@@ -107,7 +113,7 @@ RUN set -eu; \
 # each list lands under a stable name in /out/assetnote. Kept in its own stages
 # and copied in at the end of the image so changes here rebuild only that layer.
 # ---------------------------------------------------------------------------
-FROM kalilinux/kali-rolling:latest AS surfacebuilder
+FROM ${BASE_IMAGE} AS surfacebuilder
 RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
     apt-get install -y --no-install-recommends golang-go git ca-certificates gcc libc6-dev
 ENV GOBIN=/out/bin
@@ -127,7 +133,7 @@ RUN mkdir -p /out/bin && for pkg in \
     [ -x /out/bin/kiterunner ] && ln -s kiterunner /out/bin/kr || true; \
     rm -rf /root/go /root/.cache
 
-FROM kalilinux/kali-rolling:latest AS assetnote
+FROM ${BASE_IMAGE} AS assetnote
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 RUN set -u; O=/out/assetnote; mkdir -p "$O/tech" "$O/kite"; cd "$O"; \
@@ -167,7 +173,7 @@ RUN mkdir -p /out/exploitdb && curl -fsSL --retry 3 -o /out/exploitdb/files_expl
 # captures no traffic, so it must never ship silently.
 # A separate stage, so the 43 MB archive never lands in a runtime layer.
 # ---------------------------------------------------------------------------
-FROM kalilinux/kali-rolling:latest AS caido
+FROM ${BASE_IMAGE} AS caido
 RUN apt-get update && apt-get install -y kali-archive-keyring && apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl openssl && \
     rm -rf /var/lib/apt/lists/*
@@ -201,7 +207,7 @@ RUN set -eu; . /tmp/caido.version; \
 # ---------------------------------------------------------------------------
 # Runtime stage
 # ---------------------------------------------------------------------------
-FROM kalilinux/kali-rolling:latest
+FROM ${BASE_IMAGE}
 
 LABEL description="AI Agent Penetration Testing Environment with Comprehensive Automated Tools"
 
@@ -698,7 +704,7 @@ USER root
 RUN set -eux; \
     apt-get update; \
     for pkg in \
-        apktool jadx adb \
+        apktool jadx adb apksigner z3 \
         radare2 binwalk upx-ucl squashfs-tools qemu-user-static \
         afl++ clang lld \
         redis-tools smbclient snmp nfs-common rsync mosquitto-clients swaks \
@@ -725,11 +731,26 @@ RUN (curl -fsSL --retry 3 -o /usr/local/bin/apkeep \
         https://github.com/EFForg/apkeep/releases/download/1.1.0/apkeep-x86_64-unknown-linux-gnu \
         && chmod a+x /usr/local/bin/apkeep) \
     || { rm -f /usr/local/bin/apkeep; echo "WARNING: apkeep not installed"; }
+# web3 (skill smart_contract_audit): heimdall decompiles unverified contracts
+# from their bytecode; echidna and medusa are property fuzzers. Pinned
+# releases, each non-fatal. (aderyn ships no Linux binary; not installed.)
+RUN set -u; \
+    get() { curl -fsSL --retry 3 "$1"; }; \
+    (get https://github.com/Jon-Becker/heimdall-rs/releases/download/0.9.3/heimdall-linux-amd64 \
+        > /usr/local/bin/heimdall && chmod a+x /usr/local/bin/heimdall) \
+        || { rm -f /usr/local/bin/heimdall; echo "WARNING: heimdall not installed"; }; \
+    (get https://github.com/crytic/echidna/releases/download/v2.4.0/echidna-2.4.0-x86_64-linux.tar.gz \
+        | tar -xz -C /usr/local/bin echidna && chmod a+x /usr/local/bin/echidna) \
+        || echo "WARNING: echidna not installed"; \
+    (get https://github.com/crytic/medusa/releases/download/v1.5.1/medusa-linux-x64.tar.gz \
+        | tar -xz -C /usr/local/bin medusa && chmod a+x /usr/local/bin/medusa) \
+        || echo "WARNING: medusa not installed"
 
 USER pentester
-# mobile (frida/objection/apkleaks), web3 static analysis (slither, solc-select)
-# jwtxploiter used to be pipx-installed as root (/root/.local), off the agent's PATH.
-RUN for tool in frida-tools objection apkleaks slither-analyzer solc-select jwtxploiter; do \
+# mobile (apkleaks), web3 (slither, solc-select, crytic-compile for echidna and
+# medusa, halmos symbolic tests). jwtxploiter used to be pipx-installed as root
+# (/root/.local), off the agent's PATH.
+RUN for tool in apkleaks slither-analyzer solc-select crytic-compile halmos jwtxploiter; do \
         pipx install "$tool" || echo "WARNING: $tool not installed"; \
     done; \
     rm -rf /home/pentester/.cache
@@ -740,6 +761,19 @@ RUN (curl -fsSL https://foundry.paradigm.xyz | bash && /home/pentester/.foundry/
 ENV PATH="/home/pentester/.foundry/bin:$PATH"
 RUN echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/.foundry/bin:$PATH"' >> /home/pentester/.profile
+# Solana (skill web3/solana_programs): a minimal Rust toolchain for LiteSVM PoC
+# tests, and the Solana CLI to dump deployed programs and live accounts.
+RUN (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path) \
+        || echo "WARNING: rust not installed"; \
+    (sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)") \
+        || echo "WARNING: solana cli not installed"; \
+    rm -rf /home/pentester/.cargo/registry /home/pentester/.rustup/downloads \
+        /home/pentester/.rustup/tmp /home/pentester/.cache
+ENV PATH="/home/pentester/.cargo/bin:/home/pentester/.local/share/solana/install/active_release/bin:$PATH"
+RUN for f in /home/pentester/.bashrc /home/pentester/.profile; do \
+        echo 'export PATH="/home/pentester/.cargo/bin:/home/pentester/.local/share/solana/install/active_release/bin:$PATH"' >> "$f"; \
+    done
 # Hidden-surface discovery (skill reconnaissance/hidden_surface): link and word
 # mining from JavaScript and archives, target wordlist generation, and
 # Assetnote's real-world route, directory, parameter and per-technology lists.
