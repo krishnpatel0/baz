@@ -75,11 +75,14 @@ Not on Sourcify but verified on Blockscout: its `source_code` and
 `additional_sources` give the same files. With `ETHERSCAN_API_KEY` set,
 `cast etherscan-source $A -d src --chain <chain>` also works.
 
-**Unverified contract:** decompile the bytecode and read it as best you can;
-findings then need a fork PoC more than ever, since the source is a guess.
+**Unverified contract (no source on Blockscout, Sourcify or the chain's own
+explorer): decompile it, always.** An implementation behind a proxy counts:
+the proxy's source is not the code that runs. Use any RPC of that chain that
+answered (`https://<chain>-rpc.publicnode.com`, the chain's official one).
+Findings then need a fork PoC more than ever, since the source is a guess.
 
 ```bash
-heimdall decompile $A --rpc-url https://ethereum-rpc.publicnode.com --include-sol -o heimdall/
+heimdall decompile $A --rpc-url <rpc of that chain> --include-sol -o heimdall/
 cast code $A --rpc-url <rpc> | cast selectors          # function selectors; match them with cast 4byte
 ```
 
@@ -243,9 +246,30 @@ PoC rules:
   (category from their table and the amount), proof of concept (the full test,
   the command and its output), recommended fix.
 
+## Done means
+
+Per address, before `record_coverage` and finishing:
+
+1. The code that runs was read: the verified source of the implementation, or
+   its Heimdall decompile when unverified.
+2. `slither` ran on it (source), or the decompile was reviewed by hand.
+3. The value flows and invariants from step 2 are written in a note.
+4. The tools tried to break them: on quick scans at least one targeted check
+   (a Foundry fuzz or invariant test, or a halmos `check_` on the core math,
+   such as shares, fees and rounding); on standard and deep scans the step-4
+   fuzzing in full.
+5. Every attack idea you name was either proven on a fork or ruled out with
+   the evidence (the guard in the code and the live state that keeps it shut).
+
+A coverage row is honest: `ruled_out` only for code you read and attacks you
+actually tried, one row per risk area you tested, not a list of areas you
+skimmed. Code you never read (no source, no decompile) is `needs_follow_up`
+with the reason, never `ruled_out`, and the report says it was not reviewed.
+
 ## Anti-patterns
 
 - Findings without a PoC: most web3 programs close them.
+- "Audited" for a contract whose running code you never read.
 - Admin-only "attacks", compromised-key scenarios, governance doing its job.
 - Sending transactions to a live chain instead of a fork. **Never broadcast.**
 - Ignoring `paused`, caps and allowlists on the live deployment: the fork has

@@ -282,3 +282,27 @@ def test_concurrent_records_all_survive_persistence(coverage_store: Path) -> Non
     assert len(persisted) == 8
     hydrate_coverage_from_disk(coverage_store)
     assert len(get_coverage_entries()) == 8
+
+
+def test_reported_needs_a_filed_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from baz.report import state as report_state  # noqa: PLC0415
+    from baz.tools.coverage import tools as coverage_tools  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        report_state, "_global_report_state", SimpleNamespace(vulnerability_reports=[])
+    )
+    _, errors = coverage_tools._validate(
+        surface="com.example.app", risk_area="secrets", outcome="reported", evidence=""
+    )
+    assert any("none has been filed" in e for e in errors)
+    monkeypatch.setattr(
+        report_state,
+        "_global_report_state",
+        SimpleNamespace(vulnerability_reports=[{"id": "vuln-0001"}]),
+    )
+    _, errors = coverage_tools._validate(
+        surface="com.example.app", risk_area="secrets", outcome="reported", evidence=""
+    )
+    assert errors == []

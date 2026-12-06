@@ -165,7 +165,24 @@ def _validate(
             f"evidence is required for outcome '{normalized}' - name the specific control, "
             "the reason it does not apply, or what is still missing"
         )
+    elif normalized == "reported" and not _any_report_filed():
+        errors.append(
+            "'reported' means a vulnerability report was filed for this surface, and none "
+            "has been filed in this scan. File it first with create_vulnerability_report, "
+            "or record what the review found: no_issue_found, ruled_out or needs_follow_up "
+            "(your notes and leads carry the details)"
+        )
     return normalized, errors
+
+
+def _any_report_filed() -> bool:
+    """Whether the scan has filed any vulnerability report (True when unknown)."""
+    from baz.report.state import get_global_report_state  # noqa: PLC0415 - avoid a cycle
+
+    state = get_global_report_state()
+    if state is None:
+        return True
+    return bool(getattr(state, "vulnerability_reports", None))
 
 
 def _duplicate_of_locked(surface: str, risk_area: str) -> tuple[str, dict[str, Any]] | None:

@@ -771,7 +771,8 @@ def save_program(program: Program, root: Path | None = None) -> Path:
 
 _KIND_HINTS = {
     "android": "an agent with skills `asset_acquisition`, `android_apps`: fetch the APK "
-    "(apkeep from APKPure, signature checked against the company's assetlinks.json), "
+    "(Google Play first with the configured GOOGLE_PLAY_* account, then APKPure with the "
+    "signature checked against the company's assetlinks.json), "
     "then static analysis only (no device or emulator) and the backend APIs it calls",
     "ios": "NOT tested by Baz (an iOS app needs an Apple ID and a jailbroken device): spawn "
     "no agent for it; its backend APIs are covered by the web targets",

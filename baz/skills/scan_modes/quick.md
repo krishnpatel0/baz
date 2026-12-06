@@ -61,6 +61,7 @@ When a strong primitive is found (auth weakness, injection point, internal acces
 - Use terminal for targeted scans with fast presets (e.g., nuclei with critical/high templates only)
 - Use proxy to inspect traffic on key endpoints
 - Skip extensive fuzzing—use targeted payloads only
+- Smart contracts: still read the running code (source, or a Heimdall decompile when unverified), run slither, and give the core value flow one targeted fuzz, invariant or halmos check; only the long fuzzing campaigns wait for standard and deep scans
 - Create subagents only for parallel high-priority tasks
 
 ## Mindset
