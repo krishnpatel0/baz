@@ -196,7 +196,7 @@ uv run baz completions zsh         # shell completion (zsh, bash, fish)
    memory, a chain review, a threat-model review, then fresh-container
    re-verification.
 
-About six agents run at once, at roughly 5 requests per second per host. Agents back off on 429s
+Agents run at roughly 5 requests per second per host. Agents back off on 429s
 and never repeat a sweep.
 
 ### Agent toolkit

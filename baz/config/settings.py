@@ -182,10 +182,6 @@ class RuntimeSettings(BaseSettings):
     proxy: bool = Field(default=True, alias="BAZ_PROXY")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="BAZ_MAX_CONTEXT_IMAGES")
-    # Agents working at once below the root (0 = no limit). A spawn past it is
-    # refused with "wait for one to finish": a wide first turn (a recon agent
-    # per host, 12 at once) costs more and gets IPs banned without finding more.
-    max_active_agents: int = Field(default=6, ge=0, alias="BAZ_MAX_ACTIVE_AGENTS")
 
 
 class TelemetrySettings(BaseSettings):

@@ -13,7 +13,9 @@ extra role (seller, admin of an org you create, …) on each main app, saved wit
 ## 0. Before signing up
 
 1. `test_accounts(action="list", site=<host>)`: reuse saved accounts that still
-   log in. Only create what is missing.
+   log in. Logins given in your task or by the user and not saved yet: save
+   them first (`status="active"`, `notes="given by the user"`). Only create
+   what is missing.
 2. Read `/workspace/program/policy.md` for the account rules. Many programs
    give a route that skips the public signup: a provided test account, a
    sandbox or staging signup, a researcher form, or "register with
@@ -115,6 +117,7 @@ blocked; hand it off and move on to the next app.
 ## 4. Done means
 
 Every main app has an active attacker and victim (plus role accounts), each
-logged in at least once, saved, and listed in a note
+logged in at least once and saved in `test_accounts` (that store, with the
+passwords, is what the other agents log in from), and listed in a note
 `accounts ready: <host>` (roles and emails, no passwords). Report that to the
 parent and finish.
