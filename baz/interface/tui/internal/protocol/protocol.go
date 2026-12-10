@@ -79,10 +79,24 @@ type Snapshot struct {
 	Usage               map[string]any   `json:"usage"`
 	Subscription        bool             `json:"subscription"`
 	Connections         []Connection     `json:"connections"`
+	Takeover            *Takeover        `json:"takeover"`
 	ViewerStatus        string           `json:"viewer_status"`
 	ViewerURL           *string          `json:"viewer_url"`
 	Error               *string          `json:"error"`
 	ProjectionTruncated bool             `json:"projection_truncated"`
+}
+
+// Takeover is the oldest open request from an agent that needs the operator in
+// its browser tab (a CAPTCHA, a bot challenge, an SMS code).
+type Takeover struct {
+	ID         string `json:"id"`
+	Agent      string `json:"agent"`
+	Reason     string `json:"reason"`
+	Task       string `json:"task"`
+	URL        string `json:"url"`
+	Status     string `json:"status"`
+	Queued     int    `json:"queued"`
+	ControlURL string `json:"control_url"`
 }
 
 type StateUpdate struct {

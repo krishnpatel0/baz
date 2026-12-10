@@ -24,6 +24,14 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "ctrl+o":
 		return m, send(m.client, "viewer.open", map[string]any{})
+	case "ctrl+b":
+		if m.snapshot.Takeover != nil {
+			return m, m.takeoverOpen()
+		}
+	case "ctrl+g":
+		if m.snapshot.Takeover != nil {
+			return m, m.takeoverDone()
+		}
 	case "tab":
 		m.cycleFocus(1)
 		return m, nil
@@ -219,6 +227,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return m, nil
+	}
+	if cmd, hit := m.takeoverClick(x, y); hit {
+		return m, cmd
 	}
 	statusH := 0
 	if m.statusVisible() {

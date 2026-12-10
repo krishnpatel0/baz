@@ -93,8 +93,25 @@ KYC checks** are for the user. Never solve, script around, spoof fingerprints
 past, or hunt API side doors around them. That breaks program rules and gets
 the IP banned.
 
-Do not stop at the first one. Finish every other app and role you can first,
-then hand off all the blocked ones together, so the user is asked once:
+**Interactive runs: hand the tab over, right where you are.** Fill in every
+field the form has first (identity from `new_identity`, password, terms box),
+so only the human part is left. Then, with the blocking page open in your tab,
+call `request_human_takeover(reason="hCaptcha on https://app.example.com/signup",
+task="solve the captcha and press Create account")`. The operator clicks a
+button in the Baz UI, gets a live, clickable view of that exact tab with your
+cookies and session, does the human part and hands it back, optionally with a
+note (an SMS code they received, "account created"). You resume in the same tab:
+`browser_snapshot` first, then carry on (`read_mail` for the confirmation, log
+in, `test_accounts(save, status="active")`). Only your agent waits; others keep
+testing. Use it for each human-only step as it comes up, including SMS or phone
+codes (task: "enter the code sent to your phone") and "sign in with Google"
+flows the operator wants to do with their own account.
+
+If it returns `timed_out`, or the run has no operator (headless: the tool
+says so), fall back to the hand-off below and move on.
+
+Headless runs, or after a timeout: finish every other app and role you can
+first, then hand off all the blocked ones together, so the user is asked once:
 
 1. Prepare everything so it takes the user one minute: site URL, the exact
    email and password from `new_identity`, the username, and which role it is

@@ -131,6 +131,7 @@ type Model struct {
 	toastID                int
 	draggingScrollbar      scrollbarTarget
 	stateRevision          int
+	lastTakeoverID         string
 	collectionRevisions    map[string]int
 	collectionAssemblies   map[string]*collectionAssembly
 	resyncRequested        map[string]bool

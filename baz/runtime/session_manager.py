@@ -42,7 +42,7 @@ _CONTAINER_CAIDO_PORT = 48080
 # In-container browser MCP ports: DevTools gateway and Playwright (see
 # baz/browser/stack.py). Published at container creation; Docker cannot add a
 # published port later.
-_BROWSER_PORTS = (48081, 48082)
+_BROWSER_PORTS = (48081, 48082, 48083)  # devtools MCP, Playwright MCP, CDP relay
 
 
 _SESSION_CACHE: dict[str, dict[str, Any]] = {}

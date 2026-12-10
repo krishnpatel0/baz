@@ -50,7 +50,11 @@ CONTAINER_PORT = 48081
 """DevTools MCP gateway (Caido owns 48080)."""
 PLAYWRIGHT_PORT = 48082
 """Playwright MCP's own HTTP server."""
-EXPOSED_PORTS = (CONTAINER_PORT, PLAYWRIGHT_PORT)
+CDP_RELAY_PORT = 48083
+"""socat relay to Chromium's CDP port, so the host can stream a tab to the
+operator and forward their clicks and keys (human takeover). Published on the
+host's loopback only, like the other ports."""
+EXPOSED_PORTS = (CONTAINER_PORT, PLAYWRIGHT_PORT, CDP_RELAY_PORT)
 
 CHROME_BINARY = "/usr/bin/chromium"
 NPM_BIN = "/home/pentester/.npm-global/bin"
@@ -103,6 +107,9 @@ class BrowserStack:
 
     playwright_url: str
     devtools_url: str
+    cdp_url: str = ""
+    """Host-side ``http://127.0.0.1:<port>`` of the CDP relay, or "" when the
+    container predates the relay (takeover is then unavailable)."""
 
     @property
     def url(self) -> str:  # kept for callers that logged the single URL
@@ -167,7 +174,11 @@ def start_script() -> str:
         "< /dev/null & disown; fi; "
         f"for i in $(seq 1 80); do curl -fsS -m 2 http://127.0.0.1:{CDP_PORT}/json/version "
         ">/dev/null 2>&1 && break; sleep 0.25; done; "
-        f"fuser -k {CONTAINER_PORT}/tcp {PLAYWRIGHT_PORT}/tcp >/dev/null 2>&1; sleep 0.3; "
+        f"fuser -k {CONTAINER_PORT}/tcp {PLAYWRIGHT_PORT}/tcp {CDP_RELAY_PORT}/tcp "
+        ">/dev/null 2>&1; sleep 0.3; "
+        f"setsid nohup socat TCP-LISTEN:{CDP_RELAY_PORT},fork,reuseaddr,bind=0.0.0.0 "
+        f"TCP:127.0.0.1:{CDP_PORT} > /workspace/.browser-cdp-relay.log 2>&1 < /dev/null & "
+        "disown; "
         f"setsid nohup bash -lc '{devtools_command()}' > /workspace/.browser-devtools.log 2>&1 "
         "< /dev/null & disown; "
         f"setsid nohup bash -lc '{playwright_command()}' > /workspace/.browser-playwright.log "
@@ -228,7 +239,13 @@ async def connect(session: Any) -> BrowserStack | None:
     except Exception:
         logger.exception("browser stack could not start")
         return None
-    stack = BrowserStack(playwright_url=urls[0], devtools_url=urls[1])
+    cdp_url = ""
+    try:
+        relay = await session.resolve_exposed_port(CDP_RELAY_PORT)
+        cdp_url = f"http://{relay.host}:{relay.port}"
+    except Exception:  # noqa: BLE001 - a container from before the relay: no takeover
+        logger.info("CDP relay port not published; human takeover unavailable")
+    stack = BrowserStack(playwright_url=urls[0], devtools_url=urls[1], cdp_url=cdp_url)
     logger.info("browser online: playwright=%s devtools=%s", *urls)
     return stack
 

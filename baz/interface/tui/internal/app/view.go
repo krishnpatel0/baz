@@ -292,6 +292,10 @@ func (m Model) viewInner() string {
 		// Only the vulnerability detail dims its backdrop (#000000 80%); Help,
 		// Quit and Stop are transparent.
 		main = m.overlay(main, m.modalView(), m.modal == modalVulnerability)
+	} else if panel := m.takeoverPanel(); panel != "" {
+		// An agent waits on the operator in its browser tab: dock the prompt
+		// above the composer, like the mount prompt.
+		main = m.cornerOverlay(main, panel)
 	}
 	return m.toastOverlay(main)
 }

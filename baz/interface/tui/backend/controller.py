@@ -111,6 +111,7 @@ class TuiController:
         self.viewer_status = "idle"
         self.viewer_url: str | None = None
         self._viewer_httpd: Any = None
+        self._takeover_urls: dict[str, str] = {}
         self._on_start = on_start
         self._on_verify = on_verify
         self._on_quit = on_quit
@@ -118,6 +119,11 @@ class TuiController:
 
     def set_change_callback(self, callback: ChangeCallback) -> None:
         self._on_change = callback
+        from baz.browser import takeover
+
+        # A new or finished takeover request must reach the screen at once,
+        # whichever thread changed it (the server's notify is thread-safe).
+        takeover.add_listener(self.notify_changed)
 
     def notify_changed(self) -> None:
         if self._on_change is not None:
@@ -221,6 +227,7 @@ class TuiController:
                 }
                 for entry in self.mcp_connections[:32]
             ],
+            "takeover": self._takeover_state(),
             "viewer_status": self.viewer_status,
             "viewer_url": terminal_projection(self.viewer_url, max_string=1024),
             "error": terminal_projection(self.error, max_string=2 * 1024),
@@ -291,6 +298,8 @@ class TuiController:
             "agent.send_message": self._send_message,
             "agent.stop": self._stop_agent,
             "viewer.open": self._open_viewer,
+            "takeover.open": self._open_takeover,
+            "takeover.done": self._finish_takeover,
             "app.quit": self._quit,
         }
         handler = handlers.get(command)
@@ -435,6 +444,52 @@ class TuiController:
         if not accepted:
             raise RuntimeError(f"Agent '{agent_id}' is no longer active")
         return {"stopped": True}
+
+    def _takeover_state(self) -> dict[str, Any] | None:
+        from baz.browser import takeover
+
+        waiting = takeover.pending()
+        if not waiting:
+            return None
+        first = waiting[0].public()
+        return {
+            "id": first["id"],
+            "agent": terminal_projection(first["agent"], max_string=80),
+            "reason": terminal_projection(first["reason"], max_string=300),
+            "task": terminal_projection(first["task"], max_string=500),
+            "url": terminal_projection(first["url"], max_string=300),
+            "status": first["status"],
+            "queued": len(waiting) - 1,
+            "control_url": self._takeover_urls.get(first["id"], ""),
+        }
+
+    async def _open_takeover(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from baz.browser import takeover
+
+        request_id = str(payload.get("id") or "")
+        request = takeover.get(request_id) if request_id else takeover.current()
+        if request is None:
+            return {"status": "none", "error": "No agent is waiting for you"}
+        try:
+            url = await asyncio.to_thread(takeover.open_control, request.id)
+        except Exception as exc:  # noqa: BLE001 - surface to the status line, keep the TUI up
+            return {"status": "failed", "error": f"Could not open the browser view: {exc}"[:300]}
+        self._takeover_urls[request.id] = url
+        with contextlib.suppress(Exception):
+            webbrowser.open(url)
+        return {"status": "open", "id": request.id, "url": url}
+
+    async def _finish_takeover(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from baz.browser import takeover
+
+        request_id = str(payload.get("id") or "")
+        request = takeover.get(request_id) if request_id else takeover.current()
+        if request is None:
+            return {"status": "none", "error": "No agent is waiting for you"}
+        note = str(payload.get("note") or "")
+        done = await asyncio.to_thread(takeover.hand_back, request.id, note)
+        self._takeover_urls.pop(request.id, None)
+        return {"status": "handed_back" if done else "closed", "id": request.id}
 
     async def _open_viewer(self, _payload: dict[str, Any]) -> dict[str, Any]:
         if self.viewer_url:

@@ -64,6 +64,7 @@ from baz.tools.proxy.tools import (
     view_request,
     view_sitemap_entry,
 )
+from baz.tools.recon import cve_queue, tech_detect
 from baz.tools.reporting import guide as report_guide
 from baz.tools.reporting.tool import (
     capture_evidence,
@@ -77,6 +78,7 @@ from baz.tools.reporting.tool import (
 from baz.tools.surface import (
     set_program_scope,
 )
+from baz.tools.takeover.tool import request_human_takeover
 from baz.tools.thinking.tool import think
 from baz.tools.wait_for_user.tool import wait_for_user
 from baz.tools.web_search.tool import web_get_contents, web_search
@@ -709,8 +711,8 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
 
 
 # The agent toolbox is for acting on the target and producing the deliverable.
-# Bookkeeping tools (todos, threat model, surface inventory, coverage matrix,
-# CVE queue) were removed: agents spent a fifth of their steps feeding them and
+# Bookkeeping tools (todos, threat model, surface inventory, coverage matrix)
+# were removed: agents spent a fifth of their steps feeding them and
 # began optimising for closing cells instead of finding bugs. Leads, facts and
 # plans live in notes; coverage for the report is derived from proxy traffic.
 _BASE_TOOLS: tuple[Tool, ...] = (
@@ -738,9 +740,11 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     repeat_request,
     list_sitemap,
     view_sitemap_entry,
+    cve_queue,
     search_disclosed_reports,
     get_disclosed_report,
     search_payload_reference,
+    tech_detect,
     set_program_scope,
     test_accounts,
     read_mail,
@@ -899,6 +903,9 @@ def build_baz_agent(
     if interactive:
         # Yielding to the user is only meaningful when one is attached.
         agent_tools.append(wait_for_user)
+        # Any agent with a browser can hit a CAPTCHA or bot wall; the operator
+        # passes it in a live view of that agent's tab.
+        agent_tools.append(request_human_takeover)
     base_tools = [report_tool if t is create_vulnerability_report else t for t in _BASE_TOOLS]
     if not coverage_tools:
         base_tools = [t for t in base_tools if t not in _COVERAGE_TOOLS]

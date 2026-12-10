@@ -211,7 +211,7 @@ def dropped_groups(
 
 
 def _is_browser(name: str) -> bool:
-    return name.startswith("browser_") or name == "devtools"
+    return name.startswith("browser_") or name in ("devtools", "request_human_takeover")
 
 
 def select(tools: Sequence[Any], dropped: dict[str, frozenset[str]]) -> list[Any]:

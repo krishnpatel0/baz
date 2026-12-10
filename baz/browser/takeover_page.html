@@ -1,0 +1,118 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Baz — take over the browser</title>
+<style>
+ body{margin:0;background:#0b0b0b;color:#ddd;font:14px system-ui,sans-serif}
+ header{padding:10px 14px;background:#141414;border-bottom:1px solid #2a2a2a}
+ .why{color:#f5c542;font-weight:600}
+ .task{color:#9ad;margin-top:4px}
+ .bar{display:flex;gap:6px;align-items:center;padding:8px 14px;background:#111;flex-wrap:wrap}
+ .bar input{flex:1;min-width:240px;background:#1b1b1b;color:#eee;border:1px solid #333;border-radius:6px;padding:6px 8px}
+ button,select{background:#1f1f1f;color:#eee;border:1px solid #3a3a3a;border-radius:6px;padding:6px 10px;cursor:pointer}
+ button.done{background:#1d6b35;border-color:#2c9a50;font-weight:600}
+ #wrap{display:flex;justify-content:center;padding:10px;position:relative}
+ #kbd{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
+ #screen{max-width:100%;border:1px solid #333;cursor:default;outline:none;user-select:none}
+ #screen:focus{border-color:#2c9a50}
+ #status{color:#888;margin-left:auto}
+ #finished{display:none;padding:40px;text-align:center;font-size:18px;color:#7c7}
+</style></head><body>
+<header><div><b id="agent"></b> needs you. <span class="why" id="reason"></span></div>
+<div class="task" id="task"></div></header>
+<div class="bar">
+ <button id="back" title="Back">&#8592;</button><button id="fwd" title="Forward">&#8594;</button>
+ <button id="reload" title="Reload">&#8635;</button>
+ <input id="url" placeholder="URL"><button id="go">Go</button>
+ <select id="tabs" title="Tabs"></select>
+ <input id="note" placeholder="Note for the agent (optional), e.g. account created, code was 123456">
+ <button class="done" id="done">Done &#8212; hand back to agent</button>
+ <span id="status"></span>
+</div>
+<div id="wrap"><img id="screen" draggable="false" alt="live tab">
+<textarea id="kbd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="keyboard to the tab"></textarea></div>
+<div id="finished">Handed back to the agent. You can close this tab.</div>
+<script>
+const INFO = __INFO__, TOKEN = "__TOKEN__", ID = INFO.id;
+const $ = (id) => document.getElementById(id);
+$("agent").textContent = INFO.agent || "An agent";
+$("reason").textContent = INFO.reason || "";
+$("task").textContent = INFO.task ? "What to do: " + INFO.task : "";
+let seq = 0, alive = true, queue = [], flushing = false, lastMove = 0, pressed = false;
+const img = $("screen");
+function post(path, body) {
+  return fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Takeover-Token": TOKEN},
+    body: JSON.stringify(Object.assign({id: ID}, body || {}))}).then(r => r.json().catch(() => ({})));
+}
+function finish() { alive = false; $("wrap").style.display = "none"; $("finished").style.display = "block"; }
+async function poll() {
+  while (alive) {
+    try {
+      const r = await fetch("/frame?id=" + ID + "&since=" + seq, {headers: {"X-Takeover-Token": TOKEN}});
+      const state = r.headers.get("X-State");
+      if (state && state !== "open" && state !== "waiting") { finish(); break; }
+      if (r.status === 200) {
+        seq = +r.headers.get("X-Seq");
+        const url = URL.createObjectURL(await r.blob());
+        const old = img.src; img.src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      }
+      $("status").textContent = "live";
+    } catch (e) { $("status").textContent = "reconnecting…"; await new Promise(s => setTimeout(s, 800)); }
+    await new Promise(s => setTimeout(s, 90));
+  }
+}
+async function flush() {
+  if (flushing || !queue.length) return;
+  flushing = true; const events = queue; queue = [];
+  try { await post("/input", {events}); } finally { flushing = false; if (queue.length) flush(); }
+}
+function send(ev) { queue.push(ev); flush(); }
+function pos(e) { const r = img.getBoundingClientRect();
+  return {fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: img.naturalWidth, h: img.naturalHeight}; }
+function mods(e) { return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0); }
+// Keystrokes go through a hidden textarea: real keys arrive as keydown (sent as
+// key events, so the page's own key handlers fire); text that arrives without a
+// keydown (IME, on-screen keyboards, autofill, paste) comes in as input.
+const kbd = $("kbd");
+img.addEventListener("mousedown", e => { e.preventDefault(); kbd.focus(); pressed = true;
+  send(Object.assign({type: "down", button: e.button, clicks: e.detail || 1, modifiers: mods(e)}, pos(e))); });
+img.addEventListener("mouseup", e => { e.preventDefault(); pressed = false;
+  send(Object.assign({type: "up", button: e.button, clicks: e.detail || 1, modifiers: mods(e)}, pos(e))); });
+img.addEventListener("mousemove", e => { const now = Date.now(); if (now - lastMove < 30) return; lastMove = now;
+  send(Object.assign({type: "move", pressed, modifiers: mods(e)}, pos(e))); });
+img.addEventListener("contextmenu", e => e.preventDefault());
+img.addEventListener("wheel", e => { e.preventDefault();
+  send(Object.assign({type: "wheel", dx: e.deltaX, dy: e.deltaY, modifiers: mods(e)}, pos(e))); }, {passive: false});
+kbd.addEventListener("keydown", e => {
+  if (e.isComposing || e.key === "Process" || e.key === "Unidentified") return; // IME: input event
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste event handles it
+  if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+  e.preventDefault(); send({type: "key", key: e.key, modifiers: mods(e)}); });
+kbd.addEventListener("input", () => { const text = kbd.value; kbd.value = "";
+  if (text) send({type: "text", text}); });
+kbd.addEventListener("paste", e => { e.preventDefault();
+  const text = (e.clipboardData || window.clipboardData).getData("text"); if (text) send({type: "text", text}); });
+kbd.addEventListener("focus", () => img.style.borderColor = "#2c9a50");
+kbd.addEventListener("blur", () => img.style.borderColor = "");
+$("go").onclick = () => post("/navigate", {url: $("url").value});
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") post("/navigate", {url: $("url").value}); });
+$("back").onclick = () => post("/history", {dir: "back"});
+$("fwd").onclick = () => post("/history", {dir: "forward"});
+$("reload").onclick = () => post("/reload");
+$("tabs").onchange = () => post("/switch", {target: $("tabs").value}).then(() => { seq = 0; });
+$("done").onclick = async () => { await post("/done", {note: $("note").value}); finish(); };
+async function tabs() {
+  while (alive) {
+    try {
+      const r = await fetch("/tabs?id=" + ID, {headers: {"X-Takeover-Token": TOKEN}});
+      const data = await r.json(); const sel = $("tabs");
+      if (document.activeElement !== sel) {
+        sel.innerHTML = ""; (data.tabs || []).forEach(t => { const o = document.createElement("option");
+          o.value = t.id; o.textContent = (t.title || t.url || "tab").slice(0, 40); sel.appendChild(o); });
+        if (data.current) sel.value = data.current;
+      }
+      if (document.activeElement !== $("url")) $("url").value = data.url || "";
+    } catch (e) {}
+    await new Promise(s => setTimeout(s, 2000));
+  }
+}
+kbd.focus(); poll(); tabs();
+</script></body></html>

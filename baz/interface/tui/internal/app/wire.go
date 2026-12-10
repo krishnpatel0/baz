@@ -59,10 +59,12 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 		// resize (not just refresh): status-row visibility changes the chat height.
 		m.resizeViewport()
 		m.resizeVulnerabilityViewport()
+		takeoverCmd := m.noticeTakeover()
 		if title := windowTitle(m.snapshot.Targets); title != m.windowTitle {
 			m.windowTitle = title
-			return setTerminalTitle(title)
+			return tea.Batch(setTerminalTitle(title), takeoverCmd)
 		}
+		return takeoverCmd
 	case "collection_bootstrap":
 		return m.handleCollectionBootstrap(envelope.Payload)
 	case "collection_delta":

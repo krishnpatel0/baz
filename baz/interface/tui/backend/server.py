@@ -90,6 +90,7 @@ class TuiBackendServer:
             raise ProtocolHandshakeError(str(exc)) from exc
 
         self.activated = True
+        self._loop = asyncio.get_running_loop()
         self._reader_task = asyncio.create_task(self._read_loop())
         self._broadcast_task = asyncio.create_task(self._broadcast_loop())
         self.notify_changed()
@@ -113,8 +114,20 @@ class TuiBackendServer:
             self._socket = None
 
     def notify_changed(self) -> None:
-        if self.activated:
-            self._broadcast_event.set()
+        if not self.activated:
+            return
+        # Takeover requests change from the agents' loop and the control page's
+        # HTTP thread; asyncio.Event is only safe to set from its own loop.
+        loop = getattr(self, "_loop", None)
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is not None and running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._broadcast_event.set)
+            return
+        self._broadcast_event.set()
 
     async def _read_exactly(self, size: int) -> bytes:
         connection = self._socket

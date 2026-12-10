@@ -244,6 +244,9 @@ async def _teardown(
         with contextlib.suppress(Exception):
             await asyncio.wait_for(browser_runtime.close(), _SHUTDOWN_STEP_TIMEOUT_S)
         unregister_browser_runtime(scan_id)
+    from baz.browser import takeover
+
+    takeover.cancel_scan(scan_id)
     if mcp_registry is not None:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(mcp_registry.close(), _SHUTDOWN_STEP_TIMEOUT_S)
@@ -841,6 +844,7 @@ async def run_baz_scan(
             )
 
         context: dict[str, Any] = {
+            "scan_id": scan_id,
             "coordinator": coordinator,
             "sandbox_session": bundle["session"],
             "caido_client": bundle["caido_client"],
