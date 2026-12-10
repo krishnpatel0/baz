@@ -131,7 +131,7 @@ async def burst(n=20):
 asyncio.run(burst())
 ```
 
-For tighter windows use Turbo Intruder's single-packet engine, or the `h2spacex` library. Race different endpoints against each other too, not only the same one (confirm email and change email; apply coupon and checkout; accept invite and remove member). Widen the window by making the slow part slower (large payload, many items).
+The script above uses the installed `httpx` with `h2`. For tighter windows, `pip install h2spacex` gives a true single-packet attack over HTTP/2, with last-byte sync for HTTP/1.1. Turbo Intruder is a Burp extension and is not in this sandbox. Race different endpoints against each other too, not only the same one (confirm email and change email; apply coupon and checkout; accept invite and remove member). Widen the window by making the slow part slower (large payload, many items).
 
 ### 5. Type confusion and value edges
 Send what the schema doesn't expect, one field at a time:

@@ -90,8 +90,9 @@ vulnerable":
   `https://attacker.tld/?trusted.com`, `javascript://trusted.com/%0aalert(1)`,
   `intent://`, `file://`. The harness output is the evidence.
 - **The backend, live.** Hidden endpoints, old API versions, missing auth on
-  mobile-only routes, IDOR: record them with `record_surface(kind="endpoint")`
-  so web testers get them, or test them yourself with the normal web skills.
+  mobile-only routes, IDOR: write them as a fact note (category `wiki`, tags
+  `mobile-api`, the host) and a lead note per suspicious route, so web testers get
+  them, or test them yourself with the normal web skills.
   Mobile APIs often lag the web's fixes.
 - **Secrets and Firebase, live.** Validate every key with
   `reconnaissance/secret_validation` (what it can actually do). Firebase from

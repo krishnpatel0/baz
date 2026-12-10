@@ -117,9 +117,9 @@ through it with no WAF.
   hostname, its netblock) and the program covers it. Shared hosting and CDN
   edges are not the target. On a program, check
   `/workspace/program/scope.json` and the exclusions before recording.
-- `record_surface`: new hostnames as hosts; IP-only services as hosts with the
-  port (`http://203.0.113.7:8080`); exposed services, origin IPs and version
-  CVEs as leads (`source="shodan"`).
+- Notes: new hostnames and IP-only services (with the port,
+  `http://203.0.113.7:8080`) go into the apex's recon fact note; exposed
+  services, origin IPs and version CVEs become lead notes (tags `lead`, `shodan`).
 - Versions: `cve_queue` with the product and version Shodan reported, then
   confirm on the live service before calling it a finding.
 - Write `$S/summary.md`: credits used, non-CDN IPs, unusual ports, exposed

@@ -88,8 +88,8 @@ Then the sources scanners skip:
 - **Code and collections** from the leak hunter: route definitions in the
   organisation's public repositories, Postman collections.
 
-Every endpoint found here goes straight into `found.txt` and `record_surface`;
-the words go on to step 2.
+Every endpoint found here goes straight into `found.txt` (and the interesting
+ones into lead notes); the words go on to step 2.
 
 ## 2. Think like the target's developers
 
@@ -230,8 +230,8 @@ internal panels; API docs; `401`/`403` (hand to the access agent,
 trace; exports, imports, backups, logs, debug, actuator, metrics; old versions;
 anything returning data without a session.
 
-- `record_surface(kind="endpoint")` each real endpoint with its categories;
-  `record_surface(kind="lead")` for 401/403 and anything sensitive.
+- Keep every real endpoint in `found.txt` with its category; write a lead note
+  (tag `lead`, the host) for 401/403 paths and anything sensitive.
 - Message root with the best ones, so testers start on them first.
 - Write `hidden/SUMMARY.md`: per host, new endpoints by type, and the top ten
   to test with why.

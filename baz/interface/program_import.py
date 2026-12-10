@@ -976,8 +976,7 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
 - Call set_program_scope(in_scope, out_of_scope, source_urls, notes) with the hosts
   and wildcards exactly as the policy names them, and write the exclusions it returns to
   /workspace/program/exclusions.txt. This is the only call that installs the scope (the
-  proxy's scope_rules and set_host_tier do not): record_surface and create_agent are
-  refused until it is made.
+  proxy's scope_rules do not): create_agent is refused until it is made.
 - Scope rules: test only what the policy names. When it names products or "our
   services" instead of hosts, the scope is the company's own domains as wildcards
   (*.example.com, not just example.com and the page's host) plus its official apps and
@@ -987,7 +986,8 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
 - Exclusions that depend on each host ("subdomains that are CNAMEs to third parties",
   "customer instances", "hosts run by partners") cannot be installed as hosts: put them in
   the rules note and tell every recon agent to check each host before recording it
-  (dig CNAME, ownership) and to set_host_tier(out_of_scope) the ones that match. The program page's
+  (dig CNAME, ownership) and to list the ones that match as out of scope in their recon note
+  and never test them. The program page's
   own host is in scope only if the policy says so. When the scope is truly unclear, ask
   the user with wait_for_user, giving your best reading, and keep reading the policy
   while you wait.
@@ -1003,8 +1003,8 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
 
 Step 2: hunt as for any BUG BOUNTY PROGRAM in your task: write the "program rules" note
 every agent reads, pass the rules and the out-of-scope list in every child's task,
-record the in-scope hosts with record_surface, give apps, contracts and other assets
-their own agents (asset_acquisition first), and spawn the account agent.
+start recon on the in-scope domains, give apps, contracts and other assets their own
+agents (asset_acquisition first), and spawn the account agent.
 
 Reports: write them with the normal reporting tools. Baz never submits anything: in each
 report, follow the program's required report format, and say where it is submitted

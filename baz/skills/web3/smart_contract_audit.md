@@ -248,7 +248,7 @@ PoC rules:
 
 ## Done means
 
-Per address, before `record_coverage` and finishing:
+Per address, before finishing:
 
 1. The code that runs was read: the verified source of the implementation, or
    its Heimdall decompile when unverified.

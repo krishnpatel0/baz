@@ -33,7 +33,7 @@ Spawned by the root when the task says live patterns are untested here.
    `memory(action="recall", kind="fact")`.
 2. For each untested pattern, decide from its `signature` whether this target
    could have it: the same technology, endpoint shape, flow or parameter. Read
-   `list_surfaces` and the recon files; wait for the URL agent's files if they
+   the recon notes (`list_notes(tags=["recon"])`) and the recon files; wait for the URL agent's files if they
    are not there yet. A pattern whose signature cannot fit (a WordPress bug on a
    Go API) gets a `miss` with that reason, without testing.
 3. Test the ones that fit, highest hit rate first, exactly as `test` says,

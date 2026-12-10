@@ -89,7 +89,7 @@ grep -iE '[?&](debug|test|dev|env|config|verbose|trace|show_errors|mode)=' $U > 
 
 Check `sensitive_file.txt` live (`httpx -l ... -mc 200 -cl`) and, for what is gone, the archived copy (`https://web.archive.org/web/2id_/<url>`): each real one is a lead.
 
-**Record as you go** (`record_surface`, up to 500 values per call): every in-scope host with its tier once probed (`app` serves an application, `static` is static or marketing content, `redirect` goes to another host, `dead` does not answer), the endpoints worth testing with their categories, and every lead (live sensitive file, secret, takeover candidate, open bucket). Testers and `coverage_matrix` only see what is recorded. Tell root when each checklist line is done, with counts.
+**Record as you go.** Keep the raw output in the recon layout. Write one fact note per apex (category `wiki`, tags `recon`, the apex): the live hosts with a one-word tier each (`app` serves an application, `static` is static or marketing content, `redirect` goes to another host, `dead` does not answer), the stack, and the endpoints worth testing. Write one lead note per lead (live sensitive file, secret, takeover candidate, open bucket, admin or staging host): `create_note(category="findings", tags=["lead", <host>], title="lead: …", content=<what and where>)`. Testers start from these notes. Tell root when each checklist line is done, with counts.
 
 **End with `SUMMARY.md`.** Counts per checklist line, then the things that look
 interesting, each with its file and why: hosts named `admin`, `staging`, `dev`,
@@ -99,8 +99,8 @@ non-standard ports and exposed services (Shodan, naabu); origin IPs; old
 framework or server versions; API docs (`swagger`, `openapi`, `graphql`);
 sensitive files still live or archived; JavaScript with internal hosts, keys or
 admin routes; parameters that take URLs, paths or templates. Record each as a
-lead (`record_surface(kind="lead")`). This list is what the access agent and
-the testers start from.
+lead note (tag `lead`). This list is what the access agent and the testers
+start from.
 
 ## Attack Surface
 

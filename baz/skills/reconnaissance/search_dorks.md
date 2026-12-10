@@ -299,8 +299,8 @@ Test write only with a harmless marker file where the program allows it.
 
 ## Recording and verifying
 
-Record every hit worth checking as a lead:
-`record_surface(kind="lead", values=[...], source="dork", detail="<source>: <query>: what it is")`.
+Record every hit worth checking as a lead note:
+`create_note(category="findings", tags=["lead", "dork", <host>], title="lead: <what it is>", content="<source>: <query>: <url>")`.
 Then verify each:
 
 1. **Is it the target's?** Its domain, its services, its employees, its data.
@@ -309,7 +309,7 @@ Then verify each:
 3. **What does it give?** The real impact, sampled minimally (at most a few
    records), never bulk-downloaded, never used beyond proving access.
 
-Close each with `update_lead` (confirmed or dismissed, with what you checked).
+Close each by adding the tag `closed` to its note with `update_note` (confirmed or dismissed, with what you checked).
 A confirmed secret goes to `secret_validation` and then to a report.
 
 ## Discipline

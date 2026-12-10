@@ -71,7 +71,7 @@ These features produced most of the top-paid web bugs. When the target has one, 
 | An upload that is processed | Same extension, other content: PostScript/EPS, SVG with XXE or script, DjVu for ExifTool, `.m3u8` HLS playlist, ZIP/TAR with symlinks or `../`. |
 | A filter, sort or query argument that takes JSON or a string passed to a search engine | Operator keys: `$where`, `$ne`, `$regex`, Elasticsearch `script`, `_source`, ORDER BY expressions. |
 | Opaque parameters (base64, JWT, hex, encoded JSON) | Decode, edit a field inside (ids, SQL, flags), re-encode. Injection often hides inside. |
-| A signed session cookie (Flask `.eJ`, JWT HS256, Rails `--`, Laravel) | Try default and weak secrets (`flask-unsign`, `jwt_tool`). A forged session means full compromise. |
+| A signed session cookie (Flask `.eJ`, JWT HS256, Rails `--`, Laravel) | Try known and weak secrets with `badsecrets` (installed: Flask, Rails, Django, Laravel, JWT, ASP.NET), `jwt_tool`, or `john` with `/opt/wordlists/passwords/jwt-secrets.txt`. A forged session means full compromise. |
 | A composite key `id-token`, `id:secret` | Empty right-hand side (`1-`), `null`, `0`. |
 | OTP, reset or invite codes | `0000`/`000000`, empty, reuse of an old code, other users' codes, attempt limits, codes valid across accounts. |
 | A verify, confirm, redeem, accept or claim step | Replay it, then race it in parallel against a state change (single-packet attack). |

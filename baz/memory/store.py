@@ -26,6 +26,7 @@ sink and patterns that keep paying rise.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -34,6 +35,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from baz.knowledge.redact import redact
 from baz.recon.inventory import apex_of, host_of
@@ -85,11 +87,39 @@ def target_key(context: dict[str, Any]) -> str:
         return f"{program['platform']}-{program['handle']}".lower()
     for target in context.get("scan_targets") or []:
         host = host_of(str(target))
+        if host and _is_local(host):
+            # Every port on a local or private host is usually a different app
+            # (dev servers, CTF challenges): sharing one memory across them
+            # feeds one app's leads to another.
+            port = _port_of(str(target))
+            return f"{host}-{port}" if port else host
         if host and "." in host and not host.replace(".", "").isdigit():
             return apex_of(host)
         if host:
             return host
     return "local"
+
+
+_LOCAL_NAMES = ("localhost", "host.docker.internal", "gateway.docker.internal")
+_LOCAL_SUFFIXES = (".localhost", ".local", ".test", ".internal")
+
+
+def _is_local(host: str) -> bool:
+    if host in _LOCAL_NAMES or host.endswith(_LOCAL_SUFFIXES):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def _port_of(target: str) -> int | None:
+    raw = target.strip().split()[0] if target.strip() else ""
+    try:
+        return urlsplit(raw if "://" in raw else f"//{raw}").port
+    except ValueError:
+        return None
 
 
 def clean(text: Any, limit: int = _TEXT_LIMIT) -> str:
