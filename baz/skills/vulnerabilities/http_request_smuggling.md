@@ -284,3 +284,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: scanner output without a differential, timing-only results on noisy endpoints.
 - Critical: capturing other users' requests/cookies, cache poisoning via desync, bypassing front-end access controls.
+
+## Tells from disclosed reports
+- **Mass session theft at API edges:** Slack `slackb.com` and Zomato `api.zomato.com` desyncs captured other users' cookies and tokens. New Relic login password theft ($3k).
+- **H2 downgrade smuggling** (Basecamp $7.5k), CDN rule engines (Cloudflare transform rules with hex escapes, `host_header` newlines).
+- **Stored XSS bypass via smuggling plus cache** (PayPal $20k).
+- Run a smuggling scanner against each distinct front end, then prove it with a harmless request captured from your own second session.

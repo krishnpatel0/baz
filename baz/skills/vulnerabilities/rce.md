@@ -268,3 +268,12 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: "RCE" in your own sandbox/notebook feature by design, client-side code execution called RCE, self-only execution in a browser.
 - Critical: any server-side command/code execution on the target's infrastructure; pre-auth raises payouts substantially.
+## Tells from disclosed reports
+- **Image and media pipelines:** ImageMagick/Ghostscript via PostScript renamed to `.gif` (Basecamp $5k, Semrush), ExifTool DjVu (GitLab $20k).
+- **Markup engines with options:** Kramdown inline `{::options}` (GitLab $20k), wiki renderers, server-side Jinja2 or Twig (Uber $10k).
+- **Query objects into libraries:** GraphQL `filter` into `sift` with `$where` (Mozilla unauthenticated RCE $12k), Elasticsearch painless via sort.
+- **Argument and shell injection in helpers:** archive size validation (`gzip -dc #{path}`, $33k), git flag injection via `ref`/directory names, chat slash commands (`$(…)`).
+- **Managed-service configuration:** Grafana SMTP CRLF into `rendering_args`, Kafka Connect JAAS/JNDI, Flink `jars/{id}/plan`, JDBC URL parameters.
+- **Dependency confusion** (PayPal $30k, LY $11.5k, Uber $9k, Yelp pip): internal package names resolving from public registries.
+- **Edge appliances with known CVEs:** Pulse VPN pre-auth file read chained to RCE ($20k), MobileIron, Exchange. Fingerprint first.
+- **Exposed control planes:** Kubernetes API, Jenkins, Selenoid, JMX, Spring Actuator, debug consoles.

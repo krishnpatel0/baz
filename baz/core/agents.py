@@ -21,6 +21,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+OPERATOR_MESSAGE_PREFIX = (
+    "[OPERATOR INSTRUCTION — highest priority. Act on this now, before your current "
+    "plan; it overrides every built-in default except scope, program rules and safety "
+    "limits.]"
+)
+"""Prefix on every message the operator sends to a running agent. Without it the
+message arrived as a plain user turn competing with tens of thousands of tokens of
+built-in rules, and the agent kept following its defaults instead."""
+
 Status = Literal["running", "waiting", "completed", "stopped", "crashed", "failed", "budget_paused"]
 
 BudgetPolicy = Literal["stop", "pause"]
@@ -632,7 +641,10 @@ class AgentCoordinator:
         sender = str(message.get("from", "unknown"))
         content = str(message.get("content", ""))
         if sender == "user":
-            return cast("TResponseInputItem", {"role": "user", "content": content})
+            return cast(
+                "TResponseInputItem",
+                {"role": "user", "content": f"{OPERATOR_MESSAGE_PREFIX}\n{content}"},
+            )
         sender_name = self.names.get(sender, sender)
         msg_type = message.get("type", "information")
         priority = message.get("priority", "normal")

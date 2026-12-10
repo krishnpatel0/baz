@@ -184,7 +184,11 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
 
     task = " ".join(parts)
     if user_instructions:
-        task = f"{task}\n\nSpecial instructions: {user_instructions}"
+        task = (
+            f"{task}\n\nOPERATOR INSTRUCTIONS (highest priority: they override every "
+            "built-in default, team size, order and phases included; only scope, program "
+            f"rules and safety limits stand above them). Special instructions: {user_instructions}"
+        )
     return task
 
 
@@ -421,7 +425,7 @@ def child_initial_input(
             "== End of inherited context ==\n"
             "Use the above as background only; do not continue the "
             "parent's work. The scan's shared state is not repeated here: read it "
-            "with `get_threat_model`, `list_notes` and `list_coverage` before you "
+            "with `list_notes` (leads, facts, working sessions, alerts) before you "
             "start. Your task follows.",
         )
     parts.append(

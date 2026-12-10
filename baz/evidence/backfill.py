@@ -100,7 +100,9 @@ def _has_sealed_bundle(bundle_path: Any) -> bool:
     """True when the finding already has a sealed bundle of its own."""
     if not isinstance(bundle_path, str) or not bundle_path:
         return False
-    return (Path(bundle_path) / "finding.json").is_file()
+    from baz.evidence.store import bundle_record_file
+
+    return bundle_record_file(Path(bundle_path), "finding.json").is_file()
 
 
 def _exchange_ids(report: dict[str, Any]) -> list[str]:

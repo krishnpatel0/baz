@@ -251,3 +251,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: traversal confined to a public static directory, reading files already public.
 - Paid: arbitrary file read on the server (higher with secrets/source), file write anywhere (often critical), RCE via wrappers/poisoning.
+## Tells from disclosed reports
+- **File *movement* is where it pays:** moving issues between projects copied `../` paths (GitLab $20k), import pipelines (bulk import `uploads.tar.gz` symlinks, $29k), package registries (NuGet, Maven path), ZIP extraction, attachment download names.
+- **Symlinks in archives** are the most reliable win on unpack features.
+- **Client-side apps:** download-to-disk with relative names (Keybase, Mozilla VPN `live_reload`), Electron and desktop clients.
+- **nginx alias off-by-slash** (`/static../`), mod_rewrite substitution, `%2e%2e%2f` on proxies that decode once.
+- **Converters that read local files:** FFmpeg HLS, LibreOffice, wkhtmltopdf `<iframe src=file://>`, XXE.

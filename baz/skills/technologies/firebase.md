@@ -299,3 +299,7 @@ Apps often implement multi-tenant data models (`orgs/<orgId>/...`). Bind tenant 
 - The web config (`apiKey`, `projectId`) is public by design — the finding is the **rules**: unauthenticated read of user data, or write access, proven with your own marker document (delete it afterwards).
 - Read of intentionally public collections is not a finding.
 
+
+## Tells from disclosed reports
+- **Cloud identity APIs called directly:** Flickr blocked email changes in the UI, but AWS Cognito `UpdateUserAttributes` with the browser's access token changed the email, leading to ATO. The same idea applies to Firebase Auth (`accounts:update`, signUp when the UI disables it), Auth0 and Supabase. Always try the provider API with the user's token.
+- **Open rules:** Firestore, Realtime DB and Storage readable or writable by any authenticated user.

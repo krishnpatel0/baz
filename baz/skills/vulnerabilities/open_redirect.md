@@ -205,3 +205,7 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Many programs list open redirect as out of scope or low unless chained (OAuth token theft, SSRF allowlist bypass, XSS via `javascript:`).
 - Redirects that require a POST or a logged-in session, or that show an interstitial "you are leaving" page, are usually rejected.
+## Tells from disclosed reports
+- **Alone it's low; in OAuth or token flows it's ATO:** leaking `code` or `access_token` (LY page.line.me, pixiv `redirect_uri` traversal), authenticity tokens sent to any site (X), RelayState (GitLab $2.45k).
+- **Parser tricks that worked:** `/\evil`, `//evil`, encoded characters producing a different punycode host, a path-based redirect (`inventory.upserve.com/http://google.com/`), and fixed redirects made vulnerable again by a new trick (Slack).
+- **Login `next` accepting `javascript:`** turns it into XSS.

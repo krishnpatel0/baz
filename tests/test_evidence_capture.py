@@ -42,6 +42,7 @@ from baz.evidence.gather import exchange_filter, read_any_from_sandbox
 from baz.evidence.pipeline import attach_finding_evidence
 from baz.evidence.render import render_browser, render_http_pair, render_terminal, window
 from baz.evidence.repro import ReproRequest, clean_script, is_sandbox_destructive
+from baz.evidence.store import bundle_record_file, curate_for_submission, raw_evidence_dir
 from baz.report.writer import render_vulnerability_md, write_vulnerabilities
 
 
@@ -330,7 +331,7 @@ def test_without_steps_the_gate_run_becomes_step_one(tmp_path: Path) -> None:
     assert "01-reproduction.png" in artifacts
     assert (bundle.root / "poc.sh").read_text(encoding="utf-8").strip() == "curl -i https://t/"
     assert steps[0].ok and steps[0].kind == "command"
-    sealed = json.loads((bundle.root / "finding.json").read_text(encoding="utf-8"))
+    sealed = json.loads(bundle_record_file(bundle.root, "finding.json").read_text(encoding="utf-8"))
     assert sealed["evidence_steps"][0]["title"] == "Reproduction script run by the harness"
 
 
@@ -450,8 +451,42 @@ def test_report_reads_like_a_submission(tmp_path: Path) -> None:
     assert "### 1. Unauthenticated export returns the workbook" in md
     assert "**Evidence:** `01-export.png` — request and response" in md
     assert "### 2. Same request with a session (control)" in md
-    assert "## Testing Boundary" in md
+    # Ready to paste: no analyst sections to strip before submitting.
+    assert "## Testing Boundary" not in md
+    assert "Analyst Notes" not in md
     assert "| [`01-export.png`](01-export.png) | request and response |" in md
+
+
+def test_finding_folder_keeps_only_what_a_hunter_submits(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path, "vuln-0002", "Token leak")
+    root = bundle.root
+    for name in (
+        "vuln-0002.md",
+        "01-leak.png",
+        "02-control.png",
+        "01-leak-request.http",
+        "01-leak-response.http",
+        "01-sample-records.json",
+        "leak_scan.py",
+        "poc_masked.py",
+        "manifest.json",
+        "csrf.html",
+    ):
+        (root / name).write_text("x", encoding="utf-8")
+    bundle.seal({"id": "vuln-0002"})
+
+    moved = curate_for_submission(root)
+
+    kept = sorted(path.name for path in root.iterdir())
+    assert kept == ["01-leak.png", "02-control.png", "csrf.html", "poc_masked.py", "vuln-0002.md"]
+    raw = raw_evidence_dir(root)
+    for name in ("01-leak-request.http", "01-sample-records.json", "leak_scan.py", "manifest.json"):
+        assert name in moved
+        assert (raw / name).is_file()
+    assert (raw / "finding.json").is_file()
+    assert (raw / "timeline.md").is_file()
+    # Reopening after curation still finds the sealed record.
+    assert bundle_record_file(root, "finding.json") == raw / "finding.json"
 
 
 # -- browser runtime -------------------------------------------------------------------------

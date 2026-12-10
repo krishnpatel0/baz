@@ -57,3 +57,10 @@ the inputs for the cross-organisation probes.
 - "Admin can do admin things" — check the documented role matrix first.
 - Inviting real employees' emails or joining real customer organisations.
 - Reporting UI elements hidden but harmless (no action behind them).
+
+## Tells from disclosed reports
+- **Role on the membership resource is writable:** an invited member PATCHed themselves to admin (Helium). An access-list owner escalated to top roles (Teleport $21k). A viewer created access keys (Mail.ru $15k).
+- **Invites without email verification** (Shopify Partners 2025), SCIM provisioning onto existing users (HackerOne 2025), auto-accepting a collaborator when emails match (Shopify store takeover via a race, $15.25k).
+- **Pending invites leak metadata to anonymous users** (private report titles).
+- **Leaving or removal doesn't revoke** object access or API keys. Banned users' API tokens kept working.
+- **Requirements enforced at invite time only** (location rules bypassed for private program invites).

@@ -267,3 +267,8 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: logout CSRF, CSRF on non-sensitive actions (newsletter, language), forms already protected by `SameSite=Lax/Strict` cookies with no GET path, login CSRF without a chain.
 - Paid: email/password/2FA change, payment/payout settings, OAuth linking, admin actions, data deletion.
+## Tells from disclosed reports
+- **What pays:** protection disabled or bypassed across a whole console (GitHub Enterprise $10k, Stripe dashboard), Argo CD CSRF leading to cluster compromise, GraphQL mutations via GET, WebSockets without an Origin check, integration "connect" flows where `state` isn't bound to the user (HackerOne Slack $2.5k), OAuth/OIDC login state broken.
+- **Mobile deeplinks perform actions** without confirmation (Periscope follow).
+- **CSRF plus self-XSS or upload** chains to stored XSS (CS Money).
+- Generic "logout CSRF" or non-sensitive forms pay nothing.

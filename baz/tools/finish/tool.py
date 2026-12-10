@@ -197,27 +197,11 @@ async def finish_scan(
        chain after a serious attempt is acceptable; skipping the
        chaining reasoning, or ignoring a plausibly-related combination,
        is not.
-    5. **Coverage reconciliation.** Call ``list_coverage`` and check
-       what was actually assessed against the surfaces you enumerated
-       during reconnaissance. Every surface you dispatched work on
-       should have a coverage entry; anything still open should be a
-       ``needs_follow_up`` row, not a silent omission. If a significant
-       surface has no entry at all, dispatch an agent to cover it or
-       record it as ``needs_follow_up`` before finishing. The response
-       from this tool reports coverage counts and any unresolved rows.
-
-    **Final step before this call (mandatory): review the threat
-    model.** Call ``get_threat_model`` for every target of the scan and
-    read the body together with its amendments against what the scan
-    actually established. People read the saved body after the scan and
-    never see the amendments, so it must be the final, corrected
-    account. If any amendment exists, or anything in the body is now
-    wrong, incomplete, or still marked as inferred after it was
-    confirmed or disproved, rewrite it and call ``save_threat_model``
-    with the full corrected document, diagrams included. If the body is
-    already accurate, leave it. Do this last, after every agent has
-    stopped, so no later amendment is lost, and only then call
-    ``finish_scan``.
+    5. **Open leads.** ``list_notes(tags=["lead", "primitive"])`` shows
+       the hunting leads. Each should be closed (tag ``closed``) as proven,
+       filed or a clear dead end. Leads still open when you finish are
+       listed in the result; name them in ``technical_analysis`` so the
+       reader knows what was left unexplored.
 
     **Calling this multiple times overwrites the previous report.**
     Make the single call comprehensive.
@@ -348,20 +332,12 @@ async def finish_scan(
         )
 
     if parent_id is None:
-        from baz.tools.coverage.tools import get_coverage_entries
-        from baz.tools.finish.depth import depth_gaps, gate
+        from baz.tools.notes.tools import open_leads
 
-        reserve = bool(coordinator is not None and coordinator.reserve_stopped)
-        # Near the turn limit the root must be able to write its report.
-        max_turns = inner.get("max_turns")
-        used = getattr(getattr(ctx, "usage", None), "requests", None)
-        if isinstance(max_turns, int) and isinstance(used, int) and max_turns > 0:
-            reserve = reserve or used >= int(max_turns * 0.9)
-        refusal = gate(inner, get_coverage_entries(), budget_reserve=reserve)
-        if refusal is not None:
-            logger.info("finish_scan refused: %d depth gap(s)", len(refusal["depth_gaps"]))
-            return json.dumps(refusal, ensure_ascii=False, default=str)
-        remaining_gaps = depth_gaps(inner, get_coverage_entries())
+        # Nothing gates the finish: the hunt ends when the root (or the operator)
+        # judges it done. Leads still open are listed in the result so the
+        # report says what was left unexplored.
+        remaining_gaps = [f"open lead: {title}" for title in open_leads()]
     else:
         remaining_gaps = []
 

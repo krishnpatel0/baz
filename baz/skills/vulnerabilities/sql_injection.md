@@ -295,3 +295,10 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: SQL errors without a demonstrated differential, injection only into your own data with no read primitive, "sqlmap says vulnerable" with no reproducible request.
 - High/critical: any data read across the database; stacked queries / file write / command execution are critical.
+## Tells from disclosed reports
+- **Regional, legacy and acquired properties still pay:** PHP endpoints on payment and gaming subdomains (Razer, Zomato, Mail.ru city-mobil, $2–25k).
+- **Array and object parameters:** `countryFilter[]` (Valve $25k), `list[]`, JSON filter objects `filter{"id_locality"}`, ORDER BY or sort parameters ("MilestoneFinder order"), LIKE wildcard injection.
+- **Hidden inputs:** base64 JSON in an unsubscribe link (`p=` → `user_id`), URL path segments (`/number_trips/1/999 or 1=1--`), cookies (`lang`), headers (User-Agent on data.gov).
+- **Non-MySQL dialects:** ClickHouse, Solr, Elasticsearch painless via sort arguments (HackerOne $7k).
+- **A signature check before the injection point** (Razer `easy2pay`): find how the signature is computed, then inject.
+- **Plugins:** WordPress plugins with unauthenticated `admin-ajax` actions (Formidable Pro shortcode SQLi, Grab $4.5k).

@@ -71,7 +71,7 @@ PROXY_TOOLS = frozenset(
     }
 )
 DEPENDENCY_TOOLS = frozenset({"create_dependency_report"})
-ROOT_ONLY_TOOLS = frozenset({"save_threat_model"})
+ROOT_ONLY_TOOLS: frozenset[str] = frozenset()
 
 # Skill categories / skills whose work never drives a browser.
 _NO_BROWSER_CATEGORIES = frozenset({"host", "mobile", "web3", "cloud", "scan_modes"})
@@ -233,9 +233,8 @@ _NOTES = {
     "proxy history": "no proxy-history tools (use curl / python in the sandbox)",
     "dependency reports": "no `create_dependency_report` (report known-CVE components in "
     "open_items for the parent)",
-    "root-only": "no `save_threat_model` (correct the model with `amend_threat_model`)",
     "report filing": "no report-filing tools: you find, you do not file. Record every "
-    "lead with `record_surface(kind=lead)`, put anything urgent in a note, and tell your "
+    "lead as a note tagged `lead`, put anything urgent in an alert note, and tell your "
     "parent, which sends a tester",
 }
 

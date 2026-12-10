@@ -94,3 +94,9 @@ with a harmless marker and show the marker in the run log — never exfiltrate s
 - Opening PRs/issues with payloads on the org's repos without explicit permission.
 - Reporting tag-pinned actions or missing `permissions:` blocks as high — they're hardening.
 - Reporting logs that contain only masked secrets (`***`).
+
+## Tells from disclosed reports
+- **Dependency confusion** on npm, PyPI and RubyGems (PayPal $30k, Yelp, Basecamp): internal names from source maps, lockfiles or errors that are unclaimed publicly.
+- **Build-cache poisoning** led to RCE and secret theft (Mozilla fxa, $8k). CI runners read or poisoned other projects' caches (GitLab $2k).
+- **`pull_request_target` and untrusted PR code with secrets** in org repos. Delimiter injection in `core.exportVariable` (GitHub $4.6k).
+- **Running pipelines as another user** (GitLab $12k) via mirror plus trigger tricks.

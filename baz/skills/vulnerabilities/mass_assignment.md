@@ -172,3 +172,9 @@ naming a field (`"role is not a valid choice"`) proves the field is bound.
 
 - Rejected: fields that change nothing meaningful (cosmetic flags), self-only effects with no privilege gained.
 - Paid: role/permission escalation, cross-tenant ownership change, billing/entitlement changes, verification bypass.
+
+## Tells from disclosed reports
+- **Import and restore paths accept foreign keys:** `issue_ids` in project.json pulled in other projects' private issues ($20k). Service templates created via import became admin-only templates ($11k).
+- **Extra create parameters:** `use_custom_template` plus `group_with_project_templates_id` copied private projects ($12k).
+- **State fields:** `admin_approval`, `effective_status` (Reddit), role on membership resources (Helium org takeover), `verified`, `plan`.
+- **Identity fields in profile updates:** `email` changed without verification (Reddit $5k, Stripe $3k).

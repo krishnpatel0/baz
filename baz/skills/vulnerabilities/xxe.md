@@ -282,3 +282,6 @@ More in `exploitation/advanced_techniques` (XXE — advanced) and
 
 - Low: entity expansion without file/SSRF reach ("billion laughs" DoS — usually out of scope).
 - High/critical: file read, SSRF to internal/metadata, especially pre-auth.
+## Tells from disclosed reports
+- **Hidden XML parsers:** PowerPoint and Office uploads (OX), XMP metadata in JPEG (Informatica), SVG avatars (Zivver, VK), WebDAV PROPFIND/PROPPATCH (Mail.ru), autodiscover endpoints, SXMP and SMS gateways, IVR systems.
+- **Blind and OOB variants** pay when they read a file or reach internal hosts. Plain DTD fetching alone is low.

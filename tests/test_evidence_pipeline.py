@@ -28,6 +28,7 @@ from baz.evidence.gather import (
     read_any_from_sandbox,
     safe_name,
 )
+from baz.evidence.store import bundle_record_file
 from baz.report.writer import _report_path, render_vulnerability_md, write_vulnerabilities
 
 
@@ -277,7 +278,9 @@ def test_backfill_attaches_evidence_to_a_bundleless_finding(run_dir: Path) -> No
     assert enriched == 1
     assert report["evidence_bundle"]
     bundle_root = Path(str(report["evidence_bundle"]))
-    assert (bundle_root / "finding.json").is_file()
+    # The record is sealed into the raw evidence store, not the submission folder.
+    assert bundle_record_file(bundle_root, "finding.json").is_file()
+    assert not (bundle_root / "finding.json").exists()
     assert list(bundle_root.glob("*.png"))
 
     # The report now cites the screenshot it gained.

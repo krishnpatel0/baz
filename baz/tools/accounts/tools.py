@@ -83,15 +83,27 @@ def _addresses(inner: dict[str, Any]) -> tuple[str, str]:
     """``(first, second)`` signup addresses, in the researcher's order of preference.
 
     On a HackerOne program the HackerOne alias comes first (the platform ties
-    activity to it), the research mailbox second. Everywhere else, other
-    platforms and targets outside a program, the research mailbox comes first.
+    activity to it), the research mailbox second. On another program with its own
+    platform alias (Bugcrowd's ``@bugcrowdninja.com`` and the like), the research
+    mailbox comes first and that alias second, because programs often require it.
+    Outside a program, the research mailbox comes first and the operator's second
+    mailbox (``BAZ_MAIL_USER``) second, so the attacker and victim accounts land in
+    two separate real inboxes. The operator's mailbox is always a fallback.
     """
     settings = load_settings().integrations
     research = settings.research_email or ""
+    mail_user = settings.mail_user or ""
     alias = _platform_alias(inner)
-    on_hackerone = (inner.get("program") or {}).get("platform") == "hackerone"
-    preferred = [alias, research] if on_hackerone else [research, alias]
-    ordered = [a for a in preferred if a] or [settings.mail_user or ""]
+    program = inner.get("program") or {}
+    if program.get("platform") == "hackerone":
+        preferred = [alias, research, mail_user]
+    elif program.get("email_alias"):
+        preferred = [research, alias, mail_user]
+    else:
+        preferred = [research, mail_user, alias]
+    ordered = [a for a in preferred if a]
+    if not ordered:
+        return "", ""
     first = ordered[0]
     second = next((a for a in ordered[1:] if a.lower() != first.lower()), "")
     return first, second
@@ -134,18 +146,26 @@ def identities_note(program: dict[str, Any]) -> str:
     entries: list[str] = []
     if s.research_email:
         entries.append(f"research mailbox {s.research_email} (+1, +2, ... tags)")
+    if s.mail_user and (s.mail_user or "").lower() != (s.research_email or "").lower():
+        entries.append(f"second mailbox {s.mail_user} (+1, +2, ... tags)")
     if alias:
         user, _, domain = alias.partition("@")
         forwards = f", forwarding to {s.mail_user}" if s.mail_user else ""
         alias_entry = f"platform alias {alias} ({user}+1@{domain}, +2, ...){forwards}"
         if program.get("platform") == "hackerone":
             entries.insert(0, alias_entry)
+        elif program.get("email_alias"):
+            entries.insert(
+                min(1, len(entries)),
+                alias_entry + "; first instead when the program requires it",
+            )
         else:
-            entries.append(alias_entry + "; first instead when the program requires it")
+            entries.append(alias_entry)
     if not entries:
         return ""
     lines = [
-        f"- {order}: {entry}" for order, entry in zip(("first", "second"), entries, strict=False)
+        f"- {order}: {entry}"
+        for order, entry in zip(("first", "second", "third"), entries, strict=False)
     ]
     readable = {box[0] for box in mailboxes()}
     mail = (

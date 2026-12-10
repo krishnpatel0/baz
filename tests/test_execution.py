@@ -716,10 +716,12 @@ async def test_send_queues_without_session_and_drains_on_consume(tmp_path: Any) 
 
     count, items = await coordinator.consume_pending("root", include_items=True)
     assert count == 1
-    assert items[0]["content"] == "hello"
+    # Operator messages are marked as the top-priority instruction.
+    assert items[0]["content"].startswith("[OPERATOR INSTRUCTION")
+    assert items[0]["content"].endswith("\nhello")
     stored = await session.get_items()
     last = cast("dict[str, Any]", stored[-1])
-    assert last["content"] == "hello"
+    assert str(last["content"]).endswith("\nhello")
     session.close()
 
 
@@ -743,7 +745,8 @@ async def test_error_parked_agent_only_released_by_user_message(tmp_path: Any) -
     count, items = await coordinator.consume_pending("child", include_items=True)
     assert count == 2
     assert items[0]["content"].endswith("peer nudge")
-    assert items[1]["content"] == "wake up"
+    assert items[1]["content"].startswith("[OPERATOR INSTRUCTION")
+    assert items[1]["content"].endswith("\nwake up")
     session.close()
 
 
@@ -859,9 +862,7 @@ async def test_structured_provider_refusal_fails_interactive_agent(
 ) -> None:
     refusal = "This request was blocked under the provider's usage policy."
     stream = _StructuredRefusalStream(refusal)
-    monkeypatch.setattr(
-        "baz.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream
-    )
+    monkeypatch.setattr("baz.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream)
     coordinator = AgentCoordinator()
     await coordinator.register("root", "baz", parent_id=None)
 
@@ -891,9 +892,7 @@ async def test_structured_provider_refusal_fails_noninteractive_child(
 ) -> None:
     refusal = "This request was blocked under the provider's usage policy."
     stream = _StructuredRefusalStream(refusal)
-    monkeypatch.setattr(
-        "baz.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream
-    )
+    monkeypatch.setattr("baz.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream)
     coordinator = AgentCoordinator()
     await coordinator.register("root", "baz", parent_id=None)
     await coordinator.register("child", "recon", parent_id="root")

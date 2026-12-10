@@ -19,7 +19,12 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from baz.core.paths import run_record_path
-from baz.evidence.store import VULNERABILITIES_DIRNAME
+from baz.evidence.store import (
+    VULNERABILITIES_DIRNAME,
+    bundle_record_file,
+    curate_for_submission,
+    raw_evidence_dir,
+)
 
 
 if TYPE_CHECKING:
@@ -166,6 +171,13 @@ def write_vulnerabilities(
             report["evidence_bundle"] = str(bundle)
         path = _report_path(run_dir, report)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if bundle is not None and bundle.is_dir():
+            curate_for_submission(bundle)
+        internal = render_internal_notes_md(report)
+        if internal:
+            raw = raw_evidence_dir(path.parent)
+            raw.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(raw / "internal-notes.md", internal)
         atomic_write_text(path, render_vulnerability_md(report))
         _remove_flat_copy(run_dir, report, path)
         saved_vuln_ids.add(report["id"])
@@ -334,7 +346,7 @@ def _capture_order(capture: dict[str, Any]) -> tuple[int, str]:
 
 def _sealed_captures(root: Path) -> list[dict[str, Any]] | None:
     """Read the artifact list sealed into ``finding.json``; ``None`` if absent."""
-    manifest = root / "finding.json"
+    manifest = bundle_record_file(root, "finding.json")
     if not manifest.is_file():
         return None
     try:
@@ -550,14 +562,45 @@ def _code_location_lines(locations: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _bundle_root(report: dict[str, Any]) -> Path | None:
+    bundle_path = report.get("evidence_bundle")
+    return Path(bundle_path) if isinstance(bundle_path, str) and bundle_path else None
+
+
+def _submission_steps(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The proving steps a triager should see, with only files that are attached.
+
+    Steps the harness could not reproduce stay out of the submitted report (they
+    are listed in the internal notes): a re-run that hit a proxy error page or a
+    transient failure is not evidence, and showing it invites rejection. If no
+    step reproduced, all are shown so the report is never empty.
+    """
+    steps = [s for s in report.get("evidence_steps") or [] if isinstance(s, dict)]
+    proven = [s for s in steps if s.get("ok")]
+    chosen = proven or steps
+    root = _bundle_root(report)
+    if root is None or not root.is_dir():
+        return chosen
+    trimmed: list[dict[str, Any]] = []
+    for step in chosen:
+        artifacts = [
+            a
+            for a in step.get("artifacts") or []
+            if isinstance(a, dict) and a.get("file") and (root / str(a["file"])).is_file()
+        ]
+        trimmed.append({**step, "artifacts": artifacts})
+    return trimmed
+
+
 def render_vulnerability_md(report: dict[str, Any]) -> str:
-    """Render a finding the way hunters submit it.
+    """Render a finding the way hunters submit it, ready to paste.
 
     Header block, Summary, Steps to Reproduce (each step: the exact request or
-    command, the observed result, and the evidence file that shows it), Proof
-    of Concept, Impact, Remediation, Testing Boundary, and an index of every
-    attached file. Internal reasoning (confidence, what would change the
-    severity) goes last under Analyst Notes, to strip before submitting.
+    command, the observed result, and the attached file that shows it), Proof
+    of Concept, Impact, Remediation, and an index of the attached files. Internal
+    material (testing boundary, analyst notes, reviewer verdicts, revision
+    history, steps that did not reproduce) goes to ``internal-notes.md`` in the
+    raw evidence store, so nothing has to be stripped before submitting.
     """
     lines: list[str] = [f"# {report.get('title', 'Untitled Vulnerability')}", ""]
     lines += [*_header_lines(report), ""]
@@ -567,11 +610,11 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
             lines.extend([f"## {title}", "", str(body), ""])
 
     section("Summary", report.get("description") or "No description provided.")
-    steps = [s for s in report.get("evidence_steps") or [] if isinstance(s, dict)]
+    steps = _submission_steps(report)
     if steps:
         lines += ["## Steps to Reproduce", ""]
-        for step in steps:
-            lines += _step_lines(step)
+        for number, step in enumerate(steps, start=1):
+            lines += _step_lines({**step, "number": number})
     if report.get("poc_description") or report.get("poc_script_code"):
         lines += ["## Proof of Concept", ""]
         if report.get("poc_description"):
@@ -587,14 +630,20 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
     if report.get("code_locations"):
         lines += _code_location_lines(report["code_locations"])
     section("Remediation", report.get("remediation_steps"))
+    lines += _evidence_table(report)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_internal_notes_md(report: dict[str, Any]) -> str:
+    """The analyst-side material that does not belong in a submission."""
+    lines: list[str] = [f"# Internal notes: {report.get('title', 'Untitled Vulnerability')}", ""]
+    start = len(lines)
     if report.get("counterevidence") or report.get("assumptions"):
         lines += ["## Testing Boundary", ""]
         if report.get("assumptions"):
             lines += ["### Assumptions", "", str(report["assumptions"]), ""]
         if report.get("counterevidence"):
             lines += ["### Counterevidence", "", str(report["counterevidence"]), ""]
-    lines += _evidence_table(report)
-
     dep_meta = report.get("dependency_metadata") or {}
     notes: list[tuple[str, Any]] = [
         ("Confidence Rationale", report.get("confidence_rationale")),
@@ -604,13 +653,20 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
         ("Cold Review", _review_text(report)),
     ]
     if any(value for _, value in notes):
-        lines += ["## Analyst Notes", "", "_Internal — remove before submitting._", ""]
+        lines += ["## Analyst Notes", ""]
         for label, value in notes:
             if value:
                 lines += [f"### {label}", "", str(value), ""]
-
+    steps = [s for s in report.get("evidence_steps") or [] if isinstance(s, dict)]
+    failed = [s for s in steps if not s.get("ok")]
+    if failed and any(s.get("ok") for s in steps):
+        lines += ["## Steps that did not reproduce (left out of the report)", ""]
+        for step in failed:
+            lines += _step_lines(step)
     lines.extend(render_update_history(report.get("update_history")))
-    return "\n".join(lines)
+    if len(lines) == start:
+        return ""
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _review_text(report: dict[str, Any]) -> str:

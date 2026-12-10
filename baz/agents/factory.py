@@ -64,7 +64,6 @@ from baz.tools.proxy.tools import (
     view_request,
     view_sitemap_entry,
 )
-from baz.tools.recon import cve_queue, tech_detect
 from baz.tools.reporting import guide as report_guide
 from baz.tools.reporting.tool import (
     capture_evidence,
@@ -76,27 +75,9 @@ from baz.tools.reporting.tool import (
     update_vulnerability_report,
 )
 from baz.tools.surface import (
-    coverage_matrix,
-    list_surfaces,
-    record_surface,
-    set_host_tier,
     set_program_scope,
-    update_lead,
 )
 from baz.tools.thinking.tool import think
-from baz.tools.threat_model.tools import (
-    amend_threat_model,
-    get_threat_model,
-    save_threat_model,
-)
-from baz.tools.todo.tools import (
-    create_todo,
-    delete_todo,
-    list_todos,
-    mark_todo_done,
-    mark_todo_pending,
-    update_todo,
-)
 from baz.tools.wait_for_user.tool import wait_for_user
 from baz.tools.web_search.tool import web_get_contents, web_search
 
@@ -727,15 +708,14 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
     return dataclasses.replace(tool, description=description)
 
 
+# The agent toolbox is for acting on the target and producing the deliverable.
+# Bookkeeping tools (todos, threat model, surface inventory, coverage matrix,
+# CVE queue) were removed: agents spent a fifth of their steps feeding them and
+# began optimising for closing cells instead of finding bugs. Leads, facts and
+# plans live in notes; coverage for the report is derived from proxy traffic.
 _BASE_TOOLS: tuple[Tool, ...] = (
     think,
     load_skill,
-    create_todo,
-    list_todos,
-    update_todo,
-    mark_todo_done,
-    mark_todo_pending,
-    delete_todo,
     create_note,
     list_notes,
     get_note,
@@ -744,9 +724,6 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     record_coverage,
     update_coverage,
     list_coverage,
-    get_threat_model,
-    save_threat_model,
-    amend_threat_model,
     web_search,
     web_get_contents,
     create_vulnerability_report,
@@ -761,17 +738,10 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     repeat_request,
     list_sitemap,
     view_sitemap_entry,
-    cve_queue,
     search_disclosed_reports,
     get_disclosed_report,
     search_payload_reference,
-    tech_detect,
-    list_surfaces,
-    record_surface,
-    set_host_tier,
     set_program_scope,
-    update_lead,
-    coverage_matrix,
     test_accounts,
     read_mail,
     memory,
@@ -874,7 +844,7 @@ def build_baz_agent(
     supports_images: bool = True,
     finish_tool: Tool = finish_scan,
     report_tool: Tool = create_vulnerability_report,
-    coverage_tools: bool = True,
+    coverage_tools: bool = False,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
@@ -1008,7 +978,7 @@ def make_child_factory(
     system_prompt_context: dict[str, Any] | None = None,
     supports_images: bool = True,
     report_tool: Tool = create_vulnerability_report,
-    coverage_tools: bool = True,
+    coverage_tools: bool = False,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.

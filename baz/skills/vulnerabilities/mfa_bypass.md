@@ -82,3 +82,9 @@ More variants: `search_payload_reference(query="2fa bypass", topic="account_take
 - Reporting missing rate limit with no evidence beyond a few requests, or projecting brute-force time without running a bounded sample.
 - Previously-issued sessions surviving MFA enrolment, filed as high. It's a hardening issue unless chained.
 - Bypassing MFA on an account you don't own, or hammering SMS sending (cost and harassment to real numbers). Use your own phone/email.
+
+## Tells from disclosed reports
+- **Alternate doors skip the 2FA requirement:** the embedded submission form (HackerOne $10k), the API, the mobile app, OAuth logins.
+- **The "email" MFA mode** let a trusted device skip MFA (Grammarly $2.5k).
+- **2FA plus email change** let an attacker hold an account for a not-yet-registered user (Drugs.com 2025).
+- **OTP weaknesses:** default `0000`, no attempt limit on 6-digit codes, codes reusable across sessions, verification on a separate skippable step.

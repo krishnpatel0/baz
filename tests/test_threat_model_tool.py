@@ -179,9 +179,11 @@ def test_rejects_empty_target() -> None:
     assert "target cannot be empty" in result["error"]
 
 
-def test_tools_are_registered() -> None:
-    assert get_threat_model in _BASE_TOOLS
-    assert save_threat_model in _BASE_TOOLS
+def test_tools_are_not_in_the_agent_toolbox() -> None:
+    # The threat-model tools still work, but agents keep their shared
+    # understanding in notes: the tools are no longer handed to agents.
+    assert get_threat_model not in _BASE_TOOLS
+    assert save_threat_model not in _BASE_TOOLS
 
 
 _ADDENDUM = (
@@ -243,8 +245,8 @@ def test_save_clears_amendments_and_says_so(tmp_path: Path) -> None:
     assert "amendments" not in _get_impl(str(repo))
 
 
-def test_amend_tool_is_registered() -> None:
-    assert amend_threat_model in _BASE_TOOLS
+def test_amend_tool_is_not_in_the_agent_toolbox() -> None:
+    assert amend_threat_model not in _BASE_TOOLS
 
 
 _BLACKBOX_MODEL = _MODEL.replace(

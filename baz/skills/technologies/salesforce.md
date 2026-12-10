@@ -62,3 +62,6 @@ Tooling: write a small script looping objects from `getConfigData` through
 - Reporting `getConfigData` object lists alone.
 - Objects intentionally public (knowledge articles, product catalog).
 - Dumping all records; stop at proof.
+
+## Tells from disclosed reports
+- **Custom Apex controllers on Experience Cloud sites** allowed switching record ownership and reading attachments with medical records (DoD). Enumerate the aura actions and test record ids from another account.

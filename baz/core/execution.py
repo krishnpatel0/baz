@@ -763,14 +763,16 @@ async def _exhausted_recovery(
 
 _WAITING_AUTO_RESUME_TIMEOUT_S = 300.0
 
-# The root of a live pentest never idles while the coverage matrix shows work:
-# when it parks (a text-only turn, or nothing left to wait on) it is resumed
-# with the remaining work after this long. BAZ_AUTOPILOT=off disables it.
+# The root of a live pentest never idles while hunting leads are open: when it
+# parks (a text-only turn, or nothing left to wait on) it is resumed with the
+# open leads after this long. BAZ_AUTOPILOT=off disables it.
 _AUTOPILOT_RESUME_S = 90.0
 
 _AUTOPILOT_MESSAGE = (
-    "[AUTOPILOT] The pentest is not finished, so you are resumed. Carry on with the "
-    "pentest loop in your root skill. Remaining work:\n{gaps}"
+    "[AUTOPILOT] You parked while hunting leads are still open, so you are resumed. "
+    "Give each open lead an owner who pushes it to proven impact or a clear dead end "
+    "(close a lead by tagging its note `closed`), or finish if you judge them done. "
+    "Open leads:\n{gaps}"
 )
 
 
@@ -800,10 +802,9 @@ async def _autopilot_note(
     if coordinator.budget_stopped or coordinator.reserve_stopped or coordinator.is_shutting_down:
         return None
     try:
-        from baz.tools.coverage.tools import get_coverage_entries
-        from baz.tools.finish.depth import depth_gaps
+        from baz.tools.notes.tools import open_leads
 
-        gaps = depth_gaps(context, get_coverage_entries())
+        gaps = open_leads()
     except Exception:  # noqa: BLE001 - autopilot is advisory
         logger.debug("autopilot gap check failed", exc_info=True)
         return None

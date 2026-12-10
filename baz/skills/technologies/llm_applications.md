@@ -266,3 +266,8 @@ Validate with the sink-specific skill (`xss`, `sql_injection`, `nosql_injection`
 - Paid: cross-user data access through retrieval or tools, indirect prompt injection causing actions or exfiltration in another user's session, SSRF/file access via tools, classic web bugs in the AI feature (IDOR on conversations, XSS in rendered markdown), leaked provider API keys that work.
 - Not paid on most programs: jailbreaks and harmful-content generation, hallucinations, system-prompt disclosure without secrets, prompt injection affecting only your own session.
 - Method and proof: `vulnerabilities/llm_prompt_injection`, `vulnerabilities/agentic_system_security`.
+
+## Tells from disclosed reports
+- **Invisible prompt injection** with Unicode tag characters in user content read by an AI assistant (HackerOne Hai).
+- **Local MCP servers without origin checks** can be reached through DNS rebinding (Burp MCP server SSRF).
+- Ask what the model can *do* (tools, browsing, internal APIs) and what data it can see. Impact comes from making it act or leak, not from the jailbreak itself.

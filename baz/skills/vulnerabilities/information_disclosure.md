@@ -239,3 +239,11 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Informative: versions, stack traces without secrets, internal IPs, `robots.txt`, usernames/emails already public, "verbose headers".
 - Paid: PII of other users, credentials/tokens/API keys that work, source code with secrets, other tenants' data.
+## Tells from disclosed reports
+- **The biggest payouts are credentials:** a GitHub token ($50k), a certificate in a git repo ($40k), Artifactory credentials on GitHub, CI logs (Travis), employees' public repos. Prove scope with one harmless call.
+- **Exposed internal services:** Jenkins, Grafana, Zeppelin ($35k), Presto, Kubernetes, Elasticsearch, Memcache, Spring Actuator ($12.5k), Confluence.
+- **Over-serialised responses:** JSON returning the whole model, including tokens (GitLab runner tokens, $12k), and invitee emails in mutation responses ($12.5k).
+- **Exports and zips** containing internal attachments (HackerOne $12.5k, $10k).
+- **Memory leaks from parsers** (librsvg leaking AWS keys, $8.8k). Converters return uninitialised memory.
+- **Cross-origin identity leaks:** cookie-dependent JS (`sw.js` user id), error- or timing-based oracles, discoverability bypasses through other clients.
+- **Not paid:** versions, stack traces without secrets, internal IPs, generic directory listings.

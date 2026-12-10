@@ -222,3 +222,11 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Low/none: DNS-only pingback from a link-preview bot or email scanner (check the source ASN), SSRF to arbitrary *external* hosts with no internal reach, open "fetch any URL" features documented as such.
 - High/critical: internal service response, cloud metadata role, internal admin panels, chaining to RCE (Redis/gopher, Docker API, kubelet).
+## Tells from disclosed reports
+- **Full-response SSRF pays most:** import-from-URL and "import as docs" (Dropbox via Google Drive $17.5k, Lark $5k), analytics or report generators (HackerOne $25k), file-storage proxies (`/api/file-storage?url=`).
+- **URL-shaped model fields set through import:** `remote_attachment_url` (GitLab $10k), `httpUrlToRepo` accepting `file://` ($22k). Look for every field that is later fetched.
+- **Third-party features you can reach:** Sentry source-code scraping with a DSN found in the CSP header ($3.5k), TURN servers relaying to internal addresses and metadata (Slack $3.5k), Matrix `preview_url` returning `og:title`.
+- **Renderers fetch for you:** PDF generators, Office thumbnails (Slack $4k), FFmpeg HLS, SVG/XXE, wkhtmltopdf.
+- **Filter bypasses that worked:** 301 redirect to internal, IP formatting, IPv4-mapped IPv6 (Cloudflare $7.5k), DNS rebinding.
+- **Blind SSRF needs a channel back** (title, status, size, timing, image dimensions) to show internal reach, or it's usually closed as low.
+- **Cloud metadata is the prize** when reachable (HelloSign AWS keys $4.9k). On serverless (Lambda) the credentials sit in env vars instead.

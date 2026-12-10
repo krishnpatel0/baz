@@ -221,3 +221,11 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: client-side-only effects (UI shows a discount the server recomputes), abuse that needs many real accounts or real payment fraud, "could" scenarios without the server accepting them.
 - Paid: server-confirmed financial impact, entitlement bypass, workflow skips on security-relevant steps (verification, approval, payment).
+## Tells from disclosed reports
+- **One-time actions that aren't.** Stripe's accept-fee-discount endpoint was called 30 times and gave 30 discounts ($5k). Gift cards, coupons, "free premium", email-verify rewards and referral bonuses: replay sequentially, then in parallel.
+- **State fields the client sends.** `admin_approval=APPROVED`, `effective_status=ACTIVE` skipped ad review and payment (Reddit, $5k). Edits after approval went live without re-review (inDriver Job). Resend writes with the state you want.
+- **Payment flows.** A double payout via PayPal (Coinbase, $10k), modified in-flight data to the payment provider (Valve, $7.5k), "pay an arbitrary amount to top up a wallet", a third-party `wallet_id` accepted (Zomato). Follow money through redirects to the PSP and back, and tamper with amounts, currency, ids and the callback.
+- **Client-side-only validation.** Links validated only in the browser, then shown in the *edit* view (Reddit scheduled posts). Check every render surface: edit, preview, email, export.
+- **Privacy side effects.** Changing email on Android unset "Protect your Tweets" ($2.9k). After every account change, recheck privacy and security settings.
+- **Invite and approval flows.** A limited user created referrals without permission. Edits bypassed approval. Leave-program plus invite tricks harvested private invites.
+- **Search widgets and caches** returned protected content (private tweets via search-widget preview caches).

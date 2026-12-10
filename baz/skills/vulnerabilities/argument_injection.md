@@ -188,3 +188,9 @@ to run once with a marker file in a temp directory only if the program allows RC
 ## Triage reality
 
 - Option interpreted but harmless (`--version` output) = proof of injection, low until an impactful option is shown; file write/read or command execution via the tool's options = high/critical.
+
+## Tells from disclosed reports
+- **Git:** `ref=--output=/tmp/file` in the search API (GitLab $12k), a directory named `--output=` in "download directory" (git archive, $12k), `http.<url>.*` config injection leading to SSRF.
+- **Shell strings built from names:** `gzip -dc #{archive_path}` ($33.5k).
+- **Chat or bot commands** passing arguments to `exec` (Nextcloud Talk `$(…)`).
+- Any value that looks like a ref, branch, filename, image name or hostname is a candidate. Lead with `-`/`--`.

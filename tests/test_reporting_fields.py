@@ -1781,7 +1781,12 @@ def test_update_drops_reasoning_left_behind_by_the_field_it_describes(
         encoding="utf-8"
     )
     assert "version banner is the only signal" not in markdown
-    assert "Dropped as superseded: confidence_rationale, cvss_breakdown" in markdown
+    # The revision history is internal: it is kept beside the raw evidence.
+    assert "Update History" not in markdown
+    internal = (run_dir / ".state" / "evidence" / "vuln-0009" / "internal-notes.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Dropped as superseded: confidence_rationale, cvss_breakdown" in internal
 
 
 def test_agent_revises_its_own_report_without_a_duplicate_verdict(

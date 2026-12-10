@@ -56,3 +56,9 @@ everything and forget the access rules.
 - Importing huge files to test limits (that is DoS — see `application_dos`).
 - Reading real secrets beyond what proves the class.
 - Reporting "CSV injection" in an export nobody opens in a spreadsheet.
+
+## Tells from disclosed reports
+- This feature family produced the highest web payouts in the library: GitLab import RCE ($33.5k), file read via bulk-import symlinks ($29k), import file read via a JSON schema `$ref` with open-uri ($16k), private objects via `issue_ids` ($20k), SSRF via `remote_attachment_url` ($10k), local repo import with `file://` ($22k).
+- **Exports leak too:** "Export as .zip" included internal attachments and activity (HackerOne $12.5k, $10k). Template copy leaked private data.
+- **Moves and copies** between projects re-resolve references (the UploadsRewriter traversal, $20k).
+- **Imported data is often rendered** (markdown, notes), so XSS and redaction bugs surface there too.

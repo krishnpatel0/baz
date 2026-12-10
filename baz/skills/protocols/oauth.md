@@ -231,3 +231,11 @@ Humans often use Burp's **EsPReSSO** (RUB-NDS) SSO extension for flow visualizat
 
 - Paid: code/token theft, account linking CSRF, IdP email trust → ATO.
 - Rejected: `state` missing on a login-only flow without a demonstrated linking/CSRF impact.
+
+## Tells from disclosed reports
+- **Code and token theft:** `redirect_uri` path traversal onto a page you control (pixiv $2k), a subdomain on the allow-list leaking its URL (Hostinger marketing subdomain, 1-click ATO), a Host header changing the redirect destination (Periscope), `response_type`/`response_mode` switching plus a postMessage or XSS leak (Reddit Apple sign-in).
+- **Unauthenticated dynamic client registration** with any `redirect_uri` (ReadMe OIDC `/oidc/reg`, critical).
+- **Trusted-by-default apps skip consent,** so a group owner can mint tokens for a targeted user (GitLab $5.6k).
+- **Integration connect flows** with `state` not bound to the user (HackerOne Slack CSRF).
+- **Codes reusable or checked against the wrong expiry column** (Taskcluster, $2k). Races on code exchange.
+- **Social tokens from other apps accepted** server-side (Reverb Facebook token, full ATO).

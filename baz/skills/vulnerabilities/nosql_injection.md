@@ -286,3 +286,7 @@ DoS surface (use only with explicit authorization scope):
 
 - Paid: auth bypass, data extraction across users, `$where`/server-side JS execution.
 - Rejected: operator injection that only changes your own results.
+
+## Tells from disclosed reports
+- **Query objects passed through GraphQL or JSON** into matching libraries: sift `$where` compiled with `new Function` (Taskcluster unauthenticated RCE, $12k). Mongo-style operators in `filter`, `where` and `query` arguments.
+- Try operator keys (`$where`, `$ne`, `$gt`, `$regex`, `$expr`) wherever a filter takes a JSON object.

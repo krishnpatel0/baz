@@ -11,6 +11,7 @@ import pytest
 from baz.report.writer import (
     atomic_write_text,
     read_run_record,
+    render_internal_notes_md,
     render_vulnerability_md,
     write_executive_report,
     write_run_record,
@@ -112,7 +113,9 @@ def test_render_vulnerability_md_includes_dependency_fields() -> None:
     assert "**CWE:** CWE-94" in md
     assert "**Fix Effort:** Trivial" in md
     assert "## Evidence" in md
-    assert "## Assumptions" in md
+    # The testing boundary is analyst material: it lives in the internal notes,
+    # not in the report a hunter pastes.
+    assert "## Assumptions" not in md
 
 
 def test_render_vulnerability_md_poc_code_cannot_break_out_of_fence() -> None:
@@ -241,28 +244,34 @@ def test_write_executive_report_writes_markdown(tmp_path: Path) -> None:
     assert "Scan complete. No critical issues." in content
 
 
-def test_render_vulnerability_md_surfaces_calibration_metadata() -> None:
-    """Confidence, the case against the finding, and retest status are part of
-    the deliverable — storing them without rendering hides the reasoning."""
-    md = render_vulnerability_md(
-        {
-            "id": "vuln-0009",
-            "title": "SSRF in URL preview",
-            "severity": "high",
-            "timestamp": "2026-07-02 10:00:00 UTC",
-            "description": "Fetches user-supplied URLs.",
-            "confidence": "medium",
-            "counterevidence": "Egress appears filtered at the network layer.",
-            "confidence_rationale": "Reproduced once out of three attempts.",
-            "severity_change_conditions": "Critical if egress filtering is removed.",
-            "remediation_steps": "Allowlist destinations.",
-            "fix_verification": "Not retested.",
-        }
-    )
+def test_calibration_metadata_goes_to_the_internal_notes() -> None:
+    """Confidence shows in the submitted report; the case against the finding,
+    the rationale and retest status are analyst material in the internal notes,
+    so the report is ready to paste without stripping anything."""
+    report = {
+        "id": "vuln-0009",
+        "title": "SSRF in URL preview",
+        "severity": "high",
+        "timestamp": "2026-07-02 10:00:00 UTC",
+        "description": "Fetches user-supplied URLs.",
+        "confidence": "medium",
+        "counterevidence": "Egress appears filtered at the network layer.",
+        "confidence_rationale": "Reproduced once out of three attempts.",
+        "severity_change_conditions": "Critical if egress filtering is removed.",
+        "remediation_steps": "Allowlist destinations.",
+        "fix_verification": "Not retested.",
+    }
+    md = render_vulnerability_md(report)
+    internal = render_internal_notes_md(report)
 
     assert "**Confidence:** Medium" in md
-    assert "## Counterevidence" in md
-    assert "Egress appears filtered at the network layer." in md
-    assert "## Confidence Rationale" in md
-    assert "## What Would Change This Severity" in md
-    assert "## Fix Verification" in md
+    for heading in (
+        "Counterevidence",
+        "Confidence Rationale",
+        "What Would Change This Severity",
+        "Fix Verification",
+        "Analyst Notes",
+    ):
+        assert f"## {heading}" not in md
+        assert f"## {heading}" in internal
+    assert "Egress appears filtered at the network layer." in internal

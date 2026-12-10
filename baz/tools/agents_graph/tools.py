@@ -534,10 +534,10 @@ async def create_agent(
         name: Human-readable child name (used in graph views and
             ``send_message_to_agent`` flows).
         task: Specific objective. Be concrete — what to test, what
-            success looks like, any constraints. Name the target the
-            child should call ``get_threat_model`` on, and any shared
-            state it should build on rather than rediscover — what
-            recon already mapped, which surfaces are already covered.
+            success looks like, any constraints. Name the target, the
+            feature or lead it owns, and any shared state it should
+            build on rather than rediscover — what recon already
+            mapped, which leads are already open (notes tagged lead).
             A child that is not told what is already known repeats it.
         inherit_context: Default ``True``. The child receives a condensed
             slice of your history as background (your latest checkpoint

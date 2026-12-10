@@ -260,11 +260,15 @@ def test_missing_skill_is_skipped(tmp_path: Path) -> None:
     assert load_skills(["does_not_exist"]) == {}
 
 
-def test_resolve_skills_always_includes_analysis_baseline() -> None:
+def test_resolve_skills_always_includes_the_hunting_baseline() -> None:
     resolved = _resolve_skills(requested=None)
 
-    assert "analysis/counterevidence" in resolved
+    # Agents that file carry the hunting method and the severity rubric; the
+    # counterevidence pass loads on demand before the first filing.
+    assert "analysis/disclosed_patterns" in resolved
+    assert "analysis/creative_hunting" in resolved
     assert "analysis/severity_calibration" in resolved
+    assert "analysis/counterevidence" not in resolved
 
 
 def test_resolve_skills_adds_diff_mode_only_when_diff_scoped() -> None:

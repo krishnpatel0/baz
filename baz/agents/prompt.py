@@ -62,9 +62,11 @@ def _resolve_skills(
        is the fallback and loads on demand.
     4. ``tooling/python`` (always — Python runs through ``exec_command``;
        sandbox scripts can import ``caido_api`` for Caido automation).
-    5. ``analysis/counterevidence`` and ``analysis/severity_calibration``
-       (always — closure discipline and severity rubric apply to every
-       agent that can open or close a candidate, or file a report).
+    5. ``analysis/severity_calibration`` for agents that file reports, and
+       the hunting method (``analysis/disclosed_patterns``,
+       ``analysis/creative_hunting``) for the root and every agent that hunts.
+       ``analysis/counterevidence`` and ``reconnaissance/version_hunting``
+       load on demand.
     6. ``coordination/root_agent`` for the root agent only — orchestration
        guidance for delegating to specialist subagents.
     7. Whitebox-specific skills if applicable, including
@@ -87,13 +89,11 @@ def _resolve_skills(
     if browser:
         ordered.append("tooling/chrome_devtools")
     ordered.append("tooling/python")
-    # Version hunting is the recon-phase bridge into the 1-day engine: it
-    # teaches tech_detect -> cve_queue, which are otherwise two tools an agent
-    # has no reason to know go together. Small, and it prevents the exact
-    # failure seen on a live run — tools registered but never called.
-    ordered.append("reconnaissance/version_hunting")
-    ordered.append("analysis/counterevidence")
-    if files_reports:
+    # Filing discipline is for agents that file. Version hunting and the
+    # counterevidence pass are loaded on demand (the reporting guide and the
+    # 1-day agent name them), so every other call carries the hunting method
+    # instead of closure rules.
+    if files_reports and not is_root:
         ordered.append("analysis/severity_calibration")
     # Hunting guidance is for hunters. Both skills change which mutations an
     # agent tries, which is the difference between testing the feature and
@@ -102,9 +102,13 @@ def _resolve_skills(
     # skill; root always gets them, since it directs the hunt.
     # Callers pass a bare skill name ("sql_injection") or a categorised one
     # ("vulnerabilities/sql_injection"); both mean the agent is hunting.
-    if is_root or any(
-        name.startswith("vulnerabilities/") or name.split("/")[-1] in _VULNERABILITY_SKILL_NAMES
-        for name in ordered
+    if (
+        is_root
+        or files_reports
+        or any(
+            name.startswith("vulnerabilities/") or name.split("/")[-1] in _VULNERABILITY_SKILL_NAMES
+            for name in ordered
+        )
     ):
         ordered.append("analysis/disclosed_patterns")
         ordered.append("analysis/creative_hunting")

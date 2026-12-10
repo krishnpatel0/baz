@@ -426,7 +426,7 @@ async def run_baz_scan(
     mcp_status_sink: McpStatusSink | None = None,
     root_finish_tool: Tool = finish_scan,
     report_tool: Tool = create_vulnerability_report,
-    coverage_tools: bool = True,
+    coverage_tools: bool = False,
     subagent_turn_limits: Mapping[str, int] | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
 ) -> RunResultBase | None:

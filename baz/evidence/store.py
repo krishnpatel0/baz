@@ -75,6 +75,75 @@ _PAYLOAD_SUFFIXES = frozenset(
 )
 
 
+RAW_EVIDENCE_DIRNAME = ".state/evidence"
+"""Where the machinery behind a finding lives: ``finding.json``, ``timeline.md``,
+raw ``.http`` exchanges, captured data samples, helper scripts and internal notes.
+The finding folder itself holds only what a hunter submits."""
+
+_SUBMISSION_MEDIA = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm"})
+_POC_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".js", ".rb", ".go", ".php", ".pl"})
+_POC_PAGE_SUFFIXES = frozenset({".html", ".htm", ".svg"})
+_POC_NAME = re.compile(r"poc|exploit|repro", re.IGNORECASE)
+_MAX_POC_SCRIPTS = 2
+
+
+def raw_evidence_dir(root: Path) -> Path:
+    """The internal store for a finding folder ``<run>/vulnerabilities/<id>``."""
+    return root.parent.parent / RAW_EVIDENCE_DIRNAME / root.name
+
+
+def bundle_record_file(root: Path, name: str) -> Path:
+    """``finding.json`` or ``timeline.md``: the raw store first, the folder for old runs."""
+    raw = raw_evidence_dir(root) / name
+    return raw if raw.is_file() else root / name
+
+
+def _submission_keep(root: Path) -> set[str]:
+    """The files a triager needs: the report, the pictures, the PoC itself.
+
+    Mirrors what hunters actually submit: the report, its screenshots (and a
+    recording if one exists), one runnable PoC script (two at most, preferring
+    files named poc/exploit/repro), and an HTML/SVG page when the PoC is a page
+    (CSRF, clickjacking, postMessage). Raw request/response pairs, timelines,
+    manifests, data samples and helper scripts move to the raw store.
+    """
+    files = [path for path in sorted(root.iterdir()) if path.is_file()]
+    keep = {
+        path.name
+        for path in files
+        if path.suffix.lower() in _SUBMISSION_MEDIA | _POC_PAGE_SUFFIXES
+        or (path.suffix.lower() == ".md" and path.stem == root.name)
+    }
+    scripts = [path for path in files if path.suffix.lower() in _POC_SCRIPT_SUFFIXES]
+    preferred = [path for path in scripts if _POC_NAME.search(path.name)] or scripts[:1]
+    keep.update(path.name for path in preferred[:_MAX_POC_SCRIPTS])
+    return keep
+
+
+def curate_for_submission(root: Path) -> list[str]:
+    """Move everything a triager does not need out of the finding folder.
+
+    Returns the names moved. Safe to call repeatedly: later evidence written into
+    the folder is curated again the next time the report is rendered.
+    """
+    if not root.is_dir():
+        return []
+    keep = _submission_keep(root)
+    raw = raw_evidence_dir(root)
+    moved: list[str] = []
+    for path in sorted(root.iterdir()):
+        if not path.is_file() or path.name in keep:
+            continue
+        raw.mkdir(parents=True, exist_ok=True)
+        try:
+            path.replace(raw / path.name)
+        except OSError:
+            logger.debug("could not move %s to the raw evidence store", path, exc_info=True)
+            continue
+        moved.append(path.name)
+    return moved
+
+
 def _slug(value: str, *, limit: int = 60) -> str:
     cleaned = _SLUG_RE.sub("-", value.lower()).strip("-")
     return (cleaned or "finding")[:limit]
@@ -251,8 +320,10 @@ class EvidenceBundle:
                 "captures": [capture.to_wire() for capture in self.captures],
             },
         }
-        _write_json(self.root / "finding.json", payload)
-        _write_text(self.root / "timeline.md", self._render_timeline())
+        raw = raw_evidence_dir(self.root)
+        raw.mkdir(parents=True, exist_ok=True)
+        _write_json(raw / "finding.json", payload)
+        _write_text(raw / "timeline.md", self._render_timeline())
         return self.root
 
     def _render_timeline(self) -> str:
@@ -321,7 +392,7 @@ def reopen_bundle(run_dir: Path, finding_id: str, title: str) -> EvidenceBundle:
     """
     bundle = open_bundle(run_dir, finding_id, title)
     bundle.events.clear()
-    record_path = bundle.root / "finding.json"
+    record_path = bundle_record_file(bundle.root, "finding.json")
     try:
         sealed = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -338,7 +409,7 @@ def reopen_bundle(run_dir: Path, finding_id: str, title: str) -> EvidenceBundle:
             )
         except (KeyError, TypeError, ValueError):
             continue
-    timeline = bundle.root / "timeline.md"
+    timeline = bundle_record_file(bundle.root, "timeline.md")
     if timeline.is_file():
         for line in timeline.read_text(encoding="utf-8", errors="replace").splitlines():
             match = re.match(r"^- `([^`]+)` (.*)$", line)

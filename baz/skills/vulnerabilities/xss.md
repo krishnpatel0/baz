@@ -375,3 +375,12 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: self-XSS, XSS on sandboxed/user-content domains, `alert` only in your own preview, XSS needing unrealistic interaction, payload reflected but blocked by CSP with no bypass.
 - Higher: stored over reflected, admin/staff context, no interaction, chained to ATO.
+## Tells from disclosed reports
+- **The top-paid XSS sits in markdown and rich-text extensions:** reference filters, redaction, custom emoji, quick commands, link-style escapes, Mermaid prototype pollution, Kroki attributes (GitLab, $13–16k). Each extension is its own parser. Test them one at a time.
+- **React and Vue still pass `javascript:`** in `href`/`src` (Steam chat `[url]`, $7.5k). Rich text and BBCode that map to links are the way in.
+- **Sanitizer differentials:** `<iframe <><a href=javascript&colon;…>` (wordpress.com), CSS escapes plus `cid:` URLs (HEY, $5k), an entity declaration disabling the SVG whitelist (Shopify, $5k), `data:image/svg+xml` opened directly in the origin (Shopify, $5.3k).
+- **Cookie-reflected XSS plus a cookie setter** (Grammarly `/cookies`, Yelp `?canary=`). Find cookies echoed into the DOM, then any way to set them.
+- **Third-party gadgets:** old Swagger-UI `?configUrl=data:` (Shopify Jamf, $9.4k), Marketo or Wistia message listeners, Convertro hash parameters.
+- **Blind XSS into staff views:** support-chat filenames, address fields, report names, profile names, User-Agent. Use an OOB callback payload.
+- **OAuth and login `next`/`redirect_uri` accepting `javascript:`** (Uber login $3k, MoPub).
+- **Self-chosen identifiers rendered raw:** user-created UUIDs or handles (Upserve), deeplink `text=` parameters (Twitter DMs).

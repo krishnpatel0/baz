@@ -108,27 +108,24 @@ def _descriptions(tools: list[Any]) -> list[str]:
     return [t.description for t in tools if isinstance(t, FunctionTool)]
 
 
-def test_coverage_tools_can_be_turned_off() -> None:
+def test_coverage_tools_are_off_by_default_and_can_be_turned_on() -> None:
     coverage = {"record_coverage", "update_coverage", "list_coverage"}
     for is_root in (True, False):
-        on = factory.build_baz_agent(is_root=is_root, is_whitebox=True)
-        off = factory.build_baz_agent(is_root=is_root, is_whitebox=True, coverage_tools=False)
+        on = factory.build_baz_agent(is_root=is_root, is_whitebox=True, coverage_tools=True)
+        off = factory.build_baz_agent(is_root=is_root, is_whitebox=True)
         assert coverage <= {t.name for t in on.tools}
         assert not coverage & {t.name for t in off.tools}
         assert isinstance(on.instructions, str)
         assert isinstance(off.instructions, str)
         assert "- COVERAGE" in on.instructions
-        assert "## Recording Closure" in on.instructions
         assert not any(name in off.instructions for name in coverage)
         on_descriptions = "\n".join(_descriptions(on.tools))
         off_descriptions = "\n".join(_descriptions(off.tools))
-        if is_root:
-            assert "Coverage reconciliation" in on_descriptions
-            assert "Coverage reconciliation" not in off_descriptions
+        assert "Coverage reconciliation" not in on_descriptions
         assert not any(name in off_descriptions for name in coverage)
 
-    diff_on = factory.build_baz_agent(is_root=True, is_diff_scoped=True)
-    diff_off = factory.build_baz_agent(is_root=True, is_diff_scoped=True, coverage_tools=False)
+    diff_on = factory.build_baz_agent(is_root=True, is_diff_scoped=True, coverage_tools=True)
+    diff_off = factory.build_baz_agent(is_root=True, is_diff_scoped=True)
     assert isinstance(diff_on.instructions, str)
     assert isinstance(diff_off.instructions, str)
     assert "Record coverage per changed component" in diff_on.instructions

@@ -182,3 +182,9 @@ header gets its own cache key.)
 - Deception: the cached page must contain another user's sensitive data and be fetchable unauthenticated — show both.
 - Always use a cache buster on your own tests and purge/expire what you poisoned.
 
+
+## Tells from disclosed reports
+- **Normalisation mismatches:** `\` treated as `/` by the CDN but 404 at the origin made every asset blockable (Shopify $3.8k). Path manipulation poisoned affiliate links.
+- **Stored XSS via poisoning** on login pages (PayPal $18.9k, then a $20k bypass).
+- **Deception:** authenticated pages cached under static-looking paths leaked PII and CSRF tokens (Shopify, Zendesk).
+- **Host and X-Forwarded-Host** poisoning (New Relic, Inflection). Unkeyed headers are the classic entry.

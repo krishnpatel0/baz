@@ -64,3 +64,8 @@ nmap -sV -Pn -p <ports> --script "banner,(default and safe)" <ip> -oN nmap.txt
 - Brute-forcing credentials on services.
 - Reporting open ports/banners (SSH, RDP, HTTPS) without an access issue.
 - Testing IPs not tied to the program (shared hosting, CDN edges).
+
+## Tells from disclosed reports
+- **Paid exposures:** Zeppelin ($35k), open prod Jenkins ($15k), Grafana dashboards ($10k), Spring Actuator ($12.5k, including ATO via heapdump or sessions), the Kubernetes API ($25k), Presto, Selenoid (LFR/SSRF), Tarantool, Memcache, Elasticsearch, JMX, the Cortex API, Confluence.
+- **Debug surfaces in production:** PhpDebugBar (Uber admin takeover), Werkzeug console, Laravel Ignition and Telescope.
+- Prove it with one read-only call that shows scope (a job list, a dashboard name, the cluster version). Don't change anything.

@@ -196,3 +196,7 @@ Decode first: `jwt_tool <token>` (header `alg`, `kid`, `jku`, `x5u`, claims, `ex
 
 - Low/informative: tokens without `exp` but revoked server-side, long-lived sessions alone, username enumeration on login.
 - Critical: signature bypass, cracked secret, key confusion, forging another user's session.
+## Tells from disclosed reports
+- **Weak or default signing secrets** for Flask, Redash, Rails and JWT HS256 forged sessions as any user (full compromise). Algorithm confusion (8x8 `connect`, $1.3k).
+- **Missing signature verification** in OIDC or ID4me plugins (Nextcloud $2.5k).
+- **Leaked internal JWTs** (gitlab-workhorse, $10k), and JWTs exposed to the wrong role in integrations (HackerOne Jira plugin, $3k).

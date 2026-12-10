@@ -128,3 +128,21 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - Testing on accounts you don't own, or requesting resets for real users' addresses — never.
 - Brute-forcing OTPs at volume against production without program permission; prove the missing limit with a bounded sample (e.g., 50 attempts, last one correct).
 - Calling it ATO when you only reached a low-privilege session for a different flow; name what you actually obtained.
+
+## Tells from disclosed reports
+- **Reset and recovery flows dominate:** reset without interaction ($35k), a leaked reset token ($10k), a token leaking in a security-challenge flow ($15.3k), recovery auth bypass ($12k), a 0-click reset orchestrator (Remitly 2025). Walk each step with two accounts and carry ids and tokens across.
+- **Every path that binds an email:** email change without verification (Reddit $5k), a race on verify plus change (Shopify $15k), invites without verification (Shopify Partners 2025), SCIM provisioning onto existing users (HackerOne 2025), `provisionuser` (Insightly).
+- **Social login:** tokens from another app accepted (Reverb), Cognito attributes changed directly (Flickr), Apple sign-in code theft via response-type switch plus postMessage (Reddit).
+- **Host header in reset or OAuth links** (Periscope ATO).
+- **Weak framework secrets** (Flask/Redash session forgery), or `bot_key` `1-` matching any user.
+- **Sessions that outlive logout, password change or provider disconnect** pay little alone. Mention them as impact amplifiers.
+
+## Email-address parser discrepancies (modern ATO vector)
+The identity check, the mail library and the SSO provider often parse one address three different ways. Aim for an address the *check* accepts as `@victim-org.com` while the mail goes to you, then use it wherever an email binds identity or org membership: signup with domain auto-join, invite accept, SSO just-in-time provisioning, email change, "verify your work email".
+- Encoded words: `=?utf-8?q?attacker=40evil.com?=@victim-org.com`, `=?x?q?attacker=40evil.com=3e=00?=@victim-org.com`, with base64 variants `=?utf-8?b?…?=`.
+- Quoted local parts: `"attacker@evil.com"@victim-org.com`, `"victim-org.com"@evil.com`.
+- Comments and routes: `attacker@evil.com(@victim-org.com)`, `@victim-org.com:attacker@evil.com`.
+- Separators and nulls: `attacker@evil.com%00@victim-org.com`, `attacker@evil.com%0a@victim-org.com`, `attacker@evil.com,victim@victim-org.com`.
+- Unicode and punycode domains, a trailing dot `victim-org.com.`, uppercase, and plus or dot variants that collide with an existing user.
+
+Signals: the app shows one address and mail arrives at another; an org auto-join or "verified domain" badge granted to your address; duplicate accounts for what should be one identity.

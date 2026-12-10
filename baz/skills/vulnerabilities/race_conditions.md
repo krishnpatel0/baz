@@ -221,3 +221,9 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected: duplicate likes/follows/votes with no business impact, races that only create duplicate harmless rows.
 - Paid: money/credit duplication, limit bypass on paid features, auth/verification bypass, 2FA/OTP rate-limit bypass.
+## Tells from disclosed reports
+- **Identity races pay most:** verify-email for your address in parallel with changing it to the victim's (Shopify store takeover, $15.25k).
+- **Money and limits:** gift cards (Reverb), coupons over the redemption limit (Stripe, Dropbox), fee discounts, faucets, "infinite diamonds" on email activation, free premium days, retest payments.
+- **Membership:** joining groups, undeletable members, subdomain limits.
+- **OAuth:** a race in code exchange gave multiple valid sessions (Razer).
+- Use the single-packet technique (HTTP/2) so the requests land inside the same window.

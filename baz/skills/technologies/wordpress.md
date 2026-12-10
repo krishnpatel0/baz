@@ -84,3 +84,9 @@ obtain test accounts). Most plugin bugs are "Subscriber can do X".
 - Version-matched CVEs reported without reproduction (backports and patched forks exist).
 - Brute-forcing wp-login/xmlrpc credentials on production.
 - Running the install wizard on an exposed `install.php` beyond confirming the page is reachable — report, don't take over.
+
+## Tells from disclosed reports
+- **SSO plugins don't close the old doors:** OneLogin users got the default password `@@@nopass@@@`, and `xmlrpc.php` still honoured it (Uber $7k). The plugin's own login bypass gave $10k.
+- **Unauthenticated `admin-ajax.php` actions** in plugins (Formidable Pro preview, shortcode SQLi, Grab $4.5k).
+- **Setup and install pages left open** (DoD WordPress takeover via the setup configuration).
+- `/wp-json/wp/v2/users` and `xmlrpc.php` pingbacks alone are usually rejected.

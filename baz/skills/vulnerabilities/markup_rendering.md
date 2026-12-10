@@ -101,3 +101,9 @@ turn "harmless attributes" into script (`xss` §DOM clobbering).
 - IBB #2438265 — RCE via `.rdoc_options` in RDoc (CVE-2024-27281).
 - GitHub #1619604 — unauthenticated DoS through the markdown API.
 - Shopify #2509022 — XSS via markdown image rendering in an AI chat bot greeting.
+
+## Tells from disclosed reports
+- **GitLab paid $5–16k repeatedly for:** DesignReferenceFilter unescaping, Kroki `lang` attribute injection, redaction of references, custom emoji, notes, Mermaid prototype pollution, quick commands echoing contact names, RDoc wiki pages.
+- **Kramdown inline options** set a formatter class, giving RCE ($20k). Other markup gems (WikiCloth plus rubyluabridge) gave RCE.
+- **Link escaping edge cases** (`\` in `<http://…>` links) and spoofed React objects in JSON (HackerOne $5k).
+- **Edit, preview and scheduled views** use different code paths from the live view (Reddit scheduled posts).

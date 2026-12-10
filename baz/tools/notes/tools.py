@@ -147,6 +147,26 @@ def _filter_notes(
     return filtered
 
 
+LEAD_TAGS = frozenset({"lead", "primitive"})
+"""Notes carrying one of these tags are hunting leads: a tell worth chasing or a
+small confirmed weakness kept for chaining. A lead stays open until a note
+update adds the ``closed`` tag (reached impact, filed, or understood dead end)."""
+
+
+def open_leads(limit: int = 30) -> list[str]:
+    """Titles of lead and primitive notes nobody has closed yet, newest first."""
+    with _notes_lock:
+        items = list(_notes_storage.values())
+    leads = [
+        note
+        for note in items
+        if LEAD_TAGS.intersection(note.get("tags") or [])
+        and "closed" not in (note.get("tags") or [])
+    ]
+    leads.sort(key=lambda note: note.get("created_at", ""), reverse=True)
+    return [str(note.get("title") or "untitled lead") for note in leads[:limit]]
+
+
 def unseen_alerts(
     reader_id: str | None, seen: dict[str, str], limit: int
 ) -> tuple[list[dict[str, Any]], int]:

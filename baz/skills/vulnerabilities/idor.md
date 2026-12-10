@@ -295,3 +295,13 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 
 - Rejected or downgraded: unguessable UUIDs with no leak source ("theoretical"), objects that are public by design, ids only of your own two accounts with no path to real ids, self-IDOR (A changing A).
 - Raises severity: write/delete over read, PII/financial data, cross-tenant (org) boundary, no auth required, ids enumerable or leaked elsewhere.
+## Tells from disclosed reports
+Hints from the 15k-report library, not rules. Use them to spot leads faster.
+- **Ids leak from other features.** Spotlight ids appeared in share URLs and fed a delete mutation (Snapchat, $15k). Look in share links, profiles, notifications, emails, exports and websockets for other users' ids, then use them in *your own* write actions.
+- **Search, export and listing endpoints with a tenant parameter** (`/bugs.json` with `organization_id` plus a free-text query) dump other tenants' rows. Check the query, not just the page.
+- **The same id type, checked in one form and not another.** File ids were blocked in submit and edit, but accepted in "summary report". Find every feature that accepts that id type.
+- **GraphQL operations by name:** `BillDetails`/`BillingDocumentDownload` (Shopify, $5k), mod-log queries by `subredditName`, `AddTagToAssets`. Enumerate operation names from JS bundles and call each with another tenant's id.
+- **Actions on hidden objects return them.** Liking a hidden comment by id returned its text. Cheap actions (like, react, report, bookmark) are read oracles.
+- **Internal or v3 APIs** (`internal_api`, mobile endpoints) skip the checks the web UI has. New Relic had about ten IDORs and repeated "bypass of fix" reports.
+- **Session misbinding.** The account to act on came from the body (`email`, `authPW`, `user_id`) rather than the session (Firefox account destroy, Snapchat OTP logout). Swap identifiers while keeping your session.
+- **Removal doesn't revoke.** After leaving a program, team or org, old object URLs still answered. Replay them.

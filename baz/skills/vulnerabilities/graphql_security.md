@@ -180,3 +180,11 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - Introspection enabled alone is informative on most programs; field suggestions alone too.
 - Paid: what the schema lets you reach — IDOR, auth bypass, injection, rate-limit bypass on OTP/login.
 
+
+## Tells from disclosed reports
+- **Type objects disclose private fields to anyone:** HackerOne's Team and SurveyRatingItem leaked `private_comment`, `report_sources`, `vpn_suspended` and counts ($2.5k each). `gid://` node lookups gave $25k. Query `node(id:)` with other types' gids and ask for every field.
+- **Undocumented mutations:** Shopify `fileCopy` across stores ($2k), `AdminGenerateSessionPayload` leaked to staff without permission. Harvest names from JS bundles and field suggestions.
+- **Arguments passed to backends:** `filter` into sift `$where` (RCE $12k), `sort_query` into Elasticsearch painless ($7k), `source` URLs (SSRF, EXNESS $3k).
+- **GraphQL via GET** allows CSRF on mutations (GitLab $3.37k).
+- **Mutation responses leak** (SaveCollaborators returned invitee emails, $12.5k).
+- **Aliasing and batching** bypass per-request rate limits on OTP or phone verification.

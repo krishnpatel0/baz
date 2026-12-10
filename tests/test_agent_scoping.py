@@ -23,7 +23,9 @@ def _names(agent: Any) -> set[str]:
 
 def test_root_keeps_everything() -> None:
     names = _names(build_baz_agent(name="r", is_root=True))
-    assert {"save_threat_model", "browser_navigate", "list_mcps"} <= names
+    assert {"create_agent", "browser_navigate", "list_mcps"} <= names
+    # Bookkeeping tools were removed from the agent toolbox: leads live in notes.
+    assert not {"save_threat_model", "record_surface", "coverage_matrix", "create_todo"} & names
 
 
 def test_mcp_tools_kept_without_connections() -> None:
@@ -35,8 +37,8 @@ def test_mcp_tools_kept_without_connections() -> None:
 def test_web_child_keeps_browser_and_proxy() -> None:
     names = _names(build_baz_agent(name="x", skills=["vulnerabilities/xss"], is_root=False))
     assert {"browser_navigate", "devtools", "list_requests"} <= names
-    assert "save_threat_model" not in names
-    assert "amend_threat_model" in names
+    assert "amend_threat_model" not in names
+    assert {"create_note", "list_notes"} <= names
 
 
 def test_child_without_skills_keeps_browser() -> None:
@@ -62,7 +64,7 @@ def test_recon_child_files_nothing_and_skips_browser_guide() -> None:
     assert "create_vulnerability_report" not in names
     assert "reporting_guide" not in names
     assert "browser_navigate" not in names
-    assert "record_surface" in names
+    assert "create_note" in names
 
 
 def test_report_tools_are_slim_and_the_guide_is_full() -> None:
