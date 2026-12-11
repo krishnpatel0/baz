@@ -22,6 +22,7 @@ from agents.model_settings import ModelSettings
 from agents.models.fake_id import FAKE_RESPONSES_ID
 from agents.models.interface import Model, ModelProvider
 from agents.models.multi_provider import MultiProvider
+from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
 from agents.retry import (
     ModelRetryBackoffSettings,
@@ -44,7 +45,9 @@ from baz.config.loader import load_settings
 from baz.config.tool_call_arguments import repair_input
 from baz.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
 from baz.config.tool_call_limits import TurnToolCallLimiter
+from baz.config.tool_images import lift_tool_images
 from baz.llm import request_log
+from baz.llm.throttle import model_call_slot
 
 
 if TYPE_CHECKING:
@@ -282,8 +285,10 @@ class _TurnGuardModel(Model):
         stream_idle_timeout: float | None = None,
         first_event_timeout: float | None = None,
         total_timeout: float | None = None,
+        lift_tool_images: bool = False,
     ) -> None:
         self._inner = inner
+        self._lift_tool_images = lift_tool_images
         self._max_tool_calls_per_turn = max_tool_calls_per_turn
         self._stream_idle_timeout = stream_idle_timeout
         self._first_event_timeout = first_event_timeout
@@ -291,6 +296,12 @@ class _TurnGuardModel(Model):
 
     def _limiter(self) -> TurnToolCallLimiter:
         return TurnToolCallLimiter(self._max_tool_calls_per_turn)
+
+    def _prepare(self, model_input: str | list[TResponseInputItem]) -> str | list[Any]:
+        sanitized = _sanitize_input(model_input)
+        if self._lift_tool_images and isinstance(sanitized, list):
+            sanitized = lift_tool_images(sanitized)
+        return sanitized
 
     def _log_dropped(self, limiter: TurnToolCallLimiter) -> None:
         if limiter.dropped:
@@ -320,23 +331,24 @@ class _TurnGuardModel(Model):
         conversation_id: str | None,
         prompt: ResponsePromptParam | None,
     ) -> ModelResponse:
-        sanitized = _sanitize_input(input)
+        sanitized = self._prepare(input)
         rewriter = TurnCallIdRewriter(sanitized)
         system_instructions, sanitized = _split_cached_prefix(
             system_instructions, sanitized, model_settings
         )
-        response = await self._inner.get_response(
-            system_instructions,
-            cast("str | list[TResponseInputItem]", sanitized),
-            model_settings,
-            tools,
-            output_schema,
-            handoffs,
-            tracing,
-            previous_response_id=previous_response_id,
-            conversation_id=conversation_id,
-            prompt=prompt,
-        )
+        async with model_call_slot():
+            response = await self._inner.get_response(
+                system_instructions,
+                cast("str | list[TResponseInputItem]", sanitized),
+                model_settings,
+                tools,
+                output_schema,
+                handoffs,
+                tracing,
+                previous_response_id=previous_response_id,
+                conversation_id=conversation_id,
+                prompt=prompt,
+            )
         limiter = self._limiter()
         response.output = limiter.filter_items(rewriter.rewrite_items(list(response.output)))
         self._log_dropped(limiter)
@@ -356,33 +368,34 @@ class _TurnGuardModel(Model):
         conversation_id: str | None,
         prompt: ResponsePromptParam | None,
     ) -> AsyncIterator[TResponseStreamEvent]:
-        sanitized = _sanitize_input(input)
+        sanitized = self._prepare(input)
         rewriter = TurnCallIdRewriter(sanitized)
         system_instructions, sanitized = _split_cached_prefix(
             system_instructions, sanitized, model_settings
         )
         limiter = self._limiter()
-        stream = self._inner.stream_response(
-            system_instructions,
-            cast("str | list[TResponseInputItem]", sanitized),
-            model_settings,
-            tools,
-            output_schema,
-            handoffs,
-            tracing,
-            previous_response_id=previous_response_id,
-            conversation_id=conversation_id,
-            prompt=prompt,
-        )
-        async for event in _with_timeouts(
-            stream,
-            idle=self._stream_idle_timeout,
-            first_event=self._first_event_timeout,
-            total=self._total_timeout,
-        ):
-            guarded = _guard_event(event, rewriter, limiter)
-            if guarded is not None:
-                yield guarded
+        async with model_call_slot():
+            stream = self._inner.stream_response(
+                system_instructions,
+                cast("str | list[TResponseInputItem]", sanitized),
+                model_settings,
+                tools,
+                output_schema,
+                handoffs,
+                tracing,
+                previous_response_id=previous_response_id,
+                conversation_id=conversation_id,
+                prompt=prompt,
+            )
+            async for event in _with_timeouts(
+                stream,
+                idle=self._stream_idle_timeout,
+                first_event=self._first_event_timeout,
+                total=self._total_timeout,
+            ):
+                guarded = _guard_event(event, rewriter, limiter)
+                if guarded is not None:
+                    yield guarded
         self._log_dropped(limiter)
 
 
@@ -617,6 +630,9 @@ class BazProvider(MultiProvider):
         idle_timeout = float(llm.stream_idle_timeout) or None
         first_event_timeout = float(llm.stream_first_event_timeout) or None
         total_timeout = float(llm.stream_total_timeout) or None
+        # Chat Completions tool messages are text-only: tool images must travel
+        # in a user message instead (LiteLLM and the Responses API keep them).
+        chat_completions = False
         if slug:
             # The ChatGPT subscription backend is always streamed; it has no
             # non-streaming mode to fall back to, so LLM_DISABLE_STREAMING
@@ -633,6 +649,7 @@ class BazProvider(MultiProvider):
             )
         else:
             model = super().get_model(model_name)
+            chat_completions = isinstance(model, OpenAIChatCompletionsModel)
             resolved_name = model_name or llm.model or "unknown"
             if _routes_via_litellm(model):
                 # LiteLLM's callbacks log every reply; only a cancelled attempt
@@ -664,6 +681,7 @@ class BazProvider(MultiProvider):
             stream_idle_timeout=idle_timeout,
             first_event_timeout=first_event_timeout,
             total_timeout=total_timeout,
+            lift_tool_images=chat_completions,
         )
 
 

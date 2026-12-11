@@ -354,7 +354,10 @@ _live = _LiveSession()
 
 
 def _targets(cdp_url: str) -> list[dict[str, Any]]:
-    with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=5) as response:  # noqa: S310 - loopback relay
+    parts = urlsplit(cdp_url)
+    if parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("The CDP relay must be an http:// loopback address")
+    with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=5) as response:  # noqa: S310  # nosec B310 - checked above
         data = json.loads(response.read().decode("utf-8"))
     return [t for t in data if t.get("type") == "page"]
 

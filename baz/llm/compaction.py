@@ -325,6 +325,21 @@ def _is_transient(exc: BaseException) -> bool:
 
 
 async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
+    content = await _summarize_once(model, prompt, max_tokens)
+    if content == "":
+        # Reasoning models can spend the whole output budget thinking and return
+        # no text. Skipping compaction then lets the history grow until every
+        # request is near the window, so try once more with room to answer.
+        logger.warning("compaction summary returned no content; retrying with a larger budget")
+        content = await _summarize_once(model, prompt, max_tokens * 4)
+    if not content:
+        logger.warning("compaction summary returned no content")
+        return None
+    return content
+
+
+async def _summarize_once(model: str, prompt: str, max_tokens: int) -> str | None:
+    """The summary text, "" when the model answered with no text, None on failure."""
     llm = load_settings().llm
     model_settings = make_model_settings(
         None,
@@ -374,11 +389,7 @@ async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
                 continue
             logger.exception("compaction summary call failed for model %s", model)
             return None
-    content = _extract_text(response).strip()
-    if not content:
-        logger.warning("compaction summary returned no content")
-        return None
-    return content
+    return _extract_text(response).strip()
 
 
 async def maybe_compact(
