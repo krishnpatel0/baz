@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from baz.knowledge import store
-from baz.knowledge.builder import build
+from baz.knowledge.builder import build, enrich_library
 
 
 def _say(line: str) -> None:
@@ -35,6 +35,15 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--min-upvotes", type=int, default=50, help="Also fetch every report with this many upvotes"
     )
+    enrich = sub.add_parser(
+        "enrich",
+        help="Fetch the full text of every report the library has only a title for",
+    )
+    enrich.add_argument("--delay", type=float, default=1.0, help="Seconds between requests (1.0)")
+    enrich.add_argument("--limit", type=int, help="Stop after this many reports")
+    enrich.add_argument(
+        "--no-export", action="store_true", help="Skip writing reports/<class>/<id>.md"
+    )
     sub.add_parser("status", help="Show what the library holds")
     return parser
 
@@ -50,6 +59,14 @@ def run_knowledge(argv: list[str]) -> int:
             per_class=args.per_class,
             min_upvotes=args.min_upvotes,
             log=_say,
+        )
+        return 0
+    if args.command == "enrich":
+        enrich_library(
+            _say,
+            delay=max(0.5, args.delay),
+            limit=args.limit,
+            export=not args.no_export,
         )
         return 0
     stats = store.stats()

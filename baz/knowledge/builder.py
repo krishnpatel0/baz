@@ -104,15 +104,34 @@ def select_for_writeups(
     return sorted(chosen.values(), key=lambda r: -r["upvotes"])
 
 
+def _full_text(raw: dict[str, Any]) -> str:
+    """The report as a hunter reads it: the write-up, then the disclosed summaries.
+
+    Many reports have an empty write-up but a researcher or team summary that
+    holds the steps and payloads; others have both.
+    """
+    parts = [str(raw.get("vulnerability_information") or "").strip()]
+    for summary in raw.get("summaries") or []:
+        content = str(summary.get("content") or "").strip()
+        if content and content not in parts[0]:
+            who = summary.get("category") or "summary"
+            parts.append(f"## {str(who).title()} summary\n\n{content}")
+    return "\n\n".join(p for p in parts if p)
+
+
 def _slim(raw: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     scope = raw.get("structured_scope") or {}
+    weakness = raw.get("weakness") or {}
     return {
         "id": row["id"],
         "title": raw.get("title") or row["title"],
         "severity": raw.get("severity_rating") or "",
         "asset": scope.get("asset_identifier") or "",
+        "asset_type": scope.get("asset_type") or "",
+        "weakness": weakness.get("name") or "",
+        "cve_ids": raw.get("cve_ids") or [],
         "disclosed_at": raw.get("disclosed_at") or "",
-        "writeup": raw.get("vulnerability_information") or "",
+        "writeup": _full_text(raw),
     }
 
 
@@ -149,6 +168,141 @@ def load_writeups(directory: Path) -> dict[str, dict[str, Any]]:
         if data.get("writeup"):
             found[str(data["id"])] = data
     return found
+
+
+def _report_markdown(row: dict[str, Any], writeup: str) -> str:
+    head = [
+        f"# {row.get('title') or row['id']}",
+        "",
+        f"- Report: https://hackerone.com/reports/{row['id']}",
+        f"- Program: {row.get('program') or ''}",
+        f"- Weakness: {row.get('vuln_type') or ''} (class `{row.get('baz_class') or ''}`)",
+        f"- Severity: {row.get('severity') or ''}  Bounty: {row.get('bounty') or 0}  "
+        f"Upvotes: {row.get('upvotes') or 0}",
+        f"- Asset: {row.get('asset') or ''}",
+        f"- Disclosed: {row.get('disclosed_at') or ''}",
+        "",
+    ]
+    return "\n".join(head) + writeup.strip() + "\n"
+
+
+def enrich_library(
+    log: Log = print,
+    *,
+    delay: float = 1.0,
+    limit: int | None = None,
+    min_chars: int = 200,
+    export: bool = True,
+) -> dict[str, int]:
+    """Fill in the full text of every report the built library holds only a title for.
+
+    Updates the existing library in place (the write-ups it already has are
+    kept), fetching ``hackerone.com/reports/<id>.json`` politely, one request
+    per ``delay`` seconds, most-upvoted first. Every fetch is cached under
+    ``sources/writeups`` so an interrupted run resumes where it stopped. With
+    ``export``, each report with text is also written as markdown to
+    ``reports/<class>/<id>.md`` for reading by class.
+    """
+    path = built_db_path()
+    conn = connect(path)
+    if conn is None:
+        raise RuntimeError("Build the library first: baz knowledge build")
+    cache = library_dir() / "sources" / "writeups"
+    cache.mkdir(parents=True, exist_ok=True)
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, title, program, vuln_type, baz_class, severity, upvotes, bounty, asset, "
+            "url, disclosed_at, writeup FROM reports ORDER BY upvotes DESC"
+        )
+    ]
+    todo = [r for r in rows if len(r.get("writeup") or "") < min_chars]
+    if limit is not None:
+        todo = todo[:limit]
+    minutes = len(todo) * delay / 60
+    log(f"library: {len(rows)} reports, {len(todo)} without full text, ~{minutes:.0f} min")
+    stats = {"fetched": 0, "filled": 0, "unavailable": 0, "empty": 0, "errors": 0}
+    for index, row in enumerate(todo, 1):
+        target = cache / f"{row['id']}.json"
+        if not target.exists():
+            stats[_fetch_one(row, target, log)] += 1
+            time.sleep(delay)
+        stats["filled" if _store_one(conn, row, target) else "empty"] += 1
+        if index % 200 == 0:
+            with conn:
+                conn.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')")
+            log(f"  {index}/{len(todo)} {stats}")
+    with conn:
+        conn.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')")
+    if export:
+        stats["exported"] = export_reports(conn)
+    conn.close()
+    log(f"done: {stats}")
+    return stats
+
+
+def _fetch_one(row: dict[str, Any], target: Path, log: Log, retries: int = 3) -> str:
+    """Fetch one report into the cache; returns the stats key for what happened."""
+    for _ in range(retries):
+        try:
+            raw = json.loads(_get(REPORT_URL.format(id=row["id"]), timeout=30))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                log("  rate limited; pausing 5 minutes")
+                time.sleep(300)
+                continue
+            if exc.code in (403, 404, 410):
+                target.write_text(json.dumps({"id": row["id"], "unavailable": exc.code}))
+                return "unavailable"
+            return "errors"
+        except (OSError, ValueError):
+            return "errors"
+        target.write_text(json.dumps(_slim(raw, row), ensure_ascii=False), encoding="utf-8")
+        return "fetched"
+    return "errors"
+
+
+def _store_one(conn: Any, row: dict[str, Any], target: Path) -> bool:
+    """Write a cached report's text into the library; False when it has none."""
+    try:
+        extra = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+    except (OSError, ValueError):
+        extra = {}
+    writeup, _ = redact(extra.get("writeup") or "")
+    if not writeup.strip():
+        return False
+    with conn:
+        conn.execute(
+            "UPDATE reports SET writeup=?, severity=COALESCE(NULLIF(?, ''), severity), "
+            "asset=COALESCE(NULLIF(?, ''), asset), "
+            "disclosed_at=COALESCE(NULLIF(?, ''), disclosed_at) WHERE id=?",
+            (
+                writeup,
+                extra.get("severity") or "",
+                extra.get("asset") or "",
+                extra.get("disclosed_at") or "",
+                row["id"],
+            ),
+        )
+    return True
+
+
+def export_reports(conn: Any, root: Path | None = None) -> int:
+    """Write every report with text to ``<root>/<class>/<id>.md``; returns the count."""
+    root = root or library_dir() / "reports"
+    count = 0
+    for record in conn.execute(
+        "SELECT id, title, program, vuln_type, baz_class, severity, upvotes, bounty, asset, "
+        "disclosed_at, writeup FROM reports WHERE length(writeup) >= 200"
+    ):
+        row = dict(record)
+        folder = root / (row.get("baz_class") or "other")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{row['id']}.md").write_text(
+            _report_markdown(row, row["writeup"]), encoding="utf-8"
+        )
+        count += 1
+    return count
 
 
 # -------------------------------------------------------------------- payloads
