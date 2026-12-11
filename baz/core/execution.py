@@ -771,8 +771,9 @@ _AUTOPILOT_RESUME_S = 90.0
 _AUTOPILOT_MESSAGE = (
     "[AUTOPILOT] You parked while hunting leads are still open, so you are resumed. "
     "Give each open lead an owner who pushes it to proven impact or a clear dead end "
-    "(close a lead by tagging its note `closed`), or finish if you judge them done. "
-    "Open leads:\n{gaps}"
+    "(close a lead by tagging its note `closed`), send unreviewed findings to the "
+    "independent reviewer (skill `finding_review`), or finish if you judge them done. "
+    "Open work:\n{gaps}"
 )
 
 
@@ -802,9 +803,11 @@ async def _autopilot_note(
     if coordinator.budget_stopped or coordinator.reserve_stopped or coordinator.is_shutting_down:
         return None
     try:
-        from baz.tools.notes.tools import open_leads
+        from baz.tools.notes.tools import open_leads, unreviewed_findings
 
-        gaps = open_leads()
+        gaps = open_leads() + [
+            f"finding not yet independently reviewed: {item}" for item in unreviewed_findings()
+        ]
     except Exception:  # noqa: BLE001 - autopilot is advisory
         logger.debug("autopilot gap check failed", exc_info=True)
         return None

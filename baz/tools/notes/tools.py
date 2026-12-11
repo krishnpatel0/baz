@@ -167,6 +167,29 @@ def open_leads(limit: int = 30) -> list[str]:
     return [str(note.get("title") or "untitled lead") for note in leads[:limit]]
 
 
+def unreviewed_findings() -> list[str]:
+    """Filed findings with no independent review note (tag ``report:<id>`` + ``review``)."""
+    from baz.report.state import get_global_report_state
+
+    state = get_global_report_state()
+    if state is None:
+        return []
+    with _notes_lock:
+        items = list(_notes_storage.values())
+    reviewed = {
+        tag.removeprefix("report:")
+        for note in items
+        if "review" in (note.get("tags") or [])
+        for tag in note.get("tags") or []
+        if str(tag).startswith("report:")
+    }
+    return [
+        f"{report.get('id')}: {report.get('title') or 'untitled'}"
+        for report in state.vulnerability_reports
+        if report.get("id") and report.get("id") not in reviewed
+    ]
+
+
 def unseen_alerts(
     reader_id: str | None, seen: dict[str, str], limit: int
 ) -> tuple[list[dict[str, Any]], int]:

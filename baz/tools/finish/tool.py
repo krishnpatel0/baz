@@ -332,12 +332,14 @@ async def finish_scan(
         )
 
     if parent_id is None:
-        from baz.tools.notes.tools import open_leads
+        from baz.tools.notes.tools import open_leads, unreviewed_findings
 
         # Nothing gates the finish: the hunt ends when the root (or the operator)
-        # judges it done. Leads still open are listed in the result so the
-        # report says what was left unexplored.
-        remaining_gaps = [f"open lead: {title}" for title in open_leads()]
+        # judges it done. Leads still open and findings the independent reviewer
+        # has not seen are listed in the result so the report says so.
+        remaining_gaps = [f"open lead: {title}" for title in open_leads()] + [
+            f"not independently reviewed: {item}" for item in unreviewed_findings()
+        ]
     else:
         remaining_gaps = []
 

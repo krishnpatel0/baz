@@ -83,15 +83,38 @@ whole session, and a direct POST to the signup API is what gets blocked.
   `test_accounts(action="save", site, email_address, password, username, role,
   status="active", notes=<how it was confirmed, org/team ids, 2FA state>)`.
 
-## 3. Human-only challenges: hand off fast, keep the scan moving
+## 3. Challenges: try like a real user first, then hand over
 
-An **interactive CAPTCHA** (reCAPTCHA or hCaptcha image or checkbox, an
-interactive Turnstile, Arkose or FunCaptcha, Kasada or PerimeterX blocks), a
-self-clearing check that never clears, **SMS or phone verification**,
-**sign-up only through Google, Apple or another outside account**, or **ID or
-KYC checks** are for the user. Never solve, script around, spoof fingerprints
-past, or hunt API side doors around them. That breaks program rules and gets
-the IP banned.
+The operator's time is the scarcest thing in the scan, so make a real attempt
+yourself before asking. In the browser, as a person would:
+
+1. **Checkbox challenges** ("I'm not a robot", hCaptcha's checkbox, an
+   interactive Turnstile): click the box once, the way a user does, then
+   `browser_wait_for` a few seconds and snapshot. In a real browser with a
+   normal pace this often passes without any puzzle. Continue in the same tab.
+2. **Self-clearing checks** that are slow: wait up to 30 s, reload once, wait
+   again (section 1).
+3. **A different legitimate way in:** the program's provided test accounts or
+   sandbox signup, an invite sent from an account you already have, another
+   signup page of the same product (a regional site, the mobile web flow, a
+   partner or developer portal), or logging in with an account that already
+   exists in `test_accounts`.
+4. **A submit that fails after the challenge passed:** read the error and fix the
+   form (section 1), don't re-solve.
+5. **Does the server really check it?** Where the program rules don't forbid it,
+   look once at the signup request in `browser_network_requests`: if the request
+   goes through with the CAPTCHA token missing, empty or reused, the CAPTCHA is
+   only client-side. That gets you the account and is itself worth a lead note
+   (check the program's exclusions before filing it). One careful try, at a
+   normal pace.
+
+Two honest attempts at the same step are enough. What stays with the operator:
+**image or audio puzzles** (picking tiles, rotating objects, Arkose or
+FunCaptcha games), a challenge that keeps coming back, **SMS or phone
+verification**, **sign-up only through Google, Apple or another outside
+account**, and **ID or KYC checks**. Never use CAPTCHA-solving services or
+scripts, never spoof browser fingerprints, and never hammer retries: those break
+program rules and get the scan's IP banned.
 
 **Interactive runs: hand the tab over, right where you are.** Fill in every
 field the form has first (identity from `new_identity`, password, terms box),
