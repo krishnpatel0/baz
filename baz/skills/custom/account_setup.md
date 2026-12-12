@@ -82,6 +82,12 @@ whole session, and a direct POST to the signup API is what gets blocked.
 - Then log in once as the new account to prove it works, and
   `test_accounts(action="save", site, email_address, password, username, role,
   status="active", notes=<how it was confirmed, org/team ids, 2FA state>)`.
+- Do that login in the account's own browser context
+  (`browser_tabs(action="new", isolatedContext="<role>")`, e.g. `attacker`,
+  `victim`, `admin`) and, on the logged-in page, `login_session(action="save",
+  site, email_address, role, headers=<the Authorization / CSRF headers you saw in
+  browser_network_requests, one per line>)`. From then on nobody logs in as this
+  account again until the session dies (see section 5).
 
 ## 3. Challenges: try like a real user first, then hand over
 
@@ -157,7 +163,40 @@ blocked; hand it off and move on to the next app.
 ## 4. Done means
 
 Every main app has an active attacker and victim (plus role accounts), each
-logged in at least once and saved in `test_accounts` (that store, with the
-passwords, is what the other agents log in from), and listed in a note
-`accounts ready: <host>` (roles and emails, no passwords). Report that to the
-parent and finish.
+logged in once, saved in `test_accounts` and with a saved `login_session` (that
+is what the other agents work from), and listed in a note
+`accounts ready: <host>` (roles, emails and context names, no passwords). Report
+that to the parent and finish.
+
+## 5. Log in once, reuse the session
+
+Every extra login is a risk: sites flag repeated logins from a new device or a
+datacenter IP as suspicious and answer with lockouts, cooldowns, forced CAPTCHAs
+or "new sign-in" emails, and one locked account can stall a whole scan. So a
+login is captured once and shared:
+
+- **Before any login**, `login_session(action="list", site)`. A saved, active
+  session for the account → open a tab in its context
+  (`browser_tabs(action="new", isolatedContext="<context>")`) and
+  `login_session(action="use", site, email_address)`, then `browser_snapshot`.
+  Logged in → carry on. That works across agents and across scans and resumes.
+- **Inside one scan**, a named context is shared by every agent: a tab opened with
+  `isolatedContext="attacker"` is already logged in if anyone logged in there.
+- **Scripts and API work** (curl, Python, `repeat_request`, `send_request`) take
+  `cookie_header` and `headers` from `use`; never log in from a script.
+- **Only when `use` lands on the login page** is the session dead: `mark` it
+  `expired`, log in once (one agent, in that context), `save` again, and tell the
+  agents that work as that account. Two agents never log in as the same account
+  at the same time.
+- **After any successful login**, `save` at once, including the bearer token or
+  CSRF header the app sends.
+- **Lockout, cooldown, "unusual activity", forced CAPTCHA or new-device check**:
+  stop logging in as that account. `mark` it `locked` with what the site said
+  and until when in `notes`, switch to another saved account, and hand a forced
+  challenge to the operator. Never retry a login in a loop.
+- **Tests that kill sessions** (logout, "log out everywhere", password or email
+  change, session-revocation, MFA reset, account deletion) run on a throwaway
+  account made for that test, never on the shared attacker or victim. If you had
+  to do it on a shared one, `mark` it `revoked` so the next agent logs in fresh.
+- **Cookies in reports**: the vault is for testing. Never paste a session cookie
+  or token into a report or note; the report shows how to log in, not the session.

@@ -21,7 +21,7 @@ from baz.agents import toolsets
 from baz.agents.prompt import render_system_prompt
 from baz.config import load_settings
 from baz.config.tool_call_arguments import describe_malformed_arguments
-from baz.tools.accounts import read_mail, test_accounts
+from baz.tools.accounts import login_session, read_mail, test_accounts
 from baz.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -747,6 +747,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     tech_detect,
     set_program_scope,
     test_accounts,
+    login_session,
     read_mail,
     memory,
     scope_rules,

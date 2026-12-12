@@ -501,6 +501,15 @@ def test_tab_listing_and_devtools_page_parsing() -> None:
         (1, True, "https://b/x"),
     ]
     assert selected_page_id("## Pages\n1: A (https://a/)\n2: B (https://b/) [selected]") == 2
+    # Tabs in a named isolated context carry a suffix and must still be listed.
+    isolated = parse_tabs(
+        "### Result\n- 0: [](about:blank)\n"
+        "- 2: (current) [App (beta)](http://localhost:8000/a?b=(c)) [isolatedContext: attacker]\n"
+    )
+    assert [(t.index, t.current, t.url, t.context) for t in isolated] == [
+        (0, False, "about:blank", ""),
+        (2, True, "http://localhost:8000/a?b=(c)", "attacker"),
+    ]
 
 
 class RegistryStub:

@@ -43,7 +43,10 @@ from baz.browser.stack import (
 
 logger = logging.getLogger(__name__)
 
-_TAB_LINE = re.compile(r"^- (\d+): (\(current\) )?\[(.*)\]\((.*)\)\s*$")
+# Tabs in a named isolated context end with "[isolatedContext: <name>]".
+_TAB_LINE = re.compile(
+    r"^- (\d+): (\(current\) )?\[(.*)\]\((.*?)\)(?: \[isolatedContext: ([^\]]*)\])?\s*$"
+)
 _PAGE_URL = re.compile(r"^- Page URL: (.+)$", re.MULTILINE)
 _DEVTOOLS_PAGE = re.compile(r"^\s*(\d+): .*\((.+)\)(?: \[selected\])?\s*$")
 
@@ -54,6 +57,7 @@ class Tab:
     current: bool
     title: str
     url: str
+    context: str = ""
 
 
 def parse_tabs(text: str) -> list[Tab]:
@@ -62,7 +66,13 @@ def parse_tabs(text: str) -> list[Tab]:
         match = _TAB_LINE.match(line.strip())
         if match:
             tabs.append(
-                Tab(int(match.group(1)), bool(match.group(2)), match.group(3), match.group(4))
+                Tab(
+                    int(match.group(1)),
+                    bool(match.group(2)),
+                    match.group(3),
+                    match.group(4),
+                    match.group(5) or "",
+                )
             )
     return tabs
 
@@ -104,7 +114,8 @@ class BrowserRuntime:
         self._registry = registry
         self._task: asyncio.Task[BrowserStack | None] | None = None
         self._lock = asyncio.Lock()
-        self._tabs: dict[str, tuple[int, str]] = {}
+        # agent -> (tab index, url, isolated context name or "")
+        self._tabs: dict[str, tuple[int, str, str]] = {}
         self._last_agent: str | None = None
         self.last_used: float = 0.0
 
@@ -189,17 +200,19 @@ class BrowserRuntime:
         tabs = await self._list_tabs()
         target: Tab | None = None
         if known is not None:
-            index, url = known
+            index, url, context = known
             target = next((t for t in tabs if t.index == index and t.url == url), None)
             if target is None:
-                target = next((t for t in tabs if t.url == url), None)
+                # Same URL in the agent's own context first: attacker and victim
+                # often sit on the same page in two contexts.
+                target = next((t for t in tabs if t.url == url and t.context == context), None)
         if target is None:
             fresh = await self._dispatch(
                 CONNECTION_NAME, "browser_tabs", {"action": "new"}, raw=True
             )
             current = next((t for t in parse_tabs(result_text(fresh)) if t.current), None)
             if current is not None:
-                self._tabs[agent_id] = (current.index, current.url)
+                self._tabs[agent_id] = (current.index, current.url, current.context)
         elif not target.current:
             await self._dispatch(
                 CONNECTION_NAME,
@@ -213,7 +226,7 @@ class BrowserRuntime:
         tabs = await self._list_tabs()
         current = next((t for t in tabs if t.current), None)
         if current is not None:
-            self._tabs[agent_id] = (current.index, current.url)
+            self._tabs[agent_id] = (current.index, current.url, current.context)
 
     async def call(
         self,
@@ -259,7 +272,7 @@ class BrowserRuntime:
         listing = result_text(
             await self._dispatch(DEVTOOLS_CONNECTION_NAME, "list_pages", {}, raw=True)
         )
-        url = (self._tabs.get(agent_id) or (0, ""))[1]
+        url = (self._tabs.get(agent_id) or (0, "", ""))[1]
         for line in listing.splitlines():
             match = _DEVTOOLS_PAGE.match(line)
             if match and url and match.group(2) == url:
@@ -296,7 +309,7 @@ class BrowserRuntime:
         return not (isinstance(result, dict) and result.get("isError"))
 
     async def current_url(self, agent_id: str) -> str:
-        return (self._tabs.get(agent_id) or (0, ""))[1]
+        return (self._tabs.get(agent_id) or (0, "", ""))[1]
 
     async def screenshot(
         self,

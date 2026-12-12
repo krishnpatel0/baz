@@ -50,7 +50,6 @@ _MONO_CANDIDATES = (
 
 # Terminal palette.
 _TERM_BG = (12, 12, 12)
-_TERM_TITLE = (36, 36, 40)
 _TERM_TEXT = (204, 204, 204)
 _TERM_PROMPT = (22, 198, 12)
 _TERM_CMD = (240, 240, 240)
@@ -171,15 +170,10 @@ def render_terminal(
     total = len(command_lines) + len(body) + len(trailer)
     longest = max([len(line) for line in command_lines + body] + [60])
     width = int(min(longest, MAX_COLUMNS) * char_w) + PADDING * 2
-    title_h = 30
-    height = title_h + PADDING + total * line_h + PADDING
+    height = PADDING + total * line_h + PADDING
     image = Image.new("RGB", (width, height), _TERM_BG)
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, width, title_h), fill=_TERM_TITLE)
-    for i, color in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
-        draw.ellipse((12 + i * 20, 9, 24 + i * 20, 21), fill=color)
-    draw.text((84, 7), "pentester@baz-sandbox: /workspace", fill=_TERM_TEXT, font=_font(13))
-    y = title_h + PADDING
+    y = PADDING
     for index, line in enumerate(command_lines):
         if index == 0 and line.startswith(prompt):
             draw.text((PADDING, y), prompt, fill=_TERM_PROMPT, font=font)
