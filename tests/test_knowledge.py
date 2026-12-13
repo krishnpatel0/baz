@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from agents.tool_context import ToolContext
 
-from baz.knowledge import store
+from baz.knowledge import builder, store
 from baz.knowledge.builder import build, select_for_writeups, split_sections
 from baz.knowledge.classes import classify_report, payload_dirs, report_patterns
 from baz.knowledge.redact import redact
@@ -191,3 +191,48 @@ def test_redact_removes_credentials_but_keeps_prose() -> None:
     assert "/api/v1/password_reset_confirmation" in out
     example_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk"
     assert redact(example_jwt, generic=False) == (example_jwt, 0)
+
+
+NOTE = """# Cache deception via path confusion on a CDN
+- Source: https://example.com/blog/cache-deception
+- Platform: Example Blog
+- Class: cache_poisoning
+- Severity: high
+- Bounty: $2,500
+---
+The CDN caches anything ending in .css while the origin ignores the suffix, so
+/account/settings/x.css returns the victim's settings page and the CDN stores it.
+Signal: X-Cache: HIT on the second request from a logged-out browser showing the
+victim's email. Works because the origin routes on prefix and the CDN on extension.
+"""
+
+
+def test_parse_external_note_reads_header_and_body() -> None:
+    row = builder.parse_external_note(NOTE, "other")
+    assert row is not None
+    assert row["id"].startswith("ext-")
+    assert row["baz_class"] == "cache_poisoning"
+    assert row["program"] == "Example Blog"
+    assert row["bounty"] == 2500.0
+    assert row["url"] == "https://example.com/blog/cache-deception"
+    assert builder.parse_external_note("# no source\n---\n" + "x" * 300, "other") is None
+    assert builder.parse_external_note(NOTE.split("---", maxsplit=1)[0], "other") is None
+
+
+def test_ingest_external_makes_notes_searchable(library: Path) -> None:
+    folder = library / "kb" / "external" / "cache_poisoning"
+    folder.mkdir(parents=True)
+    (folder / "cdn.md").write_text(NOTE, encoding="utf-8")
+    (folder / "junk.md").write_text("not a note", encoding="utf-8")
+    stats = builder.ingest_external(lambda _msg: None)
+    assert stats["added"] == 1
+    assert stats["skipped"] == 1
+    hits = store.search_reports("cache deception css suffix")
+    assert hits and hits[0].url == "https://example.com/blog/cache-deception"
+    builder.ingest_external(lambda _msg: None)
+    again = store.search_reports("cache deception css suffix")
+    assert again is not None
+    assert len([h for h in again if h.id.startswith("ext-")]) == 1
+    exported = library / "kb" / "reports" / "cache_poisoning"
+    texts = [f.read_text(encoding="utf-8") for f in exported.glob("ext-*.md")]
+    assert any("https://example.com/blog/cache-deception" in t for t in texts)

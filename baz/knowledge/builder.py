@@ -16,6 +16,7 @@ is committed to the repository.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -171,10 +172,11 @@ def load_writeups(directory: Path) -> dict[str, dict[str, Any]]:
 
 
 def _report_markdown(row: dict[str, Any], writeup: str) -> str:
+    link = row.get("url") or f"https://hackerone.com/reports/{row['id']}"
     head = [
         f"# {row.get('title') or row['id']}",
         "",
-        f"- Report: https://hackerone.com/reports/{row['id']}",
+        f"- Report: {link}",
         f"- Program: {row.get('program') or ''}",
         f"- Weakness: {row.get('vuln_type') or ''} (class `{row.get('baz_class') or ''}`)",
         f"- Severity: {row.get('severity') or ''}  Bounty: {row.get('bounty') or 0}  "
@@ -293,7 +295,7 @@ def export_reports(conn: Any, root: Path | None = None) -> int:
     count = 0
     for record in conn.execute(
         "SELECT id, title, program, vuln_type, baz_class, severity, upvotes, bounty, asset, "
-        "disclosed_at, writeup FROM reports WHERE length(writeup) >= 200"
+        "url, disclosed_at, writeup FROM reports WHERE length(writeup) >= 200"
     ):
         row = dict(record)
         folder = root / (row.get("baz_class") or "other")
@@ -303,6 +305,101 @@ def export_reports(conn: Any, root: Path | None = None) -> int:
         )
         count += 1
     return count
+
+
+# ------------------------------------------------------------- external notes
+
+_NOTE_FIELD = re.compile(r"^-\s*(Source|Platform|Class|Severity|Bounty|Date)\s*:\s*(.*)$", re.I)
+
+
+def parse_external_note(text: str, default_class: str) -> dict[str, Any] | None:
+    """Parse one external write-up note; ``None`` when it lacks a title, source or body.
+
+    Format (written by research agents)::
+
+        # <title>
+        - Source: <url>
+        - Platform: <Intigriti | Bugcrowd | YesWeHack | blog name | ...>
+        - Class: <baz class, e.g. ssrf>
+        - Severity: <critical|high|medium|low>   (optional)
+        - Bounty: <number>                        (optional)
+        - Date: <YYYY-MM-DD>                      (optional)
+        ---
+        <technique notes: setup, steps/PoC, payloads, signal, why it worked>
+    """
+    head, sep, body = text.partition("\n---")
+    if not sep or len(body.strip()) < 200:
+        return None
+    lines = head.strip().splitlines()
+    if not lines or not lines[0].startswith("# "):
+        return None
+    fields: dict[str, str] = {}
+    for line in lines[1:]:
+        match = _NOTE_FIELD.match(line.strip())
+        if match:
+            fields[match.group(1).lower()] = match.group(2).strip()
+    source = fields.get("source", "")
+    if not source.startswith(("http://", "https://")):
+        return None
+    try:
+        bounty = float(re.sub(r"[^\d.]", "", fields.get("bounty", "")) or 0)
+    except ValueError:
+        bounty = 0.0
+    writeup, _ = redact(body.strip())
+    cls = (fields.get("class") or default_class or "other").strip().lower().replace(" ", "_")
+    return {
+        "id": "ext-" + hashlib.sha1(source.encode()).hexdigest()[:12],  # noqa: S324 - an id, not a secret
+        "title": lines[0][2:].strip(),
+        "program": fields.get("platform", ""),
+        "vuln_type": cls,
+        "baz_class": cls,
+        "severity": fields.get("severity", "").lower(),
+        "upvotes": 0,
+        "bounty": bounty,
+        "asset": "",
+        "url": source,
+        "disclosed_at": fields.get("date", ""),
+        "writeup": writeup,
+    }
+
+
+def ingest_external(
+    log: Log = print, *, root: Path | None = None, export: bool = True
+) -> dict[str, int]:
+    """Load research notes from ``external/<class>/*.md`` into the report library.
+
+    Each note becomes a searchable report (id ``ext-<hash of its source URL>``),
+    so re-ingesting updates rather than duplicates. Agents find them through
+    the same ``search_disclosed_reports`` tool as HackerOne reports.
+    """
+    conn = connect(built_db_path())
+    if conn is None:
+        raise RuntimeError("Build the library first: baz knowledge build")
+    root = root or library_dir() / "external"
+    stats = {"added": 0, "skipped": 0}
+    columns = (
+        "id, title, program, vuln_type, baz_class, severity, upvotes, bounty, asset, url, "
+        "disclosed_at, writeup"
+    )
+    with conn:
+        for path in sorted(root.glob("*/*.md")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            row = parse_external_note(text, path.parent.name)
+            if row is None:
+                stats["skipped"] += 1
+                log(f"  skipped (missing title, source or body): {path.name}")
+                continue
+            conn.execute(
+                f"INSERT OR REPLACE INTO reports ({columns}) VALUES ({', '.join('?' * 12)})",  # noqa: S608 - fixed column list
+                tuple(row[c.strip()] for c in columns.split(",")),
+            )
+            stats["added"] += 1
+        conn.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')")
+    if export:
+        stats["exported"] = export_reports(conn)
+    conn.close()
+    log(f"ingested external notes: {stats}")
+    return stats
 
 
 # -------------------------------------------------------------------- payloads

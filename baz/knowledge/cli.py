@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from baz.knowledge import store
-from baz.knowledge.builder import build, enrich_library
+from baz.knowledge.builder import build, enrich_library, ingest_external
 
 
 def _say(line: str) -> None:
@@ -44,6 +44,11 @@ def _parser() -> argparse.ArgumentParser:
     enrich.add_argument(
         "--no-export", action="store_true", help="Skip writing reports/<class>/<id>.md"
     )
+    ingest = sub.add_parser(
+        "ingest",
+        help="Load research notes from external/<class>/*.md (other platforms, blogs)",
+    )
+    ingest.add_argument("--dir", type=Path, help="Notes folder (default: <library>/external)")
     sub.add_parser("status", help="Show what the library holds")
     return parser
 
@@ -68,6 +73,9 @@ def run_knowledge(argv: list[str]) -> int:
             limit=args.limit,
             export=not args.no_export,
         )
+        return 0
+    if args.command == "ingest":
+        ingest_external(_say, root=args.dir)
         return 0
     stats = store.stats()
     if stats is None:
