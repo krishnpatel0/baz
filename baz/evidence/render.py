@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 FONT_SIZE = 15
 MAX_COLUMNS = 150
+# Every screenshot (terminal, request/response, browser) is this wide, so they
+# line up in a report; only the height varies with the content.
+IMAGE_WIDTH = 1600
 MAX_LINES = 70
 PADDING = 16
 
@@ -164,12 +167,12 @@ def render_terminal(
     """A terminal window showing ``command`` and exactly what it printed."""
     font = _font()
     char_w, line_h = _metrics(font)
-    command_lines = wrap_lines(prompt + command.strip(), MAX_COLUMNS)
-    body = window(wrap_lines(output.rstrip("\n")), expect)
+    width = IMAGE_WIDTH
+    columns = int((width - PADDING * 2) // char_w)
+    command_lines = wrap_lines(prompt + command.strip(), columns)
+    body = window(wrap_lines(output.rstrip("\n"), columns), expect)
     trailer = [prompt]
     total = len(command_lines) + len(body) + len(trailer)
-    longest = max([len(line) for line in command_lines + body] + [60])
-    width = int(min(longest, MAX_COLUMNS) * char_w) + PADDING * 2
     height = PADDING + total * line_h + PADDING
     image = Image.new("RGB", (width, height), _TERM_BG)
     draw = ImageDraw.Draw(image)
@@ -215,14 +218,15 @@ def render_http_pair(
     """Request and response side by side, headers and body, proxy-style."""
     font = _font(14)
     char_w, line_h = _metrics(font)
-    columns = 95
+    pane_w = (IMAGE_WIDTH - 2) // 2
+    # Text starts after a 4-character line-number gutter.
+    columns = int((pane_w - 4 - PADDING) // char_w) - 4
     req_lines = window(wrap_lines(request.rstrip(), columns), None, MAX_LINES)
     resp_lines = window(wrap_lines(response.rstrip(), columns), expect, MAX_LINES)
-    pane_w = int(columns * char_w) + PADDING * 2
     rows = max(len(req_lines), len(resp_lines))
     head_h = 34
     height = head_h + PADDING + rows * line_h + PADDING
-    image = Image.new("RGB", (pane_w * 2 + 2, height), _PANE_BG)
+    image = Image.new("RGB", (IMAGE_WIDTH, height), _PANE_BG)
     draw = ImageDraw.Draw(image)
     for index, (name, lines) in enumerate((("Request", req_lines), ("Response", resp_lines))):
         x0 = index * (pane_w + 2)
@@ -273,7 +277,11 @@ def render_browser(
                 page = raw.convert("RGB")
         except OSError:
             page = None
-    width = max(page.width if page else 0, 1000)
+    width = IMAGE_WIDTH
+    if page is not None and page.width != width:
+        # Scale the page to the fixed width, keeping its proportions.
+        height = max(1, round(page.height * width / page.width))
+        page = page.resize((width, height), Image.Resampling.LANCZOS)
     bar_h = 44
     parts: list[Image.Image] = []
 
@@ -285,10 +293,6 @@ def render_browser(
     draw.text((118, 13), url[: int((width - 150) / char_w)], fill=(232, 234, 237), font=font)
     parts.append(bar)
     if page is not None:
-        if page.width != width:
-            canvas = Image.new("RGB", (width, page.height), (255, 255, 255))
-            canvas.paste(page, (0, 0))
-            page = canvas
         parts.append(page)
 
     if console_code or console_result:
