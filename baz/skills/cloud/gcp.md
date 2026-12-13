@@ -182,6 +182,15 @@ curl -H "Metadata-Flavor: Google" \
 4. Combine with `kubernetes` skill when target runs on GKE
 5. Firebase-hosted apps often use GCP project underneath — pivot from web to GCP project ID in configs
 
+## Tells from disclosed reports
+
+- **Header-required metadata is not a wall when a fetcher lets you set headers.** Cloud Monitoring uptime checks with `Metadata-Flavor: Google` hit `169.254.169.254` blind; the body was recovered with the "response validation" contains/regex feature as a boolean oracle, character by character ($31,337, Google VRP, 2020).
+- **POST-only webhook to metadata: redirect it.** A 301 from your host to `http://169.254.169.254/...` turns the webhook POST into a GET; if `Metadata-Flavor` is stripped, `X-Google-Metadata-Request: True` was still honoured; legacy `/computeMetadata/v1beta1/` needs no header ($6,267 across two reports, AppSheet, Google VRP, 2021).
+- **Hidden build steps run as over-privileged default service accounts.** `cloudbuild.builds.create`, and Cloud Functions create/update (ConfusedFunction), execute in a build as `<num>@cloudbuild.gserviceaccount.com`; a build step with `curl -H 'Metadata-Flavor: Google' .../service-accounts/default/token` returns its token. Check roles of Cloud Build, Compute default (`<num>-compute@developer`), and `cloudservices` SAs first (Orca "Bad.Build" 2023, Tenable 2024).
+- **Workload Identity Federation with no `attributeCondition` trusts every token from the issuer.** From public workflow YAML take `workload_identity_provider: projects/<n>/locations/global/workloadIdentityPools/<pool>/providers/<p>` and `service_account`, run `google-github-actions/auth` from your own repo. Org-only conditions still trust every repo in the org; use numeric `repository_id` in conditions (Google WIF best practices, Aqua gcp-0068).
+- **Platform service agents are over-privileged and reachable from user code.** A Vertex AI Agent Engine tool that calls the metadata server returned the P4SA token (`service-<n>@gcp-sa-aiplatform-re`) which read every bucket in the project and private Google Artifact Registry repos. Test any managed runtime that executes user code (Vertex, Cloud Run jobs, Dataflow, Composer, Notebooks) for the same (Unit 42, 2026).
+- **IAM primitives to test with `testIamPermissions`.** `iam.serviceAccounts.getAccessToken` / `signBlob` / `signJwt` / `implicitDelegation`, `serviceAccountKeys.create`, `deploymentmanager.deployments.create` (runs as Editor `cloudservices` SA without actAs), `iam.roles.update`, and `actAs` with `cloudfunctions`, `compute.instances.create`, `run.services.create`, `cloudscheduler.jobs.create` (Rhino, 2020).
+
 ## Real-world patterns
 
 `search_disclosed_reports(query="google cloud <issue>")`, `query="gcs bucket"`:

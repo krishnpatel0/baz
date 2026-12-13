@@ -127,6 +127,16 @@ markdown renderer, a template):
 - `search_disclosed_reports(query="client side path traversal")`,
   `query="cspt"`, `query="path traversal fetch csrf"`.
 
+## Tells from disclosed reports
+
+Public CSPT reports are few (about 5 in the library) and mostly unpaid or low; the useful part is how they were found and what they reached.
+
+- **A `?` or `#` at the end of the payload removes the suffix the app appends.** HackerOne's `report_id=99698` loaded `/reports/99698.json`; `report_id=..%2F..%2F..%2F99698%3F` made the XHR go to `/99698?.json` and still carry `X-CSRF-Token`, a limited GET-CSRF ($500, #99708). Any `.json`/`.css`/`/details` suffix is cut the same way.
+- **Look in invitation, confirmation and reset-token flows.** `users/confirmation?invitation_token=/../../test` and `users/password/new?invitation_token=/../../test` made the page fetch `/test.json` (HackerOne #301862). Tokens read from the URL and interpolated into a fetch are the classic place; unauthenticated pages count.
+- **The value that is traversed need not be a path segment.** A theme/branding parameter (`color_scheme=/../../x`) became `theme.<value>.css`; with a same-origin open redirect, the stylesheet request landed on the attacker's CSS (Acronis #1245165, see `dangling_markup`). Any asset URL the frontend builds from a parameter is a sink: CSS, JSON locale files, icon sets, config bundles.
+- **Confirm in the network log, not the address bar.** The proof in the accepted reports is a captured request whose final path differs from the intended one while the CSRF/auth header is attached; LINE Developers Console (#2473862) was triaged on that basis even though only a few actions (availability impact) were reachable.
+- **Reachability decides severity.** HackerOne rated its own two reports "limited" or "theoretical" because the only state-changing GET endpoints (Slack integration OAuth) needed a `state` the attacker could not know. Before reporting, list GET endpoints (and the original method's POST/PUT siblings) that act with only the traversed path, and say which one you hit.
+
 ## Triage reality
 
 Paid as CSRF/XSS/ATO by the impact reached, not as "path traversal". A CSPT

@@ -67,3 +67,14 @@ Fingerprint the stack first (`tech_detect`): PHP version matters — PHP 8 chang
 - Claiming juggling from a 500 error alone. An error is a lead; success is the finding.
 - Testing magic hashes against arbitrary login forms with no evidence of `==` hashing — it only works when a stored or expected hash is itself `0e\d+`.
 - Forgetting to check whether the "success" response is followed by a real session (some apps return 200 with an error body).
+
+## Tells from disclosed reports
+
+Classic PHP `==` juggling is rare in the library (3 reports); the same "attacker picks the type" idea shows up much more as object-in-place-of-string in Node/Mongo and Rails (see `orm_leak` and `nosql_injection`).
+
+- **Loose hash/token comparison against a user-supplied string.** Phabricator's CSRF check was `$token == $valid` with `$valid` an HMAC-SHA1 hex string; whenever it came out as `0e<digits>` any token that parses as 0 (send `0`) matched, so some users' tokens were guessable in one try. Same file had `$valid != $signature` in Conduit login (#86022). Grep targets: `==`/`!=` on `sha1(`, `md5(`, `hash_hmac(`, `substr($digest...)`.
+- **Cookie/token checks where only exploitation odds are low.** ImpressCMS autologin compared `md5(pass.salt.date) != $cookie_hash`; the PoC brute-forced the date field in the cookie (`autologin_pass=<date>:0`) until the server-side md5 was `0e...`, with the author admitting it could take very long (#1081986, low). You control a varying input (date, nonce) so you can search for a `0e` collision; say how many requests it needs.
+- **Juggling as the first link of a chain.** A loose comparison let ExpressionEngine reach `unserialize()` on user data, then a PHP object chain to SQL injection (#202774, writeup by Foxglove Security). When you find a type-sensitive branch, ask which later code trusts the "validated" value.
+- **Arrays where a string is expected.** `?user_input[]=x` into Rails `redirect_to(params[:x])` calls a controller method named `x_url`, so 500 vs redirect enumerates helper methods (Rails #1106652); `ctID[]=4` produced `where ctID = Array` and a SQL error with the full query (Concrete CMS #4811, info only). Rails JSON params `[nil]` or `{}` for a token slip past `nil?` checks and turn `find_by(token: params[:token])` into `IN (NULL)` or an empty WHERE (Rails CVE-2016-6317, #139321). Send `param[]`, `param[k]=v`, `null`, `[null]`, `{}` on any token/lookup parameter.
+- **Typed value reaches a dynamic method call.** GitLab `IssuableFinder` called `public_send(state)` on the `state` param; `state=delete_all` wiped every issue on the instance (#186194). Don't try it live; `state=nonexistent` returning a 500 proves the sink.
+- Most PHP-8 targets no longer treat `0 == "abc"` as true; the bugs that still work are `0e` strings, `true`, arrays and NULL returns from `strcmp()`/`md5()`.

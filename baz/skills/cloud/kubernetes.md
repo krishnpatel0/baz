@@ -213,6 +213,16 @@ kubectl get pods -o json | jq '.items[].spec.containers[].image' | grep ':latest
 8. DNS from inside a pod reveals service names: `dig +short SRV *.*.svc.cluster.local`
 9. When testing RBAC, try `--as=` impersonation to check what other service accounts can do
 
+## Tells from disclosed reports
+
+- **`nodes/proxy` with only `get` is command execution.** The kubelet authorizes the WebSocket upgrade GET as `get nodes/proxy`, never checking `create`. With such a SA token and reach to `NODE:10250`: `wss://NODE:10250/exec/<ns>/<pod>/<ctr>?command=id&output=1&error=1`, header `Authorization: Bearer <token>`, subprotocol `v4.channel.k8s.io`. Monitoring Helm charts (Prometheus, Grafana, Datadog, Elastic) commonly grant it; no `pods/exec` audit entry (Horizon3 / Graham Helton, 2026).
+- **IngressNightmare mechanics.** The `ingress-nginx-admission` endpoint takes unauthenticated AdmissionReview POSTs from the pod network; `auth-url`, `auth-tls-match-cn`, and Ingress UID reach the nginx config; `ssl_engine <lib>` (not `load_module`) executes during `nginx -t`; the `.so` is delivered as an oversized request body kept open via `/proc/<pid>/fd/<n>`. Unpatched = below 1.11.5 / 1.12.1; controller SA reads all Secrets (Wiz, 2025). Probe other admission webhooks for unauthenticated reach too.
+- **Kubelet 10250 anonymous.** `curl -sk https://NODE:10250/pods` lists pods; `POST /run/<ns>/<pod>/<ctr>` with `cmd=id` executes; also `10255` read-only port, etcd 2379, dashboards with skip-login (Trend Micro, 2022).
+- **RBAC verbs that bypass the escalation guard.** `bind` on clusterroles + create clusterrolebindings gives cluster-admin; `escalate` lets you extend a bound role; `impersonate` is sudo. Also `serviceaccounts/token` create, CSR create+approve with `system:masters` org, webhook-configuration update, ConfigMap write to EKS `aws-auth` (Rory McCune, 2021).
+- **EKS Edit policy is not a security boundary; Pod Identity is sniffable.** `AmazonEKSEditPolicy` reads secrets, execs and creates pods; `eks:CreateAccessEntry` + `AssociateAccessPolicy` self-grants cluster-admin. From a `hostNetwork` pod, `tcpdump host 169.254.170.23` shows other pods' JWTs and role credentials; IRSA avoids it (Wiz, 2024).
+- **Pod-to-cloud first commands.** `env | grep -iE 'aws|azure|google|kube'`; IRSA `AWS_WEB_IDENTITY_TOKEN_FILE`; GKE metadata with `Metadata-Flavor: Google` (node default SA often Editor); AKS IMDS `Metadata: true` and Azure workload identity `AZURE_FEDERATED_TOKEN_FILE`; static cloud keys in Secrets (Wiz, 2022).
+- **Admission policy gaps are config, not exploits.** `failurePolicy: Ignore` fails open when the backend is down; `objectSelector`/`namespaceSelector` opt-in on labels lets users skip; rules missing subresources (`pods/ephemeralcontainers`), `CronJob`/`Job` kinds or `UPDATE` operations; prove with an admitted privileged Pod (Kubernetes docs, 2024).
+
 ## Real-world patterns
 
 `search_disclosed_reports(query="kubernetes <component>")` (the Kubernetes program discloses many reports):

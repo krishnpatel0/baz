@@ -65,6 +65,65 @@ grep -rnE 'openFile\(|ParcelFileDescriptor|FileProvider|grantUriPermission' $S |
 | Network | base URLs per environment (prod, staging, dev hosts), API versions, GraphQL/gRPC schemas (`protocols/grpc`), pinning config, auth header construction |
 | Secrets | `res/values/strings.xml`, `BuildConfig`, `assets/`, native libraries (`strings lib*.so`) |
 
+### Sandbox tools for static analysis
+
+Installed in the sandbox (`containers/verify-tools.sh`): `apkeep` (fetch), `apktool`, `jadx`, `apksigner` (signature check), `apkleaks`, `r2`/`rabin2` (native libs), `binwalk`, `strings`, `opengrep`/`semgrep`, `ast-grep` (`sg`), `trufflehog`, `gitleaks`, `js-beautify` (RN bundles), `java`. Not installed: frida, adb, objection, MobSF, an emulator; so write dynamic steps as instructions (`adb shell am start ...`, a PoC app) and prove with code and harnesses.
+
+Concrete patterns (run on `jadx_out/sources` and `apktool_out`):
+
+```bash
+# merged manifest: SDK-added exports (libraries inject exported components the app's own source never shows)
+grep -nB1 -A8 'exported="true"' $M | grep -E 'name="'
+grep -nE '<provider' -A6 $M | grep -E 'grantUriPermissions|authorities|exported|permission'
+grep -rnE 'root-path|path="\."|path="/?"' apktool_out/res/xml/            # FileProvider too broad
+# permissions: declared vs used (missing protectionLevel, typos, undeclared names)
+grep -nE '<permission' -A1 $M; grep -oE 'android:(permission|readPermission|writePermission)="[^"]+"' $M | sort -u
+# intent redirection, intent:// parsing, forwarded results
+grep -rnE 'getParcelableExtra\(|parseUri\(|URI_ALLOW_UNSAFE|setResult\([^)]*getIntent\(\)|removeLaunchSecurityProtection' $S
+# WebView
+grep -rnE 'setAllowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowContentAccess|shouldInterceptRequest|onShowFileChooser|loadDataWithBaseURL|setWebContentsDebuggingEnabled' $S
+grep -rnE '"javascript:|evaluateJavascript\(.*\+' $S                                   # JS built by concatenation
+# provider path and SQL
+grep -rnE 'getLastPathSegment\(\)|getPathSegments\(\)' $S | grep -iE 'new File|File\('  # decoded traversal
+grep -rnE 'rawQuery\(|execSQL\(|SQLiteQueryBuilder' $S | head -30                       # with selection concatenated
+# file write and code loading (a write bug is RCE if there is a loader)
+grep -rnE 'DISPLAY_NAME|OpenableColumns|"_data"' $S
+grep -rnE 'DexClassLoader|PathClassLoader|System\.load\(|createPackageContext\(|CONTEXT_INCLUDE_CODE|split_id|verified-splits' $S
+# PendingIntent and implicit broadcasts
+grep -rnE 'PendingIntent\.get(Activity|Broadcast|Service)\(' $S                       # empty base intent, no FLAG_IMMUTABLE (0x4000000)
+grep -rnE 'sendBroadcast\(|registerReceiver\(' $S | grep -vE 'Permission|setPackage'
+# caller checks that fail
+grep -rnE 'getCallingPackage\(|getCallingActivity\(|checkCallingPermission\(|getCallingUid\(' $S
+# secrets (then validate live)
+grep -rnE 'AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140}|[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com|sk_live_|xox[bp]-' apktool_out/res $S assets 2>/dev/null
+grep -rnE 'SecretKeySpec|new SecureRandom\(|Cipher\.getInstance\("(DES|AES)(/ECB)?' $S
+```
+
+A semgrep taint rule for intent-to-sink (save as `intent.yml`, run `semgrep --config intent.yml jadx_out/sources`; decompiled code is noisy, expect to read each hit):
+
+```yaml
+rules:
+- id: intent-extra-to-sink
+  mode: taint
+  languages: [java]
+  severity: WARNING
+  message: intent data reaches a sensitive sink
+  pattern-sources:
+  - pattern: (Intent $I).getParcelableExtra(...)
+  - pattern: (Intent $I).getStringExtra(...)
+  - pattern: (Intent $I).getData()
+  - pattern: (Intent $I).getDataString()
+  pattern-sinks:
+  - pattern: startActivity(...)
+  - pattern: startService(...)
+  - pattern: sendBroadcast(...)
+  - pattern: (WebView $W).loadUrl(...)
+  - pattern: (WebView $W).evaluateJavascript(...)
+  - pattern: new File(...)
+```
+
+Also check what the APK is built from: the dependency versions (`META-INF/*.version`, `original/META-INF/maven`) for known-vulnerable SDKs (Play Core < 1.7.2, push/analytics SDKs that add exported components), and whether each library's groupId domain has lapsed (MavenGate).
+
 ## 3. Prove without a device
 
 Every Android finding is proved with one of these, never with "the code looks
@@ -130,6 +189,30 @@ link or intent for a person with a device.
 - Basecamp #2516732 — account takeover via insecure intent handling.
 - ownCloud #377107 — stealing protected files via a provider.
 - "Golden techniques to bypass host validations in Android apps" #431002 — URL-validation bypass catalogue.
+
+## Tells from disclosed reports
+
+- **Exported proxies are the master key.** Any exported component that does `startActivity((Intent) getParcelableExtra(..))`, `parseUri`, or `setResult(-1, getIntent())` reaches non-exported activities and, with `FLAG_GRANT_*|FLAG_GRANT_PREFIX_URI_PERMISSION|PERSISTABLE` on the inner intent, every `grantUriPermissions="true"` provider (FileProvider `root-path` or `path="."` gives `/data/data/<pkg>/...`). Inner intent shape: `setClassName(attackerPkg,"Leak")`, `setData(content://auth/)`. (Oversecured, 2020-21)
+- **`intent://` sanitising is usually incomplete.** Clearing `component` without `setSelector(null)` leaves `...;SEL;component=...;end` working (Chrome blocks selectors, WebViews do not); a private activity with an intent-filter is reachable by action/data without a component, e.g. `app://secure_handler?url=...`. Flags are stripped by `parseUri` unless `URI_ALLOW_UNSAFE`. (Oversecured, 2020)
+- **SDKs add exported components you will not see in the app source.** Read the merged manifest. EngageSDK's exported `MTCommonActivity` parsed a JSON `n_intent_uri` with `URI_ALLOW_UNSAFE` and `setComponent(null)` that returned a different intent, giving persistable grants on 50M+ installs. (Microsoft, 2026)
+- **Provider traversal is `getLastPathSegment()`.** It decodes, so `content://auth/..%2Fshared_prefs%2Fx.xml` escapes. Also check `readPermission` set without `writePermission` (open with mode "w" to read), a `?uri=` proxy query, and `selection`/`sortOrder` injection with `UNION SELECT` across tables of a shared DB. (Oversecured, 2023)
+- **A file-write primitive is RCE when the app loads code from private storage** (Play Core `verified-splits/config.*`, native libs from `getFilesDir`, plugin APKs). Grep the loaders first, then the writers (display-name traversal, download-to-path, provider `openFile` write). (Oversecured: Play Core CVE-2020-8913, TikTok, Google app)
+- **Dirty Stream: `OpenableColumns.DISPLAY_NAME` used as a filename.** Share targets that copy `content://` streams into `new File(dir, name)` let the attacker app return `../shared_prefs/...` or a native-lib path. (Microsoft, 2024)
+- **Plugin hosts that never call `checkSignatures` run any app's code.** `createPackageContext(pkg, CONTEXT_INCLUDE_CODE|CONTEXT_IGNORE_SECURITY)` over packages matching a name prefix. (Oversecured, 2020)
+- **Auth-helper activities that bounce to a caller URL carry the session.** BROWSABLE `ExternalAuthLogin`-style activities appending `getSessionId()`/token to a redirect extra gave one-click ATO; reach via `intent://...;S.<extra>=https%3A%2F%2Fattacker%2F;end`. (Kayak H1 #1667998, 2023)
+- **Deep-link handlers that call state-changing APIs with the stored token** (email change, follow, link account) are CSRF by link; email change plus forgot-password is ATO. Grep `getHost()` switches reaching Retrofit calls. (0x0v1, H1 #583987/#855618)
+- **Bridge size decides impact.** TikTok's CVE-2022-28799: deep link + bypassable host check + a 70-method `@JavascriptInterface` including authenticated requests. List every bridge method and return type. (Microsoft, 2022)
+- **WebView host checks fail in known ways:** host-only (`javascript://good.com/%0a...`, `file://good.com/`), `endsWith`/`contains`, userinfo spoof `https://good.com@evil.tld`, backslash `https://evil.tld\@good.com` on API<=24, `onNewIntent` UXSS, quote breakout in concatenated JS. Prove each with a harness that mimics `android.net.Uri`. (Oversecured, 2021)
+- **`WebResourceResponse` file handlers** (`shouldInterceptRequest` mapping URL path to a file) allow XHR to read app files from any script running in that WebView; Amazon chained it with an open-URL activity. (Oversecured, 2021)
+- **Implicit intents leak and can be steered.** `android:priority=999` filters intercept implicit broadcasts/launches; `startActivityForResult` implicit results returning `file:///data/data/<victim>/...` or `../` display names are trusted by pickers; `queryIntentActivities` then `setClassName` pins the attacker. (Oversecured, 2020)
+- **Permission mistakes remove protection silently:** no `protectionLevel` (normal), permission declared only in a sibling app, typo in the name, `android:uses-permission` attribute typo on a component, provider forwarding to ContactsContract with the app's own permission. Cross-check every `android:permission` string against `<permission>` declarations. (Oversecured, 2021)
+- **PendingIntent with an empty base intent and no `FLAG_IMMUTABLE`** lets the receiver `send()` a `fillIn` intent as the victim. Find where it leaves the app (notification, extra, result). (Black Hat EU 2021)
+- **`getCallingPackage()`/`getCallingActivity()` checks are bypassable:** `getCallingPackage()` is null for `startActivity`, so null branches run. (Oversecured on Pixel, 2024; Android docs)
+- **Android 16 hardens nested-intent redirection by default**, but not `intent://`, implicit interception, provider traversal or apps calling `removeLaunchSecurityProtection()`. State targetSdk and OS level in the report. (Android docs, 2025)
+- **Deep-link ATO is often the OAuth callback:** custom scheme or unverified App Link + IdP accepting the code exchange without PKCE `code_verifier`. Check `https://<host>/.well-known/assetlinks.json` for each `autoVerify` host and test the token endpoint. A lapsed domain in an allowlist is a separate takeover. (Oversecured/Stingrai, 2026)
+- **Google API keys gain new powers over time.** A key shipped for Maps/Firebase works for Gemini once the API is enabled on its project. Test `generativelanguage.googleapis.com/v1beta/models?key=` and `/files` (read-only) plus the Android-restriction headers. (CloudSEK, 2025-26)
+- **Firebase rules are tested over REST, per collection.** `GET firestore.googleapis.com/v1/projects/<id>/databases/(default)/documents/<col>`, PATCH role fields, Storage metadata-based ownership bypass; legacy FCM server keys (`AAAA...:APA91b...`) validated with `dry_run`. (Intigriti, PortSwigger)
+- **Dependencies of an APK can be hijacked** through lapsed groupId domains or renamed `io.github.*` users (MavenGate; 18% of 33,938 domains claimable). Flag as a lead, never publish. (Oversecured, 2024)
 
 ## Proof standard
 

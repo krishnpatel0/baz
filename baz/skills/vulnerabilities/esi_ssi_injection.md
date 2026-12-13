@@ -57,3 +57,12 @@ Reference: `search_payload_reference(query="edge side inclusion", topic="ssi_inj
 - Reporting reflected `<esi:include>` text that is returned verbatim (not processed).
 - Assuming SSRF reach without seeing included content or a callback.
 - Exfiltrating real users' cookies — test with your accounts only.
+
+## Tells from disclosed reports
+
+Only three reports in the library; one real ESI chain.
+
+- **ESI variable expansion reads HttpOnly cookies back into the page.** `?ms=lol<esi:vars>$(HTTP_HEADER{Cookie})</esi:vars>lol` on an Oracle portal search parameter echoed the full cookie header (HttpOnly included) inside the search input; chained with a separate reflected XSS (`</title><svg/onload=...>` in another endpoint), a script fetched the ESI URL, parsed the input value with DOMParser and exfiltrated it, giving account takeover (DoD #1073780). Hunt the reflected `<input value=...>` and error-page echoes on legacy enterprise portals behind an ESI-capable cache; the cookie is returned to whoever the page serves, so you need a way to make the victim load the URL (reflected XSS, open redirect or an in-site fetch).
+- **A reflected search term that is the sink, a second endpoint that is the delivery.** The ESI endpoint alone only shows your own cookie; show it for your own second account via the chained fetch.
+- **SSI probe in a JSON profile field.** `<!--#config timefmt="A %B %d %Y %r"-->` in a `location` field of a POST saving profile info made the endpoint 500 and the settings page hang for that account (Semmle #413655); a DoD URL-based SSI injection was rated high with the "inject HTML or, in some cases, RCE" description (#192931). `#config` is the quietest probe: an error or changed date format proves parsing without `exec`. Rated low because only a DoS-like effect was shown, so go on to `#echo var="DATE_LOCAL"` (visible output) and `#include virtual` before reporting.
+- Library is small and old: no payout is recorded for any of the three, so prove cookie or file read, not the parse alone.
