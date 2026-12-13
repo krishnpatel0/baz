@@ -805,3 +805,34 @@ def test_report_file_names_match_the_folder(tmp_path: Path) -> None:
     assert "Next.js" in fixed and "https://x.example/a.png" in fixed
     assert "open('/workspace/pocs/run_poc_9.py')" in fixed  # code blocks untouched
     assert unresolved == ["me.json"]
+
+
+def test_extracted_data_is_shown_in_the_report_and_kept_in_the_folder(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path / "vulnerabilities", "vuln-0007", "PII leak")
+    records = [
+        {"id": i, "email": f"user{i}@corp.example", "phone": f"+1555000{i:04d}"}
+        for i in range(1, 4)
+    ]
+    sample = bundle.record_impact(records, total_seen=4812)
+    bundle.seal({"id": "vuln-0007"})
+    curate_for_submission(bundle.root)
+    assert (bundle.root / sample).is_file()
+    md = render_vulnerability_md(
+        {"id": "vuln-0007", "title": "PII leak", "evidence_bundle": str(bundle.root)}
+    )
+    assert "## Data Exposed" in md
+    assert "user2@corp.example" in md and "+15550000003" in md
+    assert "out of 4812 observed" in md
+    assert f"[`{sample}`]({sample})" in md
+
+
+def test_long_titles_are_refused_with_the_format() -> None:
+    from baz.tools.reporting.tool import _validate_title  # noqa: PLC0415
+
+    assert _validate_title("IDOR on /api/v2/orders/{id} exposes customer PII") == []
+    long = (
+        "Helix API keys lack a scope ceiling: a read-only key can mint a broader-scoped key "
+        "and rotate or revoke other keys of the same identity"
+    )
+    [error] = _validate_title(long)
+    assert "80 or fewer" in error

@@ -123,7 +123,27 @@ def _submission_keep(root: Path) -> set[str]:
         for path in files
         if path.suffix.lower() in _POC_SCRIPT_SUFFIXES and _RUN_POC.match(path.name)
     )
+    # The impact itself stays with the report: the data sample the exploit
+    # returned and any file it produced (an export, a dump, a document). A
+    # triager accepts a data-exposure finding by seeing the data.
+    keep.update(name for name in _impact_files(root) if (root / name).is_file())
     return keep
+
+
+def _impact_files(root: Path) -> set[str]:
+    """Names of the finding's ``impact`` and ``file`` captures, from its sealed record."""
+    record = bundle_record_file(root, "finding.json")
+    try:
+        captures = json.loads(record.read_text(encoding="utf-8"))["bundle"]["captures"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+    return {
+        str(capture.get("path"))
+        for capture in captures
+        if isinstance(capture, dict)
+        and capture.get("kind") in {"impact", "file"}
+        and not str(capture.get("path", "")).lower().endswith(tuple(_POC_SCRIPT_SUFFIXES))
+    }
 
 
 def curate_for_submission(root: Path) -> list[str]:

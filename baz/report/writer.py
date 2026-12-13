@@ -592,6 +592,87 @@ def _submission_steps(report: dict[str, Any]) -> list[dict[str, Any]]:
     return trimmed
 
 
+_TABLE_ROWS = 15
+_TABLE_COLUMNS = 8
+_CELL_CHARS = 60
+
+
+def _impact_samples(report: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """``(file name, parsed sample)`` for each data sample the finding captured."""
+    root = _bundle_root(report)
+    if root is None or not root.is_dir():
+        return []
+    record = bundle_record_file(root, "finding.json")
+    try:
+        captures = json.loads(record.read_text(encoding="utf-8"))["bundle"]["captures"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    samples: list[tuple[str, dict[str, Any]]] = []
+    for capture in captures:
+        if not isinstance(capture, dict) or capture.get("kind") != "impact":
+            continue
+        name = str(capture.get("path") or "")
+        path = root / name if (root / name).is_file() else raw_evidence_dir(root) / name
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("records"), list):
+            samples.append((name, data))
+    return samples
+
+
+def _cell(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    text = " ".join(str(text).split()).replace("|", "\\|")
+    return text if len(text) <= _CELL_CHARS else text[: _CELL_CHARS - 1] + "…"
+
+
+def _data_exposed_lines(report: dict[str, Any]) -> list[str]:
+    """The data the exploit returned, shown as-is: the impact a triager accepts.
+
+    Values are printed exactly as the target returned them (the hunter masks them
+    before any public disclosure); the full sample file is attached beside the
+    report.
+    """
+    samples = _impact_samples(report)
+    if not samples:
+        return []
+    lines = ["## Data Exposed", ""]
+    for name, sample in samples:
+        records = [r for r in sample.get("records") or [] if r is not None]
+        note = str(sample.get("_note") or f"Sample of {len(records)} record(s)")
+        lines += [f"{note}. Full sample: [`{name}`]({name}).", ""]
+        sensitive = sample.get("_sensitive_fields")
+        if isinstance(sensitive, dict) and sensitive:
+            kinds = ", ".join(f"{key} ({value})" for key, value in sensitive.items())
+            lines += [f"Sensitive fields present: {kinds}.", ""]
+        dicts = [r for r in records if isinstance(r, dict)]
+        if dicts and len(dicts) == len(records):
+            columns: list[str] = []
+            for record in dicts:
+                for key in record:
+                    if key not in columns:
+                        columns.append(str(key))
+            columns = columns[:_TABLE_COLUMNS]
+            lines.append("| " + " | ".join(_cell(c) for c in columns) + " |")
+            lines.append("|" + "---|" * len(columns))
+            for record in dicts[:_TABLE_ROWS]:
+                lines.append("| " + " | ".join(_cell(record.get(c, "")) for c in columns) + " |")
+            if len(dicts) > _TABLE_ROWS:
+                lines.append(f"\n…and {len(dicts) - _TABLE_ROWS} more in `{name}`.")
+            lines.append("")
+        else:
+            shown = json.dumps(records[:_TABLE_ROWS], indent=2, ensure_ascii=False, default=str)
+            lines += [*_fenced(shown[:6000], "json"), ""]
+    lines += [
+        "> The values above are shown exactly as the target returned them, to prove the "
+        "exposure. Mask them before any public disclosure.",
+        "",
+    ]
+    return lines
+
+
 _RUN_POC_FILE = re.compile(r"^poc(?:_(\d+))?\.[A-Za-z]+$")
 _POC_SHOW_LIMIT = 20_000
 
@@ -660,6 +741,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
             fence = safe_fence(code)
             lines += [f"{fence}{fence_lang}", code, fence, ""]
     section("Evidence", report.get("evidence"))
+    lines += _data_exposed_lines(report)
     section("Impact", report.get("impact"))
     section("Technical Analysis", report.get("technical_analysis"))
     if report.get("code_locations"):

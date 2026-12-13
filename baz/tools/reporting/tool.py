@@ -177,8 +177,26 @@ _MAX_HTTP_EXCHANGE_ID_CHARS = 128
 
 def _validate_required_text(fields: dict[str, str]) -> list[str]:
     """Report every ``_REQUIRED_FIELDS`` entry that arrived blank."""
-    return [
+    errors = [
         msg for name, msg in _REQUIRED_FIELDS.items() if not str(fields.get(name) or "").strip()
+    ]
+    errors.extend(_validate_title(str(fields.get("title") or "")))
+    return errors
+
+
+TITLE_MAX_CHARS = 80
+
+
+def _validate_title(title: str) -> list[str]:
+    """Titles are a short label a triager scans in a list, not a sentence."""
+    title = " ".join(title.split())
+    if len(title) <= TITLE_MAX_CHARS:
+        return []
+    return [
+        f"title is {len(title)} characters; keep it to {TITLE_MAX_CHARS} or fewer: "
+        "<bug class> in/on <feature or endpoint>[ — <impact in 2-4 words>], e.g. "
+        "'IDOR on /api/v2/orders/{id} exposes customer PII' or 'Stored XSS in "
+        "invoice notes — admin takeover'. The mechanism and details go in the description."
     ]
 
 
@@ -406,6 +424,8 @@ def _collect_update_changes(  # noqa: PLR0912, PLR0915
         value = clean_optional(fields.get(name))
         if value is not None:
             changes[name] = value
+    if "title" in changes:
+        errors.extend(_validate_title(str(changes["title"])))
 
     confidence = clean_optional(fields.get("confidence"))
     if confidence is not None:
@@ -1599,9 +1619,12 @@ async def create_vulnerability_report(
     uncommitted or the command fails.
 
     Args:
-        title: Specific finding title (e.g.
-            ``"SQL Injection in /api/users login parameter"``). Don't
-            include the CVE number in the title.
+        title: Short, specific title, at most 80 characters: bug class +
+            where + (optional) impact in a few words, e.g.
+            ``"SQL Injection in /api/users login parameter"``,
+            ``"IDOR on /api/v2/orders/{id} exposes customer PII"``. Not a
+            sentence explaining the mechanism (that is the description).
+            Don't include the CVE number in the title.
         description: Concise, non-technical TL;DR of the vulnerability
             (1-3 sentences) — it appears first in the report. Deep
             technical detail and root-cause analysis belong in
