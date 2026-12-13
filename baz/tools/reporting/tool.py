@@ -1071,6 +1071,7 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
                 )
             result["artifacts"] = artifacts
             result["evidence_hint"] = _EVIDENCE_HINT
+            warnings.extend(_citation_warnings(report_state, report_id))
             if warnings:
                 result["warnings"] = warnings
         if repro_result is not None:
@@ -1179,6 +1180,36 @@ _EVIDENCE_HINT = (
     "attach_evidence with this report_id and the sandbox paths (any directory) "
     "or the data itself."
 )
+
+
+def _citation_warnings(report_state: Any, report_id: str) -> list[str]:
+    """Files the report text cites that are not in the finding folder."""
+    from baz.report.writer import reconcile_file_refs, render_vulnerability_md
+
+    try:
+        report = next(
+            (
+                r
+                for r in report_state.get_existing_vulnerabilities()
+                if isinstance(r, dict) and r.get("id") == report_id
+            ),
+            None,
+        )
+        if report is None:
+            return []
+        _, unresolved = reconcile_file_refs(render_vulnerability_md(report), report)
+    except Exception:  # noqa: BLE001 - a courtesy check, never blocks filing
+        logger.debug("citation check failed for %s", report_id, exc_info=True)
+        return []
+    if not unresolved:
+        return []
+    shown = ", ".join(f"`{name}`" for name in unresolved[:12])
+    return [
+        f"The report text cites files that are not in the finding folder: {shown}. Every "
+        "name the report mentions must be a file attached beside it (same name and "
+        "extension). Either attach it (a `file` or `command` evidence step via "
+        "capture_evidence) or remove the mention with update_vulnerability_report."
+    ]
 
 
 def _store_artifacts(
@@ -1820,8 +1851,14 @@ async def create_vulnerability_report(
               plus ``.http`` files. A binary or large response body (an
               ``.xlsx`` export, a PDF) is saved as the downloaded file.
             - ``{"kind": "command", "command": "curl -i ..."}`` or
-              ``"python3 /workspace/poc.py"`` — run in the sandbox; rendered
-              as a terminal screenshot; a script it runs is attached.
+              ``"python3 /workspace/pocs/x.py ARGS"`` — run in the sandbox;
+              rendered as a terminal screenshot. A script the command runs
+              is copied as ``poc.py`` (then ``poc_2.py``...) into a clean
+              folder named after the finding and run from there, so the
+              screenshot shows ``python3 poc.py ARGS`` and the attached
+              ``poc.py`` is exactly the file that ran. Make the script
+              self-contained (absolute paths for inputs, credentials as
+              arguments or env vars). Scripts no step runs are never attached.
             - ``{"kind": "browser", "url": "...", "script": "() => ...",
               "wait_for": "text"}`` — in your own browser tab (keeps your
               login); rendered as the page with its address bar plus the
@@ -2252,6 +2289,7 @@ async def capture_evidence(
         ],
         "added": [c.path for c in bundle.captures if c.path not in before],
     }
+    warnings.extend(_citation_warnings(report_state, report_id))
     if warnings:
         result["warnings"] = warnings
     return json.dumps(result, ensure_ascii=False, default=str)

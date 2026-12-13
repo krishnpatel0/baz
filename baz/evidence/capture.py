@@ -86,6 +86,9 @@ class StepResult:
     observed: str = ""
     error: str = ""
     artifacts: list[dict[str, str]] = field(default_factory=list)
+    scripts: list[list[str]] = field(default_factory=list)
+    """``[sandbox path, attached name]`` for each script the step ran, so the
+    report can name the attached file wherever the agent cited the sandbox path."""
 
     def to_record(self) -> dict[str, Any]:
         return asdict(self)
@@ -170,16 +173,45 @@ async def capture_steps(
 
 
 async def _run_command(bundle: Any, step: dict[str, Any], result: StepResult, session: Any) -> None:
-    command = str(step["command"]).strip()
+    """Run a command step exactly as the triager will run it.
+
+    A script the command runs is staged under its submission name (``poc.py``,
+    then ``poc_2.py``...) in a clean folder named after the finding, the command
+    is rewritten to call it by that name, and it runs from that folder. So the
+    screenshot shows ``python3 poc.py ...`` and the ``poc.py`` in the finding
+    folder is byte-for-byte the file that produced the output — never a
+    differently named or edited copy.
+    """
+    original = str(step["command"]).strip()
+    staged = await _stage_scripts(bundle, original, session)
+    command = original
+    workdir = "/workspace"
+    prompt = "pentester@baz-sandbox:/workspace$ "
+    if staged:
+        folder = _finding_folder(bundle)
+        workdir = f"{STAGE_ROOT}/{folder}"
+        prompt = f"pentester@baz-sandbox:~/{folder}$ "
+        for sandbox_path, name, _ in staged:
+            command = re.sub(
+                rf"(?<![\w/]){re.escape(sandbox_path)}(?![\w./-])", name, command
+            )
     result.command = command
+    result.scripts = [[sandbox_path, name] for sandbox_path, name, _ in staged]
     wrapped = (
-        f"cd /workspace && timeout {STEP_TIMEOUT_SECONDS} bash -lc {shlex.quote(command)} 2>&1"
+        f"cd {shlex.quote(workdir)} && "
+        f"timeout {STEP_TIMEOUT_SECONDS} bash -lc {shlex.quote(command)} 2>&1"
     )
     output = await session.exec("bash", "-c", wrapped)
     text = _text(getattr(output, "stdout", b""))[:TEXT_LIMIT]
     exit_code = getattr(output, "exit_code", None)
     result.ok = _passed(text, result.expect, exit_code)
     result.observed = excerpt(text, result.expect)
+    if staged and not result.ok:
+        result.error = (
+            f"the PoC failed when run as `{command}` from its own clean folder. Make it "
+            "self-contained: absolute paths for any input files, credentials passed as "
+            "arguments or environment variables, no reliance on the current directory"
+        )
     stem = _stem(result)
     image = render.render_terminal(
         command,
@@ -187,6 +219,7 @@ async def _run_command(bundle: Any, step: dict[str, Any], result: StepResult, se
         title=f"Step {result.number} · {result.title}",
         expect=result.expect,
         exit_code=exit_code,
+        prompt=prompt,
     )
     _attach(bundle, f"{stem}.png", image, "screenshot", result, result.shows or "terminal output")
     if text.count("\n") > render.MAX_LINES:
@@ -198,13 +231,78 @@ async def _run_command(bundle: Any, step: dict[str, Any], result: StepResult, se
             result,
             "full terminal output",
         )
+    for _, name, data in staged:
+        caption = f"PoC script — the exact file run in step {result.number} (`{command}`)"
+        _attach_script(bundle, name, data, result, caption)
+
+
+STAGE_ROOT = "/workspace/.findings"
+"""Sandbox folder where each finding's PoC scripts are staged and run from."""
+
+_POC_FILE = re.compile(r"^poc(?:_(\d+))?\.[a-z]+$")
+
+
+def _finding_folder(bundle: Any) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", bundle.root.name) or "finding"
+
+
+def poc_name_for(root: Any, data: bytes, ext: str) -> str:
+    """The submission name for a script: reuse an identical one, else the next free.
+
+    ``poc.<ext>`` first, then ``poc_2.<ext>``, ``poc_3.<ext>``... A script whose
+    bytes match one already in the folder keeps that name, so running the same
+    PoC in several steps attaches one file, not ``poc-2.py`` copies.
+    """
+    existing = sorted(
+        (path for path in root.iterdir() if path.is_file() and _POC_FILE.match(path.name)),
+        key=lambda path: int(_POC_FILE.match(path.name).group(1) or 1),  # type: ignore[union-attr]
+    )
+    for path in existing:
+        if path.suffix.lstrip(".") == ext and path.read_bytes() == data:
+            return str(path.name)
+    used = {int(_POC_FILE.match(path.name).group(1) or 1) for path in existing}  # type: ignore[union-attr]
+    index = 1
+    while index in used:
+        index += 1
+    return f"poc.{ext}" if index == 1 else f"poc_{index}.{ext}"
+
+
+async def _stage_scripts(bundle: Any, command: str, session: Any) -> list[tuple[str, str, bytes]]:
+    """Copy each script the command runs into the finding's stage folder.
+
+    Returns ``(sandbox_path, submission_name, bytes)`` per script found.
+    """
+    staged: list[tuple[str, str, bytes]] = []
+    taken: set[str] = set()
     for script_path in dict.fromkeys(_SCRIPT_PATH.findall(command)):
         data = await read_any_from_sandbox(session, script_path)
-        if data:
-            name = safe_name(script_path)
-            _attach(
-                bundle, name, data, "payload", result, "PoC script run in this step", numbered=False
-            )
+        if not data:
+            continue
+        ext = script_path.rsplit(".", 1)[-1].lower()
+        name = poc_name_for(bundle.root, data, ext)
+        if name in taken:  # two different scripts in one command, both new
+            stem, _, suffix = name.partition(".")
+            number = int(stem.split("_")[1]) if "_" in stem else 1
+            while name in taken:
+                number += 1
+                name = f"poc_{number}.{suffix}"
+        taken.add(name)
+        staged.append((script_path, name, data))
+        (bundle.root / name).write_bytes(data)  # reserve the name for later scripts
+    if staged:
+        folder = f"{STAGE_ROOT}/{_finding_folder(bundle)}"
+        await session.exec("bash", "-c", f"mkdir -p {shlex.quote(folder)}")
+        for _, name, data in staged:
+            await _write(session, f"{folder}/{name}", data)
+    return staged
+
+
+def _attach_script(bundle: Any, name: str, data: bytes, result: StepResult, caption: str) -> None:
+    target = bundle.root / name
+    target.write_bytes(data)
+    if not any(capture.path == name for capture in bundle.captures):
+        bundle.register(target, kind="payload", label=caption, step=result.number)
+    result.artifacts.append({"file": name, "caption": caption})
 
 
 # -- http ------------------------------------------------------------------------------

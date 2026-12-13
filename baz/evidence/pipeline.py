@@ -20,6 +20,8 @@ written is a packaging gap, reported back as a warning.
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from baz.evidence import render
@@ -33,6 +35,7 @@ from baz.evidence.repro import clean_script
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -113,6 +116,7 @@ async def attach_finding_evidence(
     )
     warnings.extend(_step_warnings(results))
     warnings.extend(_coverage_warnings(bundle, results, impact=impact, severity=severity))
+    warnings.extend(class_evidence_warnings(bundle, results, title=title, cwe=cwe))
     _seal(
         bundle,
         steps=results,
@@ -158,6 +162,7 @@ def _repro_as_step(bundle: Any, script: str | None, result: Any) -> StepResult |
             output or "(no output)",
             title=f"Step 1 · {step.title}",
             exit_code=getattr(result, "exit_code", None),
+            prompt=f"pentester@baz-sandbox:~/{bundle.root.name}$ ",
         )
         for name, data, kind, caption in (
             ("01-reproduction.png", image, "screenshot", step.shows),
@@ -225,6 +230,284 @@ def _coverage_warnings(
             "Call capture_evidence with the steps that reproduce it."
         )
     return warnings
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceNeed:
+    """One piece of proof a triager expects for a bug class."""
+
+    shows: str
+    """What the screenshot must show, as told to the agent."""
+    met: Callable[[list[StepResult], set[str]], bool]
+    """Whether the passing steps / folder already show it."""
+
+
+def _passing(results: list[StepResult], kind: str | None = None) -> list[StepResult]:
+    return [r for r in results if r.ok and (kind is None or r.kind == kind)]
+
+
+def _seen(results: list[StepResult], pattern: str, kind: str | None = None) -> bool:
+    regex = re.compile(pattern, re.IGNORECASE | re.MULTILINE)
+    return any(
+        regex.search(f"{r.observed}\n{r.request}\n{r.command}\n{r.url}\n{r.script}")
+        for r in _passing(results, kind)
+    )
+
+
+def _has_control(results: list[StepResult]) -> bool:
+    return any(r.control and r.ok for r in results)
+
+
+_REQUEST_SHOT = (
+    "the raw request and its response (an `http` step, or `curl -i` in a `command` step)"
+)
+
+# (class name, title/CWE pattern, what a triager needs to see). Checked at
+# filing; a missing item comes back as a warning naming the exact step to add.
+CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
+    (
+        "open redirect",
+        r"open.?redirect|unvalidated redirect|cwe-601",
+        (
+            EvidenceNeed(
+                "the request with the attacker URL and the 30x response showing "
+                "`Location: https://<attacker host>` (an `http` step; curl does not follow it)",
+                lambda r, _f: (
+                    _seen(r, r"HTTP/[\d.]+\s+30[1278][\s\S]*^location:", "http")
+                    or _seen(r, r"^<?\s*location:\s*https?://", "command")
+                ),
+            ),
+            EvidenceNeed(
+                "a `browser` step that opens the crafted link and lands on the attacker "
+                "domain, with the address bar showing it",
+                lambda r, _f: bool(_passing(r, "browser")),
+            ),
+        ),
+    ),
+    (
+        "XSS",
+        r"\bxss\b|cross.?site scripting|cwe-79\b",
+        (
+            EvidenceNeed(
+                "the request that stores or reflects the payload, with the payload visible "
+                "unescaped in the response",
+                lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
+            ),
+            EvidenceNeed(
+                "a `browser` step on the victim-side page whose `script` reads proof of "
+                "execution (e.g. `() => window.__xss_marker || document.title`), with the "
+                "page and address bar visible",
+                lambda r, _f: bool(_passing(r, "browser")),
+            ),
+        ),
+    ),
+    (
+        "access-control / IDOR",
+        r"idor|insecure direct object|bola|broken (object|function).level|"
+        r"privilege escalation|authori[sz]ation bypass|access control|"
+        r"cwe-(639|284|285|862|863|269)\b",
+        (
+            EvidenceNeed(
+                "a control step (`control: true`): the owner/admin reading the object, or the "
+                "attacker refused on an object or action they should not reach",
+                lambda r, _f: _has_control(r),
+            ),
+            EvidenceNeed(
+                "the attacker's own session doing it: the request carrying the attacker's "
+                "token/cookie and the victim's id, and the victim's data or the change in the "
+                "response",
+                lambda r, _f: len([x for x in _passing(r) if not x.control]) >= 1,
+            ),
+            EvidenceNeed(
+                "for a write/delete: a final step re-reading the object as the victim/owner "
+                "showing it changed",
+                lambda r, _f: len(_passing(r)) >= 3,
+            ),
+        ),
+    ),
+    (
+        "SSRF",
+        r"\bssrf\b|server.?side request forgery|cwe-918",
+        (
+            EvidenceNeed(
+                _REQUEST_SHOT + " with your URL in the parameter",
+                lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
+            ),
+            EvidenceNeed(
+                "proof the server fetched it: the internal response body (metadata, internal "
+                "page), or your listener's log of the incoming request from the target's IP "
+                "(a `command` step printing it)",
+                lambda r, _f: (
+                    _seen(
+                        r,
+                        r"ami-id|instance-id|computeMetadata|169\.254|"
+                        r"interactsh|oast|collaborator|received|user-agent:.*(python|java|go-http|curl)",
+                    )
+                    or len(_passing(r)) >= 2
+                ),
+            ),
+        ),
+    ),
+    (
+        "SQL injection",
+        r"sql.?injection|\bsqli\b|cwe-89\b",
+        (
+            EvidenceNeed(
+                "two contrasting responses side by side: a true vs false condition, or a "
+                "`SLEEP(5)` vs `SLEEP(0)` timing (show the elapsed time), or a database "
+                "error naming the engine",
+                lambda r, _f: len(_passing(r)) >= 2,
+            ),
+            EvidenceNeed(
+                "a harmless extraction proving control: `version()`, `current_user`, or the "
+                "database name returned by the injection",
+                lambda r, _f: _seen(
+                    r,
+                    r"version|current_user|user\(\)|database\(\)|"
+                    r"@@|pg_|sqlite_|information_schema",
+                ),
+            ),
+        ),
+    ),
+    (
+        "CSRF",
+        r"\bcsrf\b|cross.?site request forgery|cwe-352",
+        (
+            EvidenceNeed(
+                "the attacker's HTML PoC page attached (`file` step or evidence_files .html)",
+                lambda _r, f: any(name.endswith((".html", ".htm")) for name in f),
+            ),
+            EvidenceNeed(
+                "a `browser` step where the victim's logged-in browser opens that page, then "
+                "a step showing the victim's account changed",
+                lambda r, _f: bool(_passing(r, "browser")) and len(_passing(r)) >= 2,
+            ),
+        ),
+    ),
+    (
+        "CORS",
+        r"\bcors\b|cross.?origin resource|cwe-942|cwe-346",
+        (
+            EvidenceNeed(
+                "a request with `Origin: https://attacker.example` and the response with "
+                "`Access-Control-Allow-Origin: https://attacker.example` and "
+                "`Access-Control-Allow-Credentials: true` plus sensitive data",
+                lambda r, _f: _seen(r, r"access-control-allow-origin:\s*https?://"),
+            ),
+            EvidenceNeed(
+                "a `browser` step on an attacker-origin page whose script fetches the data "
+                "with credentials and prints it",
+                lambda r, _f: bool(_passing(r, "browser")),
+            ),
+        ),
+    ),
+    (
+        "account takeover",
+        r"account takeover|\bato\b|password reset|reset token|session hijack",
+        (
+            EvidenceNeed(
+                "the attacker's request(s) that hijack the account (reset, email change, "
+                "token use)",
+                lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
+            ),
+            EvidenceNeed(
+                "the end state: a `browser` step logged in as the victim account (its "
+                "email/name visible), or the victim's profile API returning to the attacker",
+                lambda r, _f: bool(_passing(r, "browser")) or len(_passing(r)) >= 3,
+            ),
+        ),
+    ),
+    (
+        "file upload",
+        r"file upload|unrestricted upload|upload.*(rce|xss|bypass)|cwe-434",
+        (
+            EvidenceNeed(
+                "the upload request with the crafted file and the server accepting it",
+                lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
+            ),
+            EvidenceNeed(
+                "fetching the stored file from its public URL showing it is served (and "
+                "executed/rendered) from the target's origin — `http` or `browser` step",
+                lambda r, _f: len(_passing(r)) >= 2,
+            ),
+        ),
+    ),
+    (
+        "subdomain takeover",
+        r"subdomain takeover|dangling (cname|dns)",
+        (
+            EvidenceNeed(
+                "DNS proof: `dig CNAME <sub>` (a `command` step) showing the dangling target",
+                lambda r, _f: _seen(r, r"\bdig\b|cname|nslookup|host ", "command"),
+            ),
+            EvidenceNeed(
+                "a `browser` step on the subdomain serving your own harmless claim page",
+                lambda r, _f: bool(_passing(r, "browser")),
+            ),
+        ),
+    ),
+    (
+        "clickjacking",
+        r"clickjack|ui redress|cwe-1021",
+        (
+            EvidenceNeed(
+                "the HTML PoC page that frames the sensitive action, attached",
+                lambda _r, f: any(name.endswith((".html", ".htm")) for name in f),
+            ),
+            EvidenceNeed(
+                "a `browser` step showing the target framed inside the attacker page with "
+                "the sensitive button under the decoy",
+                lambda r, _f: bool(_passing(r, "browser")),
+            ),
+        ),
+    ),
+    (
+        "race condition",
+        r"race condition|toctou|limit overrun|cwe-362",
+        (
+            EvidenceNeed(
+                "the parallel burst (a `command` step running the race PoC) with each "
+                "response's status printed",
+                lambda r, _f: bool(_passing(r, "command")),
+            ),
+            EvidenceNeed(
+                "the resulting state read back once afterwards (balance, count, coupon uses) "
+                "showing the limit exceeded, plus a sequential control",
+                lambda r, _f: len(_passing(r)) >= 2,
+            ),
+        ),
+    ),
+    (
+        "information disclosure",
+        r"information disclosure|exposure of sensitive|data exposure|leak|cwe-200|cwe-532",
+        (
+            EvidenceNeed(
+                _REQUEST_SHOT + " with the sensitive data visible in the response",
+                lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
+            ),
+        ),
+    ),
+)
+
+
+def class_evidence_warnings(
+    bundle: Any, results: list[StepResult], *, title: str, cwe: str | None
+) -> list[str]:
+    """The screenshots a triager expects for this bug class that are not here yet."""
+    text = f"{title or ''} {cwe or ''}".lower()
+    files = {capture.path for capture in bundle.captures}
+    for name, pattern, needs in CLASS_EVIDENCE:
+        if not re.search(pattern, text):
+            continue
+        missing = [need.shows for need in needs if not need.met(results, files)]
+        if not missing:
+            return []
+        items = "; ".join(f"({i}) {item}" for i, item in enumerate(missing, start=1))
+        return [
+            f"Evidence for a {name} finding is incomplete. A triager needs to see: {items}. "
+            "Add these with capture_evidence (each becomes a screenshot in the report)."
+        ]
+    return []
 
 
 def _store_artifacts(

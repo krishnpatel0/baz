@@ -469,6 +469,7 @@ def test_finding_folder_keeps_only_what_a_hunter_submits(tmp_path: Path) -> None
         "01-sample-records.json",
         "leak_scan.py",
         "poc_masked.py",
+        "poc.py",
         "manifest.json",
         "csrf.html",
     ):
@@ -478,9 +479,15 @@ def test_finding_folder_keeps_only_what_a_hunter_submits(tmp_path: Path) -> None
     moved = curate_for_submission(root)
 
     kept = sorted(path.name for path in root.iterdir())
-    assert kept == ["01-leak.png", "02-control.png", "csrf.html", "poc_masked.py", "vuln-0002.md"]
+    assert kept == ["01-leak.png", "02-control.png", "csrf.html", "poc.py", "vuln-0002.md"]
     raw = raw_evidence_dir(root)
-    for name in ("01-leak-request.http", "01-sample-records.json", "leak_scan.py", "manifest.json"):
+    for name in (
+        "01-leak-request.http",
+        "01-sample-records.json",
+        "leak_scan.py",
+        "poc_masked.py",
+        "manifest.json",
+    ):
         assert name in moved
         assert (raw / name).is_file()
     assert (raw / "finding.json").is_file()
@@ -668,3 +675,133 @@ def test_only_sandbox_destroying_commands_block_a_repro() -> None:
     # Routine PoC cleanup used to get the whole finding refused.
     for command in ("rm -f /tmp/cookies.txt", "rm -rf /tmp/poc", "rm -f /workspace/out.json"):
         assert not is_sandbox_destructive(command), command
+
+
+# -- PoC script fidelity and class evidence ------------------------------------------------
+
+
+def test_run_script_is_attached_as_poc_and_screenshot_runs_that_name(tmp_path: Path) -> None:
+    script = b"import sys\nprint('ASSERT_OK', sys.argv[1:])\n"
+    session = SandboxStub(
+        files={"/workspace/pocs/scope_conf_447.py": script},
+        outputs={"poc.py": "ASSERT_OK ['--control']\n"},
+    )
+    bundle = open_bundle(tmp_path, "vuln-0001", "scope")
+    steps = [
+        {
+            "kind": "command",
+            "title": "control",
+            "command": (
+                "KEY=$(cat /workspace/pocs/.k) python3 /workspace/pocs/scope_conf_447.py --control"
+            ),
+            "expect": "ASSERT_OK",
+            "control": True,
+        },
+        {
+            "kind": "command",
+            "title": "attack",
+            "command": "python3 /workspace/pocs/scope_conf_447.py",
+            "expect": "ASSERT_OK",
+        },
+    ]
+    first, second = asyncio.run(capture_steps(bundle, steps, sandbox_session=session))
+    assert first.ok and second.ok
+    assert first.command == "KEY=$(cat /workspace/pocs/.k) python3 poc.py --control"
+    assert second.command == "python3 poc.py"
+    assert (bundle.root / "poc.py").read_bytes() == script
+    assert not list(bundle.root.glob("scope_conf*")) and not (bundle.root / "poc_2.py").exists()
+    ran = [c for c in session.commands if "timeout" in c]
+    assert all(c.startswith("cd /workspace/.findings/vuln-0001 && ") for c in ran)
+    assert sum(1 for c in bundle.captures if c.path == "poc.py") == 1
+
+
+def test_two_different_scripts_get_poc_and_poc_2(tmp_path: Path) -> None:
+    session = SandboxStub(
+        files={"/workspace/a.py": b"print(1)\n", "/workspace/b.py": b"print(2)\n"},
+        outputs={"poc": "ok\n"},
+    )
+    bundle = open_bundle(tmp_path, "vuln-0002", "x")
+    steps = [
+        {"kind": "command", "title": "one", "command": "python3 /workspace/a.py", "expect": "ok"},
+        {"kind": "command", "title": "two", "command": "python3 /workspace/b.py", "expect": "ok"},
+    ]
+    one, two = asyncio.run(capture_steps(bundle, steps, sandbox_session=session))
+    assert one.command == "python3 poc.py"
+    assert two.command == "python3 poc_2.py"
+    assert (bundle.root / "poc_2.py").read_bytes() == b"print(2)\n"
+
+
+def test_open_redirect_filing_names_the_missing_shots(tmp_path: Path) -> None:
+    from baz.evidence.capture import StepResult  # noqa: PLC0415
+    from baz.evidence.pipeline import class_evidence_warnings  # noqa: PLC0415
+
+    bundle = open_bundle(tmp_path, "vuln-0003", "Open redirect")
+    only_cmd = [StepResult(number=1, title="t", kind="command", ok=True, observed="200 OK")]
+    [warning] = class_evidence_warnings(bundle, only_cmd, title="Open Redirect in /go", cwe=None)
+    assert "Location:" in warning and "browser" in warning
+    complete = [
+        StepResult(
+            number=1,
+            title="t",
+            kind="http",
+            ok=True,
+            observed="HTTP/1.1 302 Found\nLocation: https://attacker.example/",
+        ),
+        StepResult(number=2, title="b", kind="browser", ok=True, url="https://attacker.example/"),
+    ]
+    assert class_evidence_warnings(bundle, complete, title="Open redirect", cwe="CWE-601") == []
+    assert class_evidence_warnings(bundle, only_cmd, title="Weird thing", cwe=None) == []
+
+
+def test_report_poc_section_shows_the_attached_file_not_free_text(tmp_path: Path) -> None:
+    root = tmp_path / "vulnerabilities" / "vuln-0004"
+    root.mkdir(parents=True)
+    (root / "poc.py").write_text("print('the real file')\n", encoding="utf-8")
+    report = {
+        "id": "vuln-0004",
+        "title": "x",
+        "severity": "high",
+        "description": "d",
+        "poc_script_code": "print('a different draft')",
+        "evidence_bundle": str(root),
+        "evidence_steps": [
+            {
+                "number": 1,
+                "title": "run",
+                "kind": "command",
+                "command": "python3 poc.py",
+                "ok": True,
+                "artifacts": [{"file": "poc.py", "caption": "PoC"}],
+            }
+        ],
+    }
+    md = render_vulnerability_md(report)
+    assert "the real file" in md
+    assert "a different draft" not in md
+    assert "`python3 poc.py`" in md
+
+
+def test_report_file_names_match_the_folder(tmp_path: Path) -> None:
+    from baz.report.writer import reconcile_file_refs  # noqa: PLC0415
+
+    root = tmp_path / "vulnerabilities" / "vuln-0005"
+    root.mkdir(parents=True)
+    for name in ("poc.py", "04-cross-grant-proof.png", "03-xss-alert-fired.png"):
+        (root / name).write_text("x", encoding="utf-8")
+    report = {
+        "evidence_bundle": str(root),
+        "evidence_steps": [{"scripts": [["/workspace/pocs/run_poc_9.py", "poc.py"]]}],
+    }
+    text = (
+        "Run /workspace/pocs/run_poc_9.py (also `run_poc_9.py`), see "
+        "[04-cross-grant-proof.webp](04-cross-grant-proof.webp) and xss_alert_fired.png; "
+        "raw output in me.json. Built on Next.js. Docs: https://x.example/a.png\n"
+        "```python\nopen('/workspace/pocs/run_poc_9.py')\n```"
+    )
+    fixed, unresolved = reconcile_file_refs(text, report)
+    assert "Run poc.py (also `poc.py`)" in fixed
+    assert "[04-cross-grant-proof.png](04-cross-grant-proof.png)" in fixed
+    assert "03-xss-alert-fired.png" in fixed
+    assert "Next.js" in fixed and "https://x.example/a.png" in fixed
+    assert "open('/workspace/pocs/run_poc_9.py')" in fixed  # code blocks untouched
+    assert unresolved == ["me.json"]

@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 _SCREENSHOT_DIRNAME = ".agent-browser-screenshots"
 _CLAIMED_DIRNAME = ".claimed"
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+_SCRIPT_SUFFIXES = (".py", ".sh", ".js", ".rb", ".go", ".php", ".pl")
 
 MAX_SCREENSHOTS_PER_FINDING = 6
 SCREENSHOT_MAX_AGE_MINUTES = 45
@@ -233,6 +234,14 @@ async def copy_evidence_files(
         name = safe_name(container_path)
         if not name:
             warnings.append(f"Ignored evidence path with no filename: {container_path}")
+            continue
+        if name.lower().endswith(_SCRIPT_SUFFIXES):
+            warnings.append(
+                f"{container_path} was not attached: a PoC script goes in the folder only "
+                "when an evidence step runs it, so the screenshot and the file always match. "
+                f'Add a step {{"kind": "command", "command": "python3 {container_path} ..."}} '
+                "via capture_evidence; the harness attaches it as poc.py."
+            )
             continue
         data = await read_any_from_sandbox(sandbox_session, container_path)
         if data is None:

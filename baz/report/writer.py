@@ -592,6 +592,32 @@ def _submission_steps(report: dict[str, Any]) -> list[dict[str, Any]]:
     return trimmed
 
 
+_RUN_POC_FILE = re.compile(r"^poc(?:_(\d+))?\.[A-Za-z]+$")
+_POC_SHOW_LIMIT = 20_000
+
+
+def _run_poc_scripts(
+    report: dict[str, Any], steps: list[dict[str, Any]]
+) -> list[tuple[str, str, str]]:
+    """``(file, command, code)`` for each PoC script a shown step ran, in order."""
+    root = _bundle_root(report)
+    if root is None or not root.is_dir():
+        return []
+    found: dict[str, tuple[str, str]] = {}
+    for step in steps:
+        for artifact in step.get("artifacts") or []:
+            name = str(artifact.get("file") or "") if isinstance(artifact, dict) else ""
+            if not _RUN_POC_FILE.match(name) or name in found or not (root / name).is_file():
+                continue
+            try:
+                code = (root / name).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            command = str(step.get("command") or "") if step.get("kind") == "command" else ""
+            found[name] = (command, code[:_POC_SHOW_LIMIT])
+    return [(name, command, code) for name, (command, code) in found.items()]
+
+
 def render_vulnerability_md(report: dict[str, Any]) -> str:
     """Render a finding the way hunters submit it, ready to paste.
 
@@ -615,11 +641,20 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
         lines += ["## Steps to Reproduce", ""]
         for number, step in enumerate(steps, start=1):
             lines += _step_lines({**step, "number": number})
-    if report.get("poc_description") or report.get("poc_script_code"):
+    run_scripts = _run_poc_scripts(report, steps)
+    if report.get("poc_description") or report.get("poc_script_code") or run_scripts:
         lines += ["## Proof of Concept", ""]
         if report.get("poc_description"):
             lines += [str(report["poc_description"]), ""]
-        if report.get("poc_script_code"):
+        if run_scripts:
+            # The attached files themselves, exactly as the steps ran them; the
+            # agent's free-text code is not repeated so the report can never
+            # show a script that differs from the attached one.
+            for name, command, code in run_scripts:
+                where = f" Run it from the folder it is in: `{command}`." if command else ""
+                lines += [f"`{name}` (attached) is the script the steps above run.{where}", ""]
+                lines += [*_fenced(code, guess_language_name(code) or ""), ""]
+        elif report.get("poc_script_code"):
             language, code = parse_fenced_code(str(report["poc_script_code"]))
             fence_lang = language or guess_language_name(code)
             fence = safe_fence(code)
@@ -631,7 +666,88 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:
         lines += _code_location_lines(report["code_locations"])
     section("Remediation", report.get("remediation_steps"))
     lines += _evidence_table(report)
-    return "\n".join(lines).rstrip() + "\n"
+    text, _ = reconcile_file_refs("\n".join(lines).rstrip() + "\n", report)
+    return text
+
+
+_FILE_REF = re.compile(
+    r"(?<![\w/:.-])((?:/[\w.@+-]+)*/?[\w.@+-]*?[\w@+-]\.(?:png|jpe?g|webp|gif|mp4|webm|py|sh|js|"
+    r"rb|php|go|html?|svg|csv|json|xlsx?|txt|http|har|pdf|zip|md))(?![\w-])",
+    re.IGNORECASE,
+)
+_FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
+_TECH_NAME = re.compile(r"^[A-Z][A-Za-z0-9]*\.js$")
+
+
+def _slug_stem(name: str) -> str:
+    stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")
+
+
+def reconcile_file_refs(text: str, report: dict[str, Any]) -> tuple[str, list[str]]:
+    """Make every file name the report cites match a file in the finding folder.
+
+    Outside code blocks (the PoC file and the observed output are shown as-is),
+    a cited name that is not in the folder is resolved, in order: a sandbox path
+    of a script a step ran becomes its attached name (``poc.py``); a path whose
+    file name is in the folder loses the path; a name whose stem matches an
+    attached file under another extension (``x.webp`` stored as ``x.png``, or
+    ``shot.png`` stored as ``03-shot.png``) takes that file's real name. Returns
+    the fixed text and the citations that still match nothing.
+    """
+    root = _bundle_root(report)
+    if root is None or not root.is_dir():
+        return text, []
+    present = {path.name for path in root.iterdir() if path.is_file()}
+    renamed: dict[str, str] = {}
+    for step in report.get("evidence_steps") or []:
+        for pair in (step.get("scripts") if isinstance(step, dict) else None) or []:
+            if isinstance(pair, list) and len(pair) == 2 and pair[1] in present:
+                renamed[str(pair[0])] = str(pair[1])
+                renamed.setdefault(str(pair[0]).rsplit("/", 1)[-1], str(pair[1]))
+    by_slug: dict[str, str] = {}
+    for name in sorted(present):
+        by_slug.setdefault(_slug_stem(name), name)
+    unresolved: list[str] = []
+
+    def lookup(cited: str) -> str | None:
+        base = cited.rsplit("/", 1)[-1]
+        if base in present:
+            return base
+        found = renamed.get(cited) or renamed.get(base)
+        if found:
+            return found
+        slug = _slug_stem(base)
+        if slug in by_slug:
+            return by_slug[slug]
+        near = [n for s, n in by_slug.items() if s.endswith("-" + slug) or s.startswith(slug)]
+        return near[0] if len(slug) >= 6 and len(near) == 1 else None
+
+    def resolve(match: re.Match[str]) -> str:
+        cited = match.group(1)
+        if _TECH_NAME.match(cited):  # "Next.js", "Node.js": a product, not a file
+            return cited
+        found = lookup(cited)
+        if found is None:
+            if cited not in unresolved:
+                unresolved.append(cited)
+            return cited
+        return found
+
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.split("\n"):
+        marker = _FENCE_LINE.match(line)
+        if marker:
+            token = marker.group(1)
+            if fence is None:
+                fence = token
+            elif token.startswith(fence[0]) and len(token) >= len(fence):
+                fence = None
+            out.append(line)
+            continue
+        out.append(line if fence is not None else _FILE_REF.sub(resolve, line))
+    return "\n".join(out), unresolved
 
 
 def render_internal_notes_md(report: dict[str, Any]) -> str:

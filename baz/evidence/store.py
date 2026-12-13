@@ -83,8 +83,7 @@ The finding folder itself holds only what a hunter submits."""
 _SUBMISSION_MEDIA = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm"})
 _POC_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".js", ".rb", ".go", ".php", ".pl"})
 _POC_PAGE_SUFFIXES = frozenset({".html", ".htm", ".svg"})
-_POC_NAME = re.compile(r"poc|exploit|repro", re.IGNORECASE)
-_MAX_POC_SCRIPTS = 2
+_RUN_POC = re.compile(r"^poc(?:_\d+)?\.[A-Za-z]+$")
 
 
 def raw_evidence_dir(root: Path) -> Path:
@@ -102,8 +101,8 @@ def _submission_keep(root: Path) -> set[str]:
     """The files a triager needs: the report, the pictures, the PoC itself.
 
     Mirrors what hunters actually submit: the report, its screenshots (and a
-    recording if one exists), one runnable PoC script (two at most, preferring
-    files named poc/exploit/repro), and an HTML/SVG page when the PoC is a page
+    recording if one exists), the PoC scripts an evidence step ran (``poc.py``,
+    ``poc_2.py``...), and an HTML/SVG page when the PoC is a page
     (CSRF, clickjacking, postMessage). Raw request/response pairs, timelines,
     manifests, data samples and helper scripts move to the raw store.
     """
@@ -114,9 +113,16 @@ def _submission_keep(root: Path) -> set[str]:
         if path.suffix.lower() in _SUBMISSION_MEDIA | _POC_PAGE_SUFFIXES
         or (path.suffix.lower() == ".md" and path.stem == root.name)
     }
-    scripts = [path for path in files if path.suffix.lower() in _POC_SCRIPT_SUFFIXES]
-    preferred = [path for path in scripts if _POC_NAME.search(path.name)] or scripts[:1]
-    keep.update(path.name for path in preferred[:_MAX_POC_SCRIPTS])
+    # Only the scripts an evidence step actually ran, which the harness names
+    # poc.<ext>, poc_2.<ext>...: those are the files the screenshots show being
+    # run. Any other script (helpers, drafts, files the agent attached but never
+    # ran in a step) moves to the raw store so the folder never hands the
+    # triager a script that no screenshot or step uses.
+    keep.update(
+        path.name
+        for path in files
+        if path.suffix.lower() in _POC_SCRIPT_SUFFIXES and _RUN_POC.match(path.name)
+    )
     return keep
 
 
