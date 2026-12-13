@@ -201,3 +201,11 @@ NIST SP 800-63B-4 recommends allowing a maximum of at least 64 characters and re
 
 - "No rate limit on login" alone is often informative; paid when it reaches an outcome (OTP/recovery-code brute force feasible within the code's lifetime, credential stuffing against an endpoint without other controls).
 - Weak password policy alone is commonly out of scope.
+
+## Tells from disclosed reports
+- **Defaults on exposed management hosts are the most-filed but least-paid pattern.** `admin/admin` (Trellix #2160178), `tomcat:tomcat` (JetBlue #1267174), Cisco TelePresence (DoD #684070, #684758), Django admin small brute (Snapchat $1k #128114), Tiny File Manager (MTN), Fabric-CA unlimited tries (#411364). Confirm with one login and report the role.
+- **Credentials sitting in the client.** Hardcoded Basic auth to a CRM proxy in a mobile app (Starbucks TR #232650), hardcoded API secrets in an Android APK (Reddit #1241116), autofilled creds in a dev panel (Acronis $250), a public log file with credentials (H1 CTF #890196). Pull strings from the APK/JS before guessing.
+- **A success signal makes brute-force testable without logging in.** The presence of a cookie (Mars #3174778), a length change on the response (Omise #1465277), or a 200 vs 302 page (H1 #17512) tells valid from invalid. Look for the signal on your own account first.
+- **Password policy findings are usually closed.** Missing complexity, short or no maximum length, no history check, and `password == old password` accepted (AWS #3514122) came back informative or "none"; one that did pay was reset flows that logged the user in when new equals old (Legal Robot #180895).
+- **Reset flows that hand over a password or a login.** A temp password in the forgot-password response (DoD #2194928), a reset link that logs in before a new password is set (Phabricator $300 #809, Legal Robot #164648), and a reset with only a username (DoD #566811) are stronger than password strength.
+- **Enumeration feeds guessing.** Forgot-password and resend-verification message differences (Smule #441161, #209008, Nextcloud #681468) are low alone; pair with a missing limit only if you can show the outcome.

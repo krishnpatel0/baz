@@ -152,6 +152,14 @@ Do not conclude `exact match`, `safe`, or `ruled out` until the paired matrix ra
 - HackerOne #435066 — SQL injection through a GraphQL argument.
 - Search `search_disclosed_reports(query="filter injection")`, `query="odata"`, `query="elasticsearch query"` for engine-specific cases.
 
+## Tells from disclosed reports
+
+- **Solr LocalParams in a numeric id.** `city_id={!dismax+df=city_id}86` changed the parser on Zomato's homepage endpoint (#953203, #844428 low, $100-150); a lone backslash `51\` gave 500 and `51\\` gave 200. Rate low alone, but treat it as a pointer to SQL injection behind the same parameter.
+- **GraphQL string arguments passed raw to Elasticsearch.** `sort_query:"[{\"id\":\"asc\"}]"` was accepted as ES JSON, and a `_script` sort with Painless proved per-document execution by reordering results, using only the own-data `_seq_no` field (HackerOne #3694007). Check sibling `sort_query` args on other types.
+- **Id fields spliced into backend REST paths.** HackerOne's GraphQL `node(id:"gid://.../Payment/%31")` was not encoded by ActiveResource, so extra path or parameters reached the Payments backend (#800231). Percent-encode digits to see whether the id is decoded server-side.
+- **Search that leaks through the index, not the query.** GitLab's Elasticsearch `scope=notes` returned private notes to anonymous users (#710006): when a search service sits behind an app, test each scope for missing permission filters.
+- **Open Solr or Elasticsearch on a bare IP.** `/solr/` with `*:*` returned gov data without authentication (#822002, plus velocity-template RCE); check admin APIs before concluding it is only a read.
+
 ## Triage reality
 
 - Filter/operator injection that only widens your own results: low. Cross-user data (`orm_leak`-style extraction), auth bypass or code evaluation: high/critical.

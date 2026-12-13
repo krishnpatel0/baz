@@ -95,3 +95,19 @@ Drag-and-drop / self-XSS: frame the field and have the victim drag an element wh
 - Ignoring `SameSite`: if the framed page shows logged-out, there is no attack.
 - Claiming impact without demonstrating the action completes in the frame (CSRF tokens, confirmation dialogs, re-auth prompts can block it).
 - Multi-step attacks requiring many precise clicks — say how many; more than two rarely gets accepted.
+
+## Tells from disclosed reports
+
+About 70% of the 100 reports in this class were header-only noise closed at $0. These are the ones that paid.
+
+- **In-app UI redress without an iframe.** When user markup is allowed but iframes are not, reuse the app's own CSS classes on a link or image: `{<a class=...><img height=10000>}[link]` in RDoc kept the class attribute, giving a full-page invisible overlay or fake login modal (GitLab #662287, $3500). Try this on any wiki/markdown renderer that keeps `class` or `style`.
+- **Other frame tags when iframe is filtered.** An editor blocking `iframe/object/embed` still allowed `<frameset><frame>`, loading the same-origin settings page (XFO SAMEORIGIN does not help when the editor is same-origin; Khan Academy #285609).
+- **XFO SAMEORIGIN only checks the top.** Nest target, attacker, target: the inner frame's parent is same-origin, so it loads (Twitter player card #85624, wormable via cards in a timeline). `frame-ancestors` absent in Safari then matters.
+- **`ALLOW-FROM` is ignored by Chrome.** Pages that rely on it are framable (Periscope $560/$1120, chained to account deactivate).
+- **Mobile and alternate hosts.** `m.target.com` or UA-dependent mobile settings pages, and hash routes, often lack the header the main site has (Imgur #103178, Mavenlink #21110). Send a mobile UA and check each host.
+- **`sandbox` defeats more than frame-busters.** `<iframe sandbox="allow-forms">` kills a JS `data-confirm` on a pay button while the form still submits, so a one-click payment (Coinbase #54733). `allow-scripts allow-forms` without `allow-top-navigation` defeats `self !== top` busters.
+- **Embeddable widgets that carry victim state.** A commerce widget kept name/email prefilled across instances through storage; a 0-opacity framed widget on the attacker site, one click, sends the victim PII to the attacker's merchant (Coinbase #316290). Look for checkout/donate/lead-gen cards that are intentionally framable but hold state.
+- **One-click state change on framable cards or consoles.** Lead-gen card sending the victim's email to the card owner (Twitter #154963); developer-app delete, ads campaign create/delete (TikTok $500 x2); sketch editor framable (pixiv $200).
+- **Parameter-swapped UI.** `intent/favorite?screen_name=` injected into the next page's follow form, so the victim follows a different account (Twitter #97510 $280); duplicated `screen_name` shows one account, acts on another (#95243).
+- **Product-level clickjacking.** AV-injected certificate-warning/override pages being framable allowed a one-click cert override (Kaspersky #463695).
+- **Rejected patterns.** Login/SSO pages, donation pages, admin pages needing knowledge of IDs, three-click delete-account chains (Zomato #338569), static S3 sites (cannot set headers), editors allowing raw HTML by design, reverse-proxy "bypass" claims, self DOM XSS needing heavy interaction (Tumblr API console $0), GET-prefilled report/follow messages (Yelp #305128), RTLO in chat (Snapchat), community-hosted instances (out of scope).

@@ -152,6 +152,12 @@ values were not exfiltrated.
 - DoD #359290 — LDAP injection on a DoD site; #1278050, #1278891 — CVE-2021-29156 LDAP injection in ForgeRock OpenAM's WebFinger.
 - GitHub Security Lab #787113, #1212273 — CodeQL queries for LDAP injection in Java and Python (useful for `custom/source_aware_sast`).
 
+## Tells from disclosed reports
+
+- **Login username built into an OR filter.** Surfer and meemo-app put `username` into `(|(uid=*)(mail=*)(username=*)(sAMAccountName=*))`, so `*` matches everything and a long chain of nested wildcards (`*)(...`) makes the search slow enough to deny service (#906959, #907311, both npm, no bounty). Lower impact than bypass unless the first match then gets a bind.
+- **A single `"` in a registration field can be the whole signal.** A DoD registration form returned Windows ADSI error `0x80005000` for a double quote in first name (#359290); that proves the value reaches a directory call but needs a differential or data read to be more than medium.
+- **Known CVE products over homemade tests.** OpenAM before 13.5.1 WebFinger (CVE-2021-29156) lets an unauthenticated user pull password hashes or session tokens one character at a time; the DoD reports are template matches (#1278050, #1278891). Check `/openam/` or `/.well-known/webfinger?resource=acct:*` on gov and enterprise SSO hosts.
+
 ## Triage reality
 
 - Authentication bypass or directory data extraction (other users' attributes) = high; wildcard-only differences without data = low.

@@ -155,3 +155,15 @@ request/response pair (from `list_requests`) in the report.
 - X #1032468 — read-only OAuth app able to publish/delete.
 - GitLab #689314 — project templates copying private data across permission boundaries ($12,000).
 
+
+## Tells from disclosed reports
+
+- **Test the role columns that exist in the product, not just user A/B.** The paid cells are low-privilege roles inside the same tenant: read-only/viewer, guest, "Settings-only" staff, Analyst, moderator, billing, API-only delegated admin (Shopify staff perms #431633, #1392032, #1044869; LinkedIn Analyst #1572591; Nextcloud API-only delegated admin #3674940; Helium read-only deleting members #810320). Create one account per role in the permission docs and replay the owner's HAR with each.
+- **Replay the owner's traffic, not guesses.** Operate the app as owner, export HAR, then run every request with each role's cookie. Hidden-menu pages (`/team/groups`), print views and exports show up as cells that would never be discovered by browsing as the low role.
+- **Add a column for "revoked".** Capture a token/session/invite per role, revoke the role (removed staff, banned, deactivated, kicked, downgraded to none), replay (Shopify #700831, GitLab #497047, Omise #1607756, 8x8 #1473071).
+- **Add a column for "scoped token".** For PATs/OAuth apps, grant a single scope and replay everything: search, export, GraphQL and neighbouring resources often skip the scope check (GitHub #3522254, #2184950, #2209433; X #1032468).
+- **Rows are families.** If `ajaxpackagesave` is broken, try `ajaxpackagemerge`, `assignkeys`, `setcommonredists` (Valve #815547, #972243, #391217, #1018368). If one `UpdateOrganizationUser*` op is IDOR, the rest of that GraphQL file is (Shopify #1084638, #1085042, #1084892, #1084939).
+- **Cross-object ids in body or nested args.** `rid` that is checked but a message id in another room is acted on (Rocket.Chat #1060837), key checked against `appid` but action run on a hardcoded app (Valve #577584), tax override or collection id from another shop (#93004 $2k), `original_report_id` of another program (H1 #2516250), `account_id` in Nextcloud Mail alias/update routes (#1094063, #1129996).
+- **Same function, other transports.** REST vs GraphQL vs DDP/Meteor methods vs mobile API vs WebDAV vs bulk vs slash-command. GraphQL queries on `node(id)`, search, autocomplete and export often skip per-field checks (GitLab #858671, #692252; H1 #781150).
+- **Compare statuses and bodies, not only 200.** UI-redirect 302 whose body still holds the admin page (State #1806387, DoD #736391), 200 with an error body (not a finding), different 403 bodies leaking existence (LinkedIn voyager, H1 #2381253 `terms_acceptance_data.csv` differing).
+- **Token vs session parity.** The same action via cookie, API key, bearer, CI job token and GraphQL can differ; API keys skipping ban checks at H1 was seen three times.

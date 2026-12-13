@@ -157,3 +157,8 @@ property names, prefer the reversible detection gadgets above, and say so in the
 ## Triage reality
 
 - Pollution without a gadget is low/informative on most programs; with XSS or RCE it is high/critical.
+
+## Tells from disclosed reports
+
+- **Dotted-path setters are the library-level source.** `nested-property`, `property-expr` and i18next's `addResourceBundle` split a path like `a.__proto__.b` and write through it (HackerOne npm reports #788883, #910206, #968355). In any app that takes a user-controlled key path for config, i18n or form state, send `__proto__` and `constructor.prototype` as path segments.
+- **Pollution that persists is a shared-process risk.** Server-side pollution survives until restart and affects every later request, so triagers expect a reversible detection gadget and a note on cleanup (see the detection gadgets above) before they rate it.

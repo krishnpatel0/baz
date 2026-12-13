@@ -109,3 +109,9 @@ Variants: `search_payload_reference(query="origin reflection regex bypass", topi
 - Reflected origin with credentials where the session cookie is `SameSite=Lax/Strict` and the attacker origin is cross-site — the browser won't send it. Say so, or find a same-site origin.
 - Bearer-token APIs where the token lives in JS memory/localStorage.
 - A curl request showing the header and nothing else. Triage wants the browser PoC.
+
+## Tells from disclosed reports
+
+- **WordPress `/wp-json` reflects any Origin with `ACAC: true` by default.** It was reported against Yelp, MTN and Sifchain and closed informative/$0 because the data is public. Only report it if an authenticated route returns private data.
+- **Reflection on an endpoint with no data.** SockJS `/info` reflects the origin, but its body is only entropy; $0 (Stripo). Always read the response body before writing it up.
+- **Paid bypasses were suffix/prefix checks.** `endsWith("zomato.com")` without the dot accepts `notzomato.com` (Zomato $550, #168574); prefix checks accept `target.org.evil.com` (UPchieve). Test both with a registrable lookalike.

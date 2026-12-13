@@ -61,3 +61,12 @@ Reference: `search_payload_reference(query="dns rebinding", topic="dns_rebinding
 - Declaring rebinding from one lucky response without resolver logs (could be a cached or different path).
 - Client-side reports against services that require auth or validate `Host`.
 - Leaving rebinding loops hammering a production fetcher; 30 attempts is plenty to show the race.
+
+## Tells from disclosed reports
+
+- **Pinning skipped on resolve error.** If the first lookup errors or returns nothing, some filters fall through to a plain fetch. A CNAME chain to defeat the resolver cache, then waiting ~15s so the TTL expires, made the flip reliable (GitLab #632101).
+- **Check on literal hostname only, never post-resolve.** No rebinding needed: any domain pointing at a private IP passes (Rocket.Chat #3393664; Voxtelesys SMS media URL #3473145, unauthenticated). Try a plain A record to 127.0.0.1 first, since it is deterministic.
+- **Re-resolution in the HTTP client.** `Net::HTTP.start(hostname)` resolves again after validation (#3383095); GitLab `UrlBlocker` then `HTTP` did the same.
+- **Deterministic rebinding hostnames.** `A.<ip1>.1time.<ip2>.1time.repeat.rebind.network` serves ip1 once, then ip2 forever, avoiding the lottery of random-alternating services (Omise #1379656, #1716069 on `/test/webhooks`).
+- **Browser-side rebinding inside renderers.** Headless-browser fetchers (screenshot, PDF) pin DNS only for the first request; a page that stalls until the record flips can then read metadata with sync XHR from the same origin (Snapchat #530974).
+- **Rebinding in webhook "test" endpoints is the common home.** Test-delivery and "verify URL" buttons usually have weaker filters than real deliveries (Omise, Nextcloud #2115212, Concrete CMS #1369312).

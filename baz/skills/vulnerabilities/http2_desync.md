@@ -213,3 +213,9 @@ behind it. Prefer short, single-shot proofs and record timing immediately after.
 
 - Desync proven with a self-contained differential = high; capturing other users' responses = critical. Crash-only HTTP/2 DoS is usually out of scope on bug-bounty programs (in scope for IBB/open-source).
 
+
+## Tells from disclosed reports
+- **H2 to H1 downgrade desync paid** (Basecamp $7.5k, #919175): authenticated POST with `transfer-encoding: chunked` plus a second TE value, smuggled `GET` with `X-Forwarded-Host` and `X-Forwarded-Proto: http` to get an off-site redirect cached. Check whether a bare `transfer-encoding` or `content-length` header survives the downgrade, then use a header-injection gadget for impact.
+- **Proxy config fields that emit headers** (Cloudflare transform rules and Origin Rules `host_header`, $6000 and $3100) can inject `Transfer-Encoding` or a different Host into the upstream request; these are desync sources even when the visible client protocol is H2.
+- **Spaces in `:method` become request-line injection.** A front end that accepted an H2 `:method` containing spaces wrote it straight into the HTTP/1.1 request line on downgrade, so the back end saw extra path and version tokens (Apache #1391549). Send `:method` values like `GET /x HTTP/1.1` and watch for a second parsed request or an altered path.
+- **HTTP/2 DoS is IBB-only money.** Tomcat HTTP/2 connector issues (CVE-2024-34750, $4,920) paid through Internet Bug Bounty; the same on a normal program is usually out of scope.

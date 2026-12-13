@@ -188,3 +188,8 @@ Patterns the highest-paid public reports in this class share (query `search_disc
 - **GraphQL via GET** allows CSRF on mutations (GitLab $3.37k).
 - **Mutation responses leak** (SaveCollaborators returned invitee emails, $12.5k).
 - **Aliasing and batching** bypass per-request rate limits on OTP or phone verification.
+- **Enumerable ids in `node()`.** Unauthenticated `node(id:"gid://hackerone/PolicyPageAssetGroupsIndex::PolicyPageAssetGroup/<a>-<b>")` with an inline fragment returned private program assets (#1618347, $25k). Guess gid class names from errors and try each type without auth.
+- **Null vs value is an existence oracle.** `team(handle:)` returned `industry` for private handles and null for missing ones (HackerOne #707406, $500).
+- **Select extra fields on mutation payloads.** `ShareReportViaEmail` returned `report{impact title vulnerability_information}` and bypassed the redaction the REST view applied (#2357012). Ask for the full object on every mutation result.
+- **Internal admin endpoints.** `adminGenerateSession` at `/admin/internal/web/graphql/core` worked for staff without the permission (Shopify #898528). Try `/admin/internal/...` and `/internal/graphql` routes.
+- **Alias abuse is DoS, and policies tighten.** Aliasing `verifyAccountRecoveryPhoneNumber` (8s each) caused DoS and was handled under stricter DoS rules (#3287208). Circular introspection (`__schema{types{fields{type{fields...}}}}`) returned 3.7MB (Sorare #2048725); keep it small and only where allowed.

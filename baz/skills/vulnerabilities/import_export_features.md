@@ -62,3 +62,6 @@ everything and forget the access rules.
 - **Exports leak too:** "Export as .zip" included internal attachments and activity (HackerOne $12.5k, $10k). Template copy leaked private data.
 - **Moves and copies** between projects re-resolve references (the UploadsRewriter traversal, $20k).
 - **Imported data is often rendered** (markdown, notes), so XSS and redaction bugs surface there too.
+- **Hidden fields in exports.** A CSV export carried internal descriptions (H1 #2011431); report exports included drafts (H1 #1664920); old revisions of wiki and task pages kept restricted text (Phabricator #203658). Diff the export against what your role sees in the UI.
+- **CSV formula injection pays nothing alone.** An injected credentials-export CSV was closed as none (H1 #1131887); show a real victim-side effect or skip it.
+- **Imported or exported text hides activity.** A null byte in a comment hid the timeline and audit entry (H1 #133322); report the render surface, not just the stored value.
