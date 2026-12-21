@@ -11,7 +11,7 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-3b82f6?style=flat-square" alt="License"></a>
 <img src="https://img.shields.io/badge/python-3.12+-f97316?style=flat-square&logo=python&logoColor=white" alt="Python">
 <img src="https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square&logo=docker&logoColor=white" alt="Sandbox">
-<img src="https://img.shields.io/badge/skills-189-f59e0b?style=flat-square" alt="Skills">
+<img src="https://img.shields.io/badge/skills-190-f59e0b?style=flat-square" alt="Skills">
 <img src="https://img.shields.io/badge/disclosed%20reports-11%2C420-64748b?style=flat-square" alt="Knowledge">
 <img src="https://img.shields.io/badge/bug%20bounty-H1%20%C2%B7%20Bugcrowd%20%C2%B7%20Intigriti%20%C2%B7%20YWH-22c55e?style=flat-square" alt="Programs">
 
@@ -21,7 +21,7 @@
 [Program mode](#-bug-bounty-program-mode---program) •
 [How it works](#-how-a-scan-works) •
 [Evidence](#-reports-and-evidence) •
-[Skills](#-skills-189) •
+[Skills](#-skills-190) •
 [Config](#%EF%B8%8F-configuration)
 
 </div>
@@ -56,7 +56,7 @@ seconds, and a PoC that is the exact script that ran.
   or SMS step and take it back when you're done.
 - **Learns across runs.** Proven bugs become shared patterns re-tested on every
   new target.
-- **189 skills** built from 11,420 full-text disclosed reports, audit findings
+- **190 skills** built from 11,420 full-text disclosed reports, audit findings
   and researcher write-ups — web, API, cloud, mobile, host and web3.
 
 <div align="center">
@@ -211,7 +211,11 @@ uv run baz completions zsh         # shell completion (zsh, bash, fish)
    fresh-container re-verification of every finding.
 
 Agents run at roughly 5 requests per second per host, back off on 429s and
-never repeat a sweep.
+never repeat a sweep. Processes an agent leaves running (servers, tunnels, long
+scans) are stopped when it finishes unless it hands them on to others. If the
+LLM account runs out of quota (for example a ChatGPT plan's usage window), agents
+stop with a plain "quota reached" message and the reset time when the provider
+gives one; resume the scan with `-r` afterwards.
 
 ### Agent toolkit
 
@@ -284,7 +288,7 @@ A run also produces:
 
 ---
 
-## 🧠 Skills (189)
+## 🧠 Skills (190)
 
 Skills are markdown playbooks agents load on demand. Each gives concrete
 sandbox commands, payloads and signals, real disclosed cases ("tells"), a proof
@@ -298,7 +302,7 @@ standard and triage reality: what programs accept and what they reject.
 | **Frameworks** | Next.js, Django, Rails, Laravel, Spring Boot, ASP.NET, FastAPI, Express, NestJS |
 | **Technologies** | Firebase, Supabase, Auth0, Salesforce, WordPress, Grafana/Prometheus, CI/CD pipelines, Electron, browser extensions, exposed services, Active Directory, Microsoft on-prem, data platforms, LLM applications |
 | **Cloud** | AWS, Azure, GCP, Kubernetes |
-| **Reconnaissance** | Asset discovery and acquisition, OSINT, Shodan, JavaScript analysis, parameter discovery, hidden surface, search dorks and a 1,089-dork library, secret validation, origin and WAF, vhosts, infrastructure lifecycle |
+| **Reconnaissance** | Asset discovery and acquisition, internal corporate networks, OSINT, Shodan, JavaScript analysis, parameter discovery, hidden surface, search dorks and a 1,089-dork library, secret validation, origin and WAF, vhosts, infrastructure lifecycle |
 | **Exploitation** | 1-day version hunting, 0-day hunting, PoC engineering, product exploits, blind/OOB, WAF and 403 bypass, deserialization gadgets, chaining, post-exploitation proof, reverse engineering |
 | **Mobile & host** | Android apps (static and app-level attacks), desktop apps, sandbox and container escape, Linux/Windows privilege escalation, IoT firmware |
 | **Analysis** | Creative hunting, disclosed patterns, finding review, severity calibration, counterevidence, fix verification |

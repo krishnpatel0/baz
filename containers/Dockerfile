@@ -711,10 +711,11 @@ RUN set -eux; \
     for pkg in \
         apktool jadx adb apksigner z3 \
         radare2 binwalk upx-ucl squashfs-tools qemu-user-static \
-        afl++ clang lld \
+        clang lld \
         redis-tools smbclient snmp nfs-common rsync mosquitto-clients swaks \
         netexec python3-impacket; do \
-        apt-get install -y --no-install-recommends "$pkg" || echo "WARNING: $pkg not installed"; \
+        apt-get install -y --no-install-recommends -o Acquire::Retries=5 "$pkg" \
+            || echo "WARNING: $pkg not installed"; \
     done; \
     rm -rf /var/lib/apt/lists/*
 
@@ -799,6 +800,8 @@ USER root
 RUN apt-get update && \
     apt-get install -y --no-install-recommends lsof || echo "WARNING: lsof not installed"; \
     rm -rf /var/lib/apt/lists/*
+# Pinned downloads below retry and fail the build on error rather than caching a
+# missing tool (a rerun redoes only the failed step).
 # Obscura (github.com/h4ckf0r0day/obscura, Apache-2.0): headless browser used by
 # dork_search to render search-engine result pages when no search API key is
 # set. Pinned release and checksum: it never upgrades on its own; bump both
@@ -806,14 +809,14 @@ RUN apt-get update && \
 ARG OBSCURA_VERSION=v0.2.9
 ARG OBSCURA_SHA256=4404ed0ca6f96152a1f57aae2dc3dd41e138da16ac5182d03cdec97a2de28d2f
 RUN cd /tmp && \
-    curl -fsSL -o obscura.tar.gz \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 -o obscura.tar.gz \
       "https://github.com/h4ckf0r0day/obscura/releases/download/${OBSCURA_VERSION}/obscura-x86_64-linux-stealth.tar.gz" && \
     echo "${OBSCURA_SHA256}  obscura.tar.gz" | sha256sum -c - && \
     mkdir -p /opt/obscura && tar xzf obscura.tar.gz -C /opt/obscura && \
     for bin in $(find /opt/obscura -maxdepth 2 -type f -name 'obscura*' -perm -u+x); do \
         ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
     done && \
-    rm -f obscura.tar.gz && obscura --version || echo "WARNING: obscura not installed"
+    rm -f obscura.tar.gz && obscura --version
 # cloudflared (Cloudflare, Apache-2.0): `cloudflared tunnel --url http://localhost:PORT`
 # gives a sandbox server a public https://*.trycloudflare.com URL with no account.
 # Needed when the target must fetch content you control (fake upstream API,
@@ -821,10 +824,11 @@ RUN cd /tmp && \
 # only logs callbacks and cannot serve responses. Pinned release and checksum.
 ARG CLOUDFLARED_VERSION=2026.12.0
 ARG CLOUDFLARED_SHA256=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
-RUN curl -fsSL -o /usr/local/bin/cloudflared \
+RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 \
+      -o /usr/local/bin/cloudflared \
       "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" && \
     echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c - && \
-    chmod 755 /usr/local/bin/cloudflared && cloudflared --version || echo "WARNING: cloudflared not installed"
+    chmod 755 /usr/local/bin/cloudflared && cloudflared --version
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

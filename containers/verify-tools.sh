@@ -18,7 +18,7 @@ echo "== auth / exploitation"
 have jwt_tool jwtxpl john hydra ysoserial phpggc php java grpcurl
 echo "== mobile / reversing / firmware / native"
 have apkeep apktool jadx apksigner apkleaks r2 rabin2 gdb strace ltrace binwalk upx \
-     unsquashfs qemu-arm afl-fuzz clang
+     unsquashfs qemu-arm clang
 echo "== web3"
 have forge cast anvil chisel slither solc-select crytic-compile echidna medusa halmos z3 heimdall \
      cargo rustc solana

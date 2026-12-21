@@ -59,7 +59,7 @@ upstream, not the host: retry direct with `curl --noproxy '*'`.
 | Android (static only) | `apkeep` (download by package id), `apksigner` (verify the signer), `apktool`, `jadx`, `apkleaks` |
 | Reversing | `radare2`/`r2`, `rabin2`, `strings`, `gdb`, `strace`, `ltrace`, `upx` — Ghidra on demand: `sudo apt-get install -y ghidra` |
 | Firmware | `binwalk`, `unsquashfs`, `qemu-<arch>` (e.g. `qemu-arm`, `qemu-mips`) |
-| Fuzzing | `afl-fuzz` (afl++), `clang -fsanitize=fuzzer,address` |
+| Fuzzing | `clang -fsanitize=fuzzer,address` (libFuzzer) |
 
 ## Web3
 
