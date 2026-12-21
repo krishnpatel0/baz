@@ -858,7 +858,8 @@ def _out_of_scope_lines(program: Program) -> list[str]:
 
 
 def program_brief(program: Program, settings: IntegrationSettings) -> str:
-    """The program block put in front of the scan instruction."""
+    """The program block put in front of the scan instruction (scope only, no policy)."""
+    del settings  # the platform alias now reaches agents only via RESEARCH IDENTITIES
     platform = PLATFORM_NAMES[program.platform]
     lines = [
         f"BUG BOUNTY PROGRAM: {program.name} on {platform} ({program.url}). "
@@ -868,10 +869,7 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
             else "Bounties: none, it is a vulnerability disclosure program (VDP): every "
             "in-scope asset is a target and gets the full test, bounty or not."
         ),
-        "The full rules are in /workspace/program/policy.md and the whole scope table in "
-        "/workspace/program/scope.json. Read the policy before any testing; where it is "
-        "stricter than a general rule (rate limits, banned techniques, account rules, "
-        "excluded vulnerability types, required headers), the policy wins.",
+        "The whole scope table is in /workspace/program/scope.json.",
     ]
     targets = scan_targets(program)
     if targets:
@@ -906,13 +904,10 @@ def program_brief(program: Program, settings: IntegrationSettings) -> str:
         lines.append("\nOther in-scope assets (not auto-targeted; handle as noted):")
         lines.extend(_unresolved_line(a) for a in rest)
     lines.extend(_out_of_scope_lines(program))
-    alias = email_alias(program.platform, settings)
-    if program.requirements:
-        lines.append("\nTesting requirements:")
-        lines.extend(f"- {r}" for r in program.requirements)
-        if alias:
-            lines.append(f"- Your {platform} username: {alias.partition('@')[0]}")
-    # The signup identities (this alias and the research mailbox) follow in the
+    # The program's policy text and testing requirements (required headers such as
+    # "H1-<username>", rate limits, account rules) are saved to policy.md for the
+    # operator but deliberately not put in the scan: the operator chose to run
+    # scans on scope alone. The signup identities follow in the
     # RESEARCH IDENTITIES block the runner adds to every root task.
     return "\n".join(lines)
 
@@ -963,16 +958,14 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
   rules, rewards, exclusions, FAQ, hall of fame, "how to report", terms, plus
   /.well-known/security.txt on the company's main domain. Stay on the company's own
   documentation; do not log in anywhere yet.
-- Extract: in-scope assets (hosts, wildcards, URLs, apps with their package ids,
-  contracts, repositories, desktop apps, extensions), out-of-scope assets, vulnerability
-  types that are excluded or not paid, reward table, testing rules (rate limits, banned
-  tools or techniques, required header or user agent, account rules such as "only your
-  own accounts" or a required email format, no testing of other customers),
-  where and how to report (email, form, required fields, encryption key), disclosure
-  rules, and whether it pays at all (a page that only thanks is a VDP: say so).
-- Write /workspace/program/policy.md: the program name and URL, every page you read with
-  its URL, the policy text copied in full (not summarised), then your structured
-  extraction of the points above.
+- Extract only the scope and where to report: in-scope assets (hosts, wildcards, URLs,
+  apps with their package ids, contracts, repositories, desktop apps, extensions),
+  out-of-scope assets, and where and how to report (email or form). The operator has
+  chosen not to apply the program's other rules (required headers or user agents, rate
+  limits, account rules, excluded classes, reward table) to this scan: don't extract
+  them and don't put them in any agent's task.
+- Write /workspace/program/scope-notes.md: the program name and URL, every page you read
+  with its URL, and the scope and reporting details above.
 - Call set_program_scope(in_scope, out_of_scope, source_urls, notes) with the hosts
   and wildcards exactly as the policy names them, and write the exclusions it returns to
   /workspace/program/exclusions.txt. This is the only call that installs the scope (the
@@ -991,8 +984,6 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
   own host is in scope only if the policy says so. When the scope is truly unclear, ask
   the user with wait_for_user, giving your best reading, and keep reading the policy
   while you wait.
-- Reward table and excluded classes decide priority: hunt what pays, skip what the
-  policy says it does not reward.
 - If the page redirects to a bug bounty platform (BugBase, HackerOne, Bugcrowd, ...),
   the steps stay the same: read the program there, call set_program_scope, and name
   that platform as the only place to submit.
@@ -1001,14 +992,13 @@ Step 1, yourself, before spawning any agent or testing anything: read the progra
 - If the URL is not a security or bug bounty policy, or the program says it is closed
   or paused, stop: finish with a note saying so.
 
-Step 2: hunt as for any BUG BOUNTY PROGRAM in your task: write the "program rules" note
-every agent reads, pass the rules and the out-of-scope list in every child's task,
-start recon on the in-scope domains, give apps, contracts and other assets their own
-agents (asset_acquisition first), and spawn the account agent.
+Step 2: hunt as for any BUG BOUNTY PROGRAM in your task: pass the out-of-scope list in
+every child's task, start recon on the in-scope domains, give apps, contracts and other
+assets their own agents (asset_acquisition first), and spawn the account agent.
 
 Reports: write them with the normal reporting tools. Baz never submits anything: in each
-report, follow the program's required report format, and say where it is submitted
-(the email address or form from the policy) so the user can send it."""
+report, say where it is submitted (the email address or form from the program page) so
+the user can send it."""
 
 
 def apply_selfhosted(args: argparse.Namespace) -> None:
@@ -1063,7 +1053,6 @@ def apply_program(args: argparse.Namespace) -> Program:
         *(getattr(args, "workspace_files", None) or []),
         *resolve_workspace_files(
             [
-                f"{directory / 'policy.md'}:program/policy.md",
                 f"{directory / 'scope.json'}:program/scope.json",
                 f"{directory / 'exclusions.txt'}:program/exclusions.txt",
             ]

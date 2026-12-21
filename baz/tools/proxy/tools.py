@@ -474,10 +474,21 @@ async def repeat_request(
         modifications: Patch dict. Recognized keys:
 
             - ``url`` — replace the URL.
+            - ``method`` — change the method (``GET`` → ``PUT``/``DELETE``...).
             - ``params`` — dict of query-string keys to add/update.
+            - ``query`` — replace the whole query string verbatim (keeps
+              duplicate keys and odd encodings: ``id=1&id=2``, ``a=1%26b=2``).
             - ``headers`` — dict of headers to add/update.
+            - ``remove_headers`` — header names to drop (test without
+              ``Authorization``, ``X-CSRF-Token``, ``Origin``...).
             - ``body`` — replace the body string entirely.
             - ``cookies`` — dict of cookies to add/update.
+            - ``raw`` — a complete hand-edited raw request sent byte for byte
+              to the original host and port (smuggling, malformed requests).
+
+    Returns the response plus ``request_id``: the id of the request just
+    sent. Cite it as evidence (an ``exchange`` evidence step or
+    ``http_exchange_ids``) instead of re-sending the request with curl.
     """
     bad = _bad_request_id(request_id)
     if bad:
@@ -503,6 +514,10 @@ async def repeat_request(
             headers=modified["headers"],
             body=modified["body"],
         )
+        if isinstance(mods.get("raw"), str) and mods["raw"].strip():
+            # Hand-edited request, sent byte for byte to the same host and port.
+            text = mods["raw"].replace("\r\n", "\n").replace("\n", "\r\n")
+            raw = text.encode("utf-8")
         return await caido_api.replay_send_raw(client, raw=raw, connection=connection)
 
     try:
@@ -524,6 +539,7 @@ def _format_replay_tool_result(replay: dict[str, Any]) -> str:
         "success": replay["status"] == "DONE",
         "status": replay["status"],
         "session_id": replay["session_id"],
+        "request_id": replay.get("request_id"),
         "elapsed_ms": replay["elapsed_ms"],
         "response": response,
     }

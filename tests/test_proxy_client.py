@@ -291,3 +291,25 @@ def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> 
 
     [record] = caplog.records
     assert record.levelname == "WARNING"
+
+
+def test_modifications_change_method_query_and_drop_headers() -> None:
+    from baz.tools.proxy import caido_api  # noqa: PLC0415
+
+    components = {
+        "method": "GET",
+        "headers": {"Authorization": "Bearer x", "X-CSRF-Token": "t", "Host": "a.example"},
+        "body": "",
+    }
+    out = caido_api.apply_modifications(
+        components,
+        {
+            "method": "delete",
+            "query": "id=1&id=2%26role=admin",
+            "remove_headers": ["authorization"],
+        },
+        "https://a.example/api/items?old=1",
+    )
+    assert out["method"] == "DELETE"
+    assert out["url"] == "https://a.example/api/items?id=1&id=2%26role=admin"
+    assert "Authorization" not in out["headers"] and out["headers"]["X-CSRF-Token"] == "t"

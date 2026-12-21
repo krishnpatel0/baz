@@ -1831,10 +1831,13 @@ async def create_vulnerability_report(
             data exposed" by looking at what came back; a described record
             proves nothing, and one record could be a test account.
 
-            Stored as found, up to 20 records, with a count of the
-            sensitive field types it contains (emails, phones, ids...).
-            Do not paste a bulk dump: the point is to demonstrate the
-            class and spread of data, not to copy the database.
+            Stored as found: the report prints the first 5 records and every
+            record passed goes to a separate data file beside it (``.csv``
+            for flat records, ``.jsonl`` otherwise). For a large result,
+            don't paste it here: save it in the sandbox and add a
+            ``{"kind": "file", "path": "/workspace/out/users.json"}``
+            evidence step — a JSON/JSONL/CSV file of records is turned into
+            the same preview plus full data file.
         impact_total_seen: Optional count of how many records the exploit
             could reach in total, so the sample reads as a sample rather
             than as the whole of what was exposed. ``137`` with three
@@ -1888,6 +1891,21 @@ async def create_vulnerability_report(
               console result of ``script``.
             - ``{"kind": "file", "path": "/tmp/export.csv"}`` — a file the
               exploit produced, copied as-is with a row-count summary.
+            - ``{"kind": "exchange", "id": "<proxy request id>"}`` — a request
+              you already sent, taken from the proxy history and rendered as
+              the request/response screenshot; **not re-sent**. ``expect`` is
+              checked against the recorded response. Prefer this over
+              ``http`` for anything you already did.
+            - ``{"kind": "screenshot", "path": "/workspace/evidence/x.png",
+              "url": "<page url>"}`` — a screenshot you took live with
+              ``browser_take_screenshot`` at the moment the bug showed (the
+              alert, the victim's page, the OTP, the changed state). Framed
+              with the address bar and captioned; **not re-run**. Use it for
+              anything visual or transient instead of a ``browser`` step.
+
+            Only ``command``/``http``/``browser`` steps are re-run. Capture
+            UI and one-time results live while you reproduce, cite requests
+            from history, and keep re-runs for the ``poc.py`` command.
 
             3-6 steps is typical: control, trigger, proof of impact, data.
     """
@@ -1951,7 +1969,38 @@ async def create_vulnerability_report(
         ),
     )
     await _attach_review(result, ctx)
+    await _mirror_to_caido(result, ctx, title=title, impact=impact, ids=http_exchange_ids)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
+
+
+async def _mirror_to_caido(
+    result: dict[str, Any], ctx: RunContextWrapper, *, title: str, impact: str, ids: Any
+) -> None:
+    """Best effort: show the finding in Caido's Findings tab, pinned to its proving request.
+
+    The operator can open Caido (its URL is in the TUI) and jump from the finding
+    straight to the exchange. Never affects filing: any error is logged and dropped.
+    """
+    if not result.get("success") or not ids:
+        return
+    try:
+        from caido_sdk_client.types import CreateFindingOptions
+
+        from baz.tools.proxy.tools import _ctx_client
+
+        client = await _ctx_client(ctx)
+        if client is None:
+            return
+        report_id = str(result.get("report_id") or "")
+        options = CreateFindingOptions(
+            title=f"[{report_id}] {title}"[:200] if report_id else title[:200],
+            reporter="Baz",
+            description=(impact or "")[:2000] or None,
+            dedupe_key=report_id or None,
+        )
+        await asyncio.wait_for(client.findings.create(str(ids[0]), options), timeout=10)
+    except Exception:  # noqa: BLE001 - mirroring is optional
+        logger.debug("Could not mirror finding to Caido", exc_info=True)
 
 
 # Reviews run inside the filing tool call, after evidence capture: bounded so a

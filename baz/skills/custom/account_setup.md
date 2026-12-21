@@ -16,11 +16,9 @@ extra role (seller, admin of an org you create, …) on each main app, saved wit
    log in. Logins given in your task or by the user and not saved yet: save
    them first (`status="active"`, `notes="given by the user"`). Only create
    what is missing.
-2. Read `/workspace/program/policy.md` for the account rules. Many programs
-   give a route that skips the public signup: a provided test account, a
-   sandbox or staging signup, a researcher form, or "register with
-   `<username>@wearehackerone.com`". Use it first and follow it to the letter
-   (required alias, required header).
+2. If the operator or the scan task names a route that skips the public signup
+   (a provided test account, a sandbox or staging signup, a researcher form),
+   use it first.
 3. `test_accounts(action="new_identity")` gives the email to use first (on a
    HackerOne program the `@wearehackerone.com` alias, everywhere else the
    research mailbox, each with a `+N` tag), an `alternate_email` (the other
@@ -63,8 +61,8 @@ whole session, and a direct POST to the signup API is what gets blocked.
   org with the attacker and invite the victim from inside the app), a free trial
   or developer signup, or the signup in a second locale.
 - Signup closed, invite-only, waitlist, business email or payment required:
-  check the policy for the program's route, use the invite flow if one account
-  exists, otherwise hand off (section 3) with exactly what the site asks for.
+  use the invite flow if one account exists, otherwise hand off (section 3) with
+  exactly what the site asks for.
 
 ## 2. Confirm
 

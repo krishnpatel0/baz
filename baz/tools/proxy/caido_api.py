@@ -299,7 +299,12 @@ def apply_modifications(
     headers = dict(components["headers"])
     body = components["body"]
     final_url = full_url
+    method = str(modifications.get("method") or components["method"]).upper()
 
+    if "query" in modifications:
+        # Raw query string, kept exactly (duplicate keys, %26, odd encodings).
+        parsed = urlparse(final_url)
+        final_url = urlunparse(parsed._replace(query=str(modifications["query"]).lstrip("?")))
     if "params" in modifications:
         parsed = urlparse(final_url)
         existing = {k: v[0] if v else "" for k, v in parse_qs(parsed.query).items()}
@@ -318,9 +323,12 @@ def apply_modifications(
                     cookies[k.strip()] = v.strip()
         cookies.update(modifications["cookies"])
         headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    for name in modifications.get("remove_headers") or []:
+        for key in [k for k in headers if k.lower() == str(name).lower()]:
+            del headers[key]
 
     return {
-        "method": components["method"],
+        "method": method,
         "url": final_url,
         "headers": headers,
         "body": body,
@@ -371,8 +379,10 @@ async def replay_send_raw(
     elapsed_ms = int((time.time() - started) * 1000)
     response = getattr(result.entry, "response", None)
     response_raw = getattr(response, "raw", None) if response is not None else None
+    sent = getattr(result.entry, "request", None)
     return {
         "session_id": str(session.id),
+        "request_id": str(getattr(sent, "id", "") or "") or None,
         "status": result.status,
         "error": result.error,
         "elapsed_ms": elapsed_ms,

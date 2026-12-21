@@ -399,8 +399,8 @@ def test_apply_program_merges_targets_files_and_instruction(
     assert args.instruction.startswith("BUG BOUNTY PROGRAM: Whatnot")
     assert args.instruction.endswith("focus on payments")
     placed = {f["workspace_path"] for f in args.workspace_files}
+    # The policy is saved for the operator but not placed in the scan.
     assert placed == {
-        "/workspace/program/policy.md",
         "/workspace/program/scope.json",
         "/workspace/program/exclusions.txt",
     }
@@ -964,3 +964,22 @@ async def test_set_program_scope_ignores_words_that_are_not_hosts() -> None:
         assert result["ignored"] == ["third-party", "auth", "cname"]
     finally:
         inventory.set_scope_rules([], [])
+
+
+def test_program_brief_leaves_out_policy_and_testing_requirements() -> None:
+    from baz.interface.program_import import Program, program_brief  # noqa: PLC0415
+
+    program = Program(
+        platform="hackerone",
+        handle="acme",
+        name="Acme",
+        url="https://hackerone.com/acme",
+        offers_bounty=True,
+        policy="Add the header X-HackerOne: H1-<username> to every request.",
+        assets=[],
+        out_of_scope=[],
+        requirements=["Use the header X-HackerOne: H1-<username>"],
+    )
+    brief = program_brief(program, SimpleNamespace())
+    assert "H1-<username>" not in brief and "policy.md" not in brief
+    assert "Testing requirements" not in brief
