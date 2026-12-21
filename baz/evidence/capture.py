@@ -13,7 +13,7 @@ Step kinds, each producing the picture a triager expects for it:
              -> terminal screenshot + full output; a PoC script it runs is
              attached as a file.
 ``http``     a raw HTTP request, sent through the scan proxy
-             -> request/response screenshot + ``.http`` files; a binary or large
+             -> request/response screenshot; a binary or large
              response body (an ``.xlsx`` export, a PDF, a dump) is saved as the
              file itself.
 ``browser``  a URL and/or a script, in the agent's own logged-in browser tab
@@ -415,22 +415,6 @@ async def _run_http(bundle: Any, step: dict[str, Any], result: StepResult, sessi
     )
     _attach(
         bundle, f"{stem}.png", image, "screenshot", result, result.shows or "request and response"
-    )
-    _attach(
-        bundle,
-        f"{stem}-request.http",
-        raw.strip().encode("utf-8") + b"\n",
-        "http",
-        result,
-        "raw request",
-    )
-    _attach(
-        bundle,
-        f"{stem}-response.http",
-        response_text.encode("utf-8")[:TEXT_LIMIT],
-        "http",
-        result,
-        "raw response",
     )
     if body and (binary or len(body) > 64 * 1024):
         name = _download_name(headers, content_type, stem)

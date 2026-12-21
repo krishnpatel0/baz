@@ -202,16 +202,9 @@ def test_http_step_saves_a_binary_body_as_the_downloaded_file(tmp_path: Path) ->
     )
     assert result.ok
     files = {a["file"] for a in result.artifacts}
-    assert {
-        "01-unauthenticated-export.png",
-        "01-unauthenticated-export-request.http",
-        "01-unauthenticated-export-response.http",
-        "export.xlsx",
-    } <= files
+    assert {"01-unauthenticated-export.png", "export.xlsx"} <= files
+    assert not any(name.endswith(".http") for name in files)  # no raw .http files anywhere
     assert (bundle.root / "export.xlsx").read_bytes() == workbook
-    assert "saved as a file" in (bundle.root / "01-unauthenticated-export-response.http").read_text(
-        encoding="utf-8"
-    )
 
 
 class BrowserStub:
@@ -818,10 +811,14 @@ def test_extracted_data_is_shown_in_the_report_and_kept_in_the_folder(tmp_path: 
         {"id": i, "email": f"user{i}@corp.example", "phone": f"+1555000{i:04d}"}
         for i in range(1, 4)
     ]
-    sample = bundle.record_impact(records, total_seen=4812)
+    bundle.record_impact(records, total_seen=4812)
     bundle.seal({"id": "vuln-0007"})
     curate_for_submission(bundle.root)
-    assert (bundle.root / sample).is_file()
+    # Exactly one data file in the folder, holding every record; the preview that
+    # feeds the report table stays out of it.
+    data = [p.name for p in bundle.root.iterdir() if p.suffix in {".csv", ".json", ".jsonl"}]
+    assert data == ["01-sample-records.csv"]
+    sample = data[0]
     md = render_vulnerability_md(
         {"id": "vuln-0007", "title": "PII leak", "evidence_bundle": str(bundle.root)}
     )
@@ -913,4 +910,4 @@ def test_folder_keeps_impact_data_and_outputs_but_not_raw_http(tmp_path: Path) -
     bundle.seal({"id": "vuln-0010"})
     curate_for_submission(root)
     kept = sorted(p.name for p in root.iterdir())
-    assert kept == ["01-users-preview.json", "export.xlsx", "users.json"]
+    assert kept == ["export.xlsx", "users.json"]

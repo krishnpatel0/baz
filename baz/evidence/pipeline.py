@@ -525,23 +525,9 @@ def _store_artifacts(
 ) -> list[str]:
     """Write the exact payloads and the bounded impact sample."""
     warnings: list[str] = []
-    for index, entry in enumerate(payloads or [], start=1):
-        if not isinstance(entry, dict):
-            continue
-        content = entry.get("content")
-        if not isinstance(content, str) or not content.strip():
-            continue
-        try:
-            bundle.record_payload(
-                content,
-                label=str(entry.get("label") or f"payload-{index}"),
-                step=index,
-                language=entry.get("language"),
-                produced=str(entry.get("produced") or ""),
-            )
-        except (OSError, ValueError):
-            logger.exception("could not store payload %d", index)
-            warnings.append(f"Payload {index} could not be stored.")
+    # Payloads are not saved as files: what proves the bug is captured as
+    # screenshots (request/response, terminal, browser) and the run PoC script.
+    del payloads
 
     if impact_samples:
         try:

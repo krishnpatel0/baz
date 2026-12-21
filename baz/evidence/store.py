@@ -13,10 +13,9 @@ report inside it and no subdirectories to dig through.
   vuln-0001.md          the report, citing every artifact below by name
   finding.json          canonical record
   01-initial-state.png  01-login-as-bob.png   ... captioned screenshots
-  01-request.http       01-response.http      ... raw exchanges
   01-exploit.py         02-payload.txt        ... the exact payloads
-  01-sample-records.json                       ... impact proof
-  console.log  errors.log  capture.har         ... when the bug needs them
+  01-users.csv                                 ... every record the exploit returned
+  console.log  errors.log                      ... when the bug needs them
   timeline.md           ordered, timestamped narration
 ```
 
@@ -77,7 +76,7 @@ _PAYLOAD_SUFFIXES = frozenset(
 
 RAW_EVIDENCE_DIRNAME = ".state/evidence"
 """Where the machinery behind a finding lives: ``finding.json``, ``timeline.md``,
-raw ``.http`` exchanges, captured data samples, helper scripts and internal notes.
+the report-table data preview, helper scripts and internal notes.
 The finding folder itself holds only what a hunter submits."""
 
 _SUBMISSION_MEDIA = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm"})
@@ -136,9 +135,9 @@ _RAW_HTTP_SUFFIXES = (".http", ".har")
 def _impact_files(root: Path) -> set[str]:
     """Impact data to hand over with the report, from the finding's sealed record.
 
-    The data preview and full data file (``impact`` captures) and files the
-    exploit produced or downloaded (``file`` captures). Raw HTTP files stay
-    out: the request/response screenshots already show the exchange.
+    The data file holding every record the exploit returned (``impact``) and
+    files the exploit produced or downloaded (``file``). The report-table
+    preview (``*-preview.json``) stays in the raw store.
     """
     record = bundle_record_file(root, "finding.json")
     try:
@@ -152,7 +151,7 @@ def _impact_files(root: Path) -> set[str]:
         and capture.get("kind") in {"impact", "file"}
         and not str(capture.get("path", ""))
         .lower()
-        .endswith((*_POC_SCRIPT_SUFFIXES, *_RAW_HTTP_SUFFIXES))
+        .endswith((*_POC_SCRIPT_SUFFIXES, *_RAW_HTTP_SUFFIXES, "-preview.json"))
     }
 
 
@@ -258,8 +257,8 @@ class EvidenceBundle:
 
         Flat, in the bundle folder itself: the report cites ``02-exploit.py`` and
         that file sits next to it, not one directory down. The extension matches
-        the language — a Python exploit stays a `.py`, a raw request becomes
-        `.http` — because a triager reading a 2,000-character SQLi payload
+        the language — a Python exploit stays a `.py`, a shell command a `.sh` —
+        because a triager reading a 2,000-character SQLi payload
         should not also have to guess whether it is a shell command.
         """
         store = PayloadStore(self.root)
@@ -292,7 +291,11 @@ class EvidenceBundle:
         are more records than the preview shows.
         """
         step = self.next_step("impact")
-        filename = f"{step:02d}-{_slug(label)}.json"
+        # The preview (first records + counts) feeds the report's table and is
+        # kept out of the submission folder; the data file beside the report
+        # holds every record, so the operator gets exactly one data file.
+        stem = _slug(label)
+        filename = f"{step:02d}-{stem if stem.endswith('-preview') else stem + '-preview'}.json"
         evidence = capture_impact(
             self.root,
             records,

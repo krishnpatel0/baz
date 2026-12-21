@@ -15,7 +15,6 @@ in the order they were used — in the finding's own folder, flat:
 ```
 vulnerabilities/<id>/
   <id>.md                  the report, citing each artifact by name
-  01-request.http          the exact request as sent
   02-exploit.py            a runnable exploit, Python because it was Python
   03-exploit.sh            shell where shell was the tool
   01-sample-records.json   the data actually returned, as found, bounded
@@ -24,7 +23,7 @@ vulnerabilities/<id>/
 Two rules that matter more than the format:
 
 **Artifacts keep their real nature.** A Python exploit is a `.py`, a shell
-command is a `.sh`, a raw request is `.http`, a captured response is `.txt` or
+command is a `.sh`, a raw request is `.txt`, a captured response is `.txt` or
 `.json` depending on what it is. Saving everything as `.txt` throws away the
 syntax highlighting a triager uses to read it in thirty seconds.
 
@@ -125,7 +124,7 @@ _LANGUAGE_BY_SIGNAL: tuple[tuple[str, str, str], ...] = (
     (r"^\s*(import |from \w+ import |def \w+\(|print\()", "python", "py"),
     (r"^\s*<\?php", "php", "php"),
     (r"^\s*(const |let |var |function |await |async )", "javascript", "js"),
-    (r"^\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) \S+ HTTP/", "http", "http"),
+    (r"^\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) \S+ HTTP/", "http", "txt"),
     (r"#!/bin/(ba)?sh", "shell", "sh"),
     (r"^\s*(curl|wget|nmap|ffuf|sqlmap|nuclei|dalfox|commix)\b", "shell", "sh"),
     (r"^\s*<[a-zA-Z!]", "html", "html"),
@@ -136,7 +135,7 @@ _EXTENSION_BY_LANGUAGE = {
     "python": "py",
     "php": "php",
     "javascript": "js",
-    "http": "http",
+    "http": "txt",
     "shell": "sh",
     "html": "html",
     "json": "json",
@@ -370,8 +369,10 @@ def capture_impact(
     # Everything the exploit returned goes to its own file beside the report, so
     # the report stays readable (a few rows) while the full exposure is handed
     # over intact: 700 leaked records are 700 rows in a .csv, not 700 in the .md.
-    if not full_file and len(records) > len(kept):
-        full_file = write_full_data(root, records, stem=name.rsplit(".", 1)[0] + "-full")
+    if not full_file:
+        full_file = write_full_data(
+            root, records, stem=name.rsplit(".", 1)[0].removesuffix("-preview")
+        )
     payload = json.loads(body)
     if full_file:
         payload["_full_data"] = {"file": full_file, "records": len(records)}

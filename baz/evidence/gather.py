@@ -8,7 +8,7 @@ pipeline calls these once, when a confirmed finding is filed:
   SDK's ``read`` only reaches ``/workspace``; ``/tmp`` falls back to ``exec``);
 - :func:`copy_evidence_files` copies agent-named files into the finding folder;
 - :func:`capture_http_exchange` / :func:`capture_recent_exchanges` store proxy
-  exchanges as ``.http`` files;
+  exchanges as request/response screenshots;
 - :func:`collect_screenshots` is used only to backfill findings filed by older
   builds.
 """
@@ -149,26 +149,19 @@ async def fetch_exchange(exchange_id: str) -> tuple[str, str]:
 
 
 async def capture_http_exchange(bundle: Any, exchange_id: str) -> None:
-    """Store one proxied request and its response as ``.http`` files."""
-    request_result = await caido_api.view_request(exchange_id, part="request")
-    raw_request = getattr(getattr(request_result, "request", None), "raw", None)
-    if isinstance(raw_request, (bytes, bytearray)) and raw_request:
-        bundle.record_text(
-            raw_request.decode("utf-8", errors="replace"),
-            filename=f"request-{_slug(exchange_id)}.http",
-            kind="http",
-            label=f"request {exchange_id[:8]}",
-        )
+    """Render one proxied request and its response as a request/response screenshot."""
+    from baz.evidence import render
 
-    response_result = await caido_api.view_request(exchange_id, part="response")
-    raw_response = getattr(getattr(response_result, "response", None), "raw", None)
-    if isinstance(raw_response, (bytes, bytearray)) and raw_response:
-        bundle.record_text(
-            raw_response.decode("utf-8", errors="replace"),
-            filename=f"response-{_slug(exchange_id)}.http",
-            kind="http",
-            label=f"response {exchange_id[:8]}",
-        )
+    request_text, response_text = await fetch_exchange(exchange_id)
+    if not request_text and not response_text:
+        return
+    image = render.render_http_pair(
+        request_text.strip(), response_text, title=f"Proxy exchange {exchange_id}"
+    )
+    target = bundle.root / f"exchange-{_slug(exchange_id)}.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(image)
+    bundle.register(target, kind="screenshot", label=f"request and response {exchange_id[:8]}")
 
 
 async def capture_recent_exchanges(

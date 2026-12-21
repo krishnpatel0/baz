@@ -1245,26 +1245,9 @@ def _store_artifacts(
     Never fails the report: the finding is already stored, and an artifact that
     could not be written is a packaging gap, not a reason to lose the finding.
     """
-    if not payloads and not impact_samples:
-        return
-
-    for index, entry in enumerate(payloads or [], start=1):
-        if not isinstance(entry, dict):
-            continue
-        content = entry.get("content")
-        if not isinstance(content, str) or not content.strip():
-            continue
-        try:
-            bundle.record_payload(
-                content,
-                label=str(entry.get("label") or f"payload-{index}"),
-                step=index,
-                language=entry.get("language"),
-                produced=str(entry.get("produced") or ""),
-            )
-        except (OSError, ValueError):
-            logger.exception("could not store payload %d", index)
-
+    # Payloads are not saved as files: what proves the bug is captured as
+    # screenshots (request/response, terminal, browser) and the run PoC script.
+    del payloads
     if impact_samples:
         try:
             bundle.record_impact(impact_samples, total_seen=impact_total_seen)
@@ -1817,14 +1800,10 @@ async def create_vulnerability_report(
             optionally ``"language"`` (``http``, ``python``, ``shell``,
             ``javascript``) and ``"produced"`` (what it caused).
 
-            Saved verbatim into the finding as files whose extension
-            matches what they are — a raw request becomes `.http`, a
-            script becomes `.py`, a shell command `.sh` — so a triager
-            can read them without guessing. Language is detected from the
-            content when you do not say.
-
-            Include the payload that worked, not a cleaned-up version of
-            it. The value is that the triager sends exactly what you sent.
+            Kept with the finding record, not saved as files: the triager
+            sees each payload in the request/response screenshot of the step
+            that sent it, and in ``poc.py``. Include the payload that worked,
+            not a cleaned-up version of it.
         impact_samples: Optional. The actual data the exploit returned,
             for exposed-data findings — 10 to 20 records belonging to
             different users, values intact. A triager judges "sensitive
@@ -1836,8 +1815,8 @@ async def create_vulnerability_report(
             for flat records, ``.jsonl`` otherwise). For a large result,
             don't paste it here: save it in the sandbox and add a
             ``{"kind": "file", "path": "/workspace/out/users.json"}``
-            evidence step — a JSON/JSONL/CSV file of records is turned into
-            the same preview plus full data file.
+            evidence step — that file is handed over as the one data file
+            and the report shows its first 5 records.
         impact_total_seen: Optional count of how many records the exploit
             could reach in total, so the sample reads as a sample rather
             than as the whole of what was exposed. ``137`` with three
@@ -1873,8 +1852,8 @@ async def create_vulnerability_report(
             or negative control (the 403 before the bypass). Kinds:
 
             - ``{"kind": "http", "request": "<raw HTTP request>"}`` — sent
-              through the proxy; rendered as a request/response screenshot,
-              plus ``.http`` files. A binary or large response body (an
+              through the proxy; rendered as a request/response screenshot
+              (no raw ``.http`` files are written). A binary or large response body (an
               ``.xlsx`` export, a PDF) is saved as the downloaded file.
             - ``{"kind": "command", "command": "curl -i ..."}`` or
               ``"python3 /workspace/pocs/x.py ARGS"`` — run in the sandbox;
@@ -2284,7 +2263,7 @@ async def capture_evidence(
         payloads: Exact payloads/requests used, as ``{"content", "label"}``.
         impact_samples: Records the exploit returned, values intact (max 20).
         impact_total_seen: How many records the exploit could reach in total.
-        http_exchange_ids: Caido request ids to store as ``.http`` files.
+        http_exchange_ids: Caido request ids to render as request/response screenshots.
         note: One line for the finding's timeline.
     """
     from baz.evidence import reopen_bundle
