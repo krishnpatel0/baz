@@ -11,7 +11,7 @@ have() { for b in "$@"; do if command -v "$b" >/dev/null 2>&1; then printf 'ok  
 echo "== recon / web"
 have nmap ncat naabu subfinder dnsx httpx katana gospider gau waybackurls ffuf feroxbuster gobuster \
      dirsearch arjun x8 wafw00f whatweb nikto sslyze massdns nuclei wapiti sqlmap dalfox commix smuggler \
-     interactsh-client vulnx subzy trufflehog gitleaks trivy retire js-beautify eslint jshint
+     interactsh-client vulnx subzy trufflehog gitleaks trivy retire js-beautify eslint jshint obscura cloudflared
 echo "== code analysis"
 have opengrep semgrep ast-grep sg tree-sitter bandit govulncheck
 echo "== auth / exploitation"

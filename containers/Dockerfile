@@ -431,11 +431,11 @@ RUN set -eux; \
     trivy --version
 
 # CVE-2026-111497: out-of-bounds write in the brotli decoder, fixed in brotli
-# 1.2.1 / Debian 1.2.0-4.1. kali-rolling still ships 1.2.0-4, and node, curl and
+# 1.2.1 (Debian 1.2.1-1; 1.2.0-4.1 has left the archive). kali-rolling ships 1.2.0-4; node, curl and
 # python3 in this image all load the shared libbrotlidec, so every HTTP client here
 # would decode a malicious `Content-Encoding: br` response with the vulnerable
 # code. Install the fixed Debian packages until Kali picks them up.
-ARG BROTLI_DEB_VERSION=1.2.0-4.1
+ARG BROTLI_DEB_VERSION=1.2.1-1
 RUN set -eux; \
     ARCH="$(dpkg --print-architecture)"; \
     for pkg in libbrotli1 python3-brotli; do \
@@ -701,7 +701,12 @@ RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/p
 # Each install is non-fatal and reports itself: a missing package must never
 # break the image, and must never be silently absent either.
 USER root
+# The download steps below end in `|| echo WARNING`, so a network failure during a
+# build is cached as success. If verify-tools.sh reports tools missing, rebuild with
+# `--build-arg TOOLS_REFRESH=$(date +%s)`: every step from here down reruns.
+ARG TOOLS_REFRESH=0
 RUN set -eux; \
+    echo "tools refresh ${TOOLS_REFRESH}"; \
     apt-get update; \
     for pkg in \
         apktool jadx adb apksigner z3 \
@@ -794,6 +799,32 @@ USER root
 RUN apt-get update && \
     apt-get install -y --no-install-recommends lsof || echo "WARNING: lsof not installed"; \
     rm -rf /var/lib/apt/lists/*
+# Obscura (github.com/h4ckf0r0day/obscura, Apache-2.0): headless browser used by
+# dork_search to render search-engine result pages when no search API key is
+# set. Pinned release and checksum: it never upgrades on its own; bump both
+# together after reviewing a new release.
+ARG OBSCURA_VERSION=v0.2.9
+ARG OBSCURA_SHA256=4404ed0ca6f96152a1f57aae2dc3dd41e138da16ac5182d03cdec97a2de28d2f
+RUN cd /tmp && \
+    curl -fsSL -o obscura.tar.gz \
+      "https://github.com/h4ckf0r0day/obscura/releases/download/${OBSCURA_VERSION}/obscura-x86_64-linux-stealth.tar.gz" && \
+    echo "${OBSCURA_SHA256}  obscura.tar.gz" | sha256sum -c - && \
+    mkdir -p /opt/obscura && tar xzf obscura.tar.gz -C /opt/obscura && \
+    for bin in $(find /opt/obscura -maxdepth 2 -type f -name 'obscura*' -perm -u+x); do \
+        ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
+    done && \
+    rm -f obscura.tar.gz && obscura --version || echo "WARNING: obscura not installed"
+# cloudflared (Cloudflare, Apache-2.0): `cloudflared tunnel --url http://localhost:PORT`
+# gives a sandbox server a public https://*.trycloudflare.com URL with no account.
+# Needed when the target must fetch content you control (fake upstream API,
+# webhook receiver that redirects, external DTD, SSRF redirect chain); interactsh
+# only logs callbacks and cannot serve responses. Pinned release and checksum.
+ARG CLOUDFLARED_VERSION=2026.12.0
+ARG CLOUDFLARED_SHA256=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
+RUN curl -fsSL -o /usr/local/bin/cloudflared \
+      "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" && \
+    echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c - && \
+    chmod 755 /usr/local/bin/cloudflared && cloudflared --version || echo "WARNING: cloudflared not installed"
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
