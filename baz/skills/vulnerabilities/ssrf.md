@@ -7,6 +7,8 @@ description: SSRF testing for cloud metadata access, internal service discovery,
 
 Server-Side Request Forgery enables the server to reach networks and services the attacker cannot. Focus on cloud metadata endpoints, service meshes, Kubernetes, and protocol abuse to turn a single fetch into credentials, lateral movement, and sometimes RCE.
 
+Related: `webhooks` (webhook URLs and delivery logs as SSRF), `unsafe_api_consumption` (a fake upstream the target fetches, exposed with `cloudflared tunnel --url`), `parameter_pollution` (input placed into internal API calls).
+
 ## Attack Surface
 
 **Scope**

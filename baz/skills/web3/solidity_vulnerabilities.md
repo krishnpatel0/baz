@@ -103,3 +103,5 @@ reuse their structure).
 - Gas optimizations, missing events, floating pragma, centralization notes — not bounty findings.
 - Theoretical overflow under Solidity ≥ 0.8 outside `unchecked`.
 - Reentrancy where the callee is a trusted, non-reentrant contract with no hooks.
+
+Related: `web3/reentrancy`, `web3/access_control_initialization`, `web3/upgradeable_proxies`; `web3/signature_replay` (signatures, permit, meta-tx), `web3/token_integration` (weird ERC20/NFT/airdrop bugs), `web3/mev_frontrunning_dos` (slippage, griefing/DoS, randomness).

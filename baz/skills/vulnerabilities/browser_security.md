@@ -59,6 +59,8 @@ browser URL -> router parser -> route/query/hash accessor -> app interpolation -
 
 ### XS-Leaks and Cross-Origin Oracles
 
+(Detailed oracle catalog, XS-Search PoCs and defence checks: `xs_leaks`.)
+
 Inventory observable signals that do not require reading the cross-origin response:
 
 - load/error events for script, image, stylesheet, frame, media, and module elements

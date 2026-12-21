@@ -11,6 +11,8 @@ the second factor — or when an OTP that gates a sensitive action (phone change
 payout, signup verification) can be skipped. Prove it on your own account with
 MFA enabled.
 
+See `webauthn_passkeys` for passkey/security-key flaws and `session_management` for sessions that survive MFA enrolment.
+
 ## Attack surface
 
 | Where OTP/MFA appears | Typical endpoints |

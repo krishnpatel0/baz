@@ -94,3 +94,5 @@ load them so the PoC runs against real state.
 - Upgrade-authority centralization reports.
 - Overflow claims when `overflow-checks = true` is set in the release profile.
 - Findings that require the victim to sign a malicious transaction (phishing).
+
+Related: `web3/move_contracts` (Sui/Aptos Move), `web3/cosmwasm_cosmos` (CosmWasm and Cosmos SDK), `web3/zk_circuits` (ZK circuits and verifiers).

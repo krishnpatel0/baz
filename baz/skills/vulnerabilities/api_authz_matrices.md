@@ -9,6 +9,8 @@ description: BOLA/BFLA at scale — building an endpoint x role x object authori
 > authorization matrix — every endpoint × every role — is how you find the one
 > endpoint the developers forgot, and *prove* it systematically.
 
+Related: `parameter_pollution` (duplicate and smuggled parameters that reach internal APIs), `webhooks` (IDOR on webhook management, forged incoming events), `session_management` (tokens still valid after logout or role change).
+
 ## The model
 
 ```

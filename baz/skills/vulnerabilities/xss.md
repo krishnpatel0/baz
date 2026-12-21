@@ -111,6 +111,8 @@ Server or client templates evaluating expressions (AngularJS legacy, Handlebars 
 
 ### CSP Bypass
 
+(Full policy-evaluation walkthrough and gadget catalog: `csp_bypass`; scriptless alternatives: `css_injection`, `dangling_markup`.)
+
 - Weak policies: missing nonces/hashes, wildcards, `data:` `blob:` allowed, inline events allowed
 - Script gadgets: JSONP endpoints, libraries exposing function constructors
 - Import maps or modulepreload lax policies
