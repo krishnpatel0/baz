@@ -26,6 +26,8 @@ from openai import (
 )
 
 from baz.config import codex
+from baz.core.agent_processes import KEEP_PROCESSES_KEY, reap_agent_processes
+from baz.core.agents import ACTIVE_STATUSES
 from baz.core.hooks import (
     SEEN_ALERTS_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
@@ -49,6 +51,7 @@ from baz.llm import request_log
 from baz.llm.compaction import is_context_overflow, maybe_compact
 from baz.llm.context_budget import forget as forget_model_limits
 from baz.llm.model_limits import learn_from_overflow
+from baz.llm.provider_errors import classify_provider_failure, quota_message
 from baz.skills import skill_turn_limit
 
 
@@ -386,6 +389,7 @@ async def _run_agent_loop(  # noqa: PLR0912
 
     if not interactive:
         return result
+    await _reap_ended_child(coordinator, context, agent_id)
 
     while True:
         autopilot = await _autopilot_note(coordinator, agent_id, context)
@@ -457,6 +461,7 @@ async def _run_agent_loop(  # noqa: PLR0912
                 event_sink=event_sink,
                 hooks=hooks,
             )
+        await _reap_ended_child(coordinator, context, agent_id)
 
 
 async def spawn_child_agent(
@@ -1019,6 +1024,15 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     )
                     input_data = []
                     continue
+            if classify_provider_failure(exc) is not None:
+                # Out of quota: waiting or retrying will not fix it, so say so plainly.
+                message = quota_message(exc)
+                logger.warning("agent %s stopped: %s", agent_id, message)
+                await coordinator.set_status(agent_id, "failed", error=message)
+                await notify_parent_on_terminal(coordinator, agent_id, "failed")
+                if not interactive:
+                    raise
+                return None
             if _is_rate_limit(exc) and not codex.is_content_guardrail_error(exc):
                 now = time.monotonic()
                 # A 429 long after the last one starts a new streak: only an
@@ -1291,6 +1305,51 @@ async def _notify_root_on_budget_reserve(coordinator: AgentCoordinator) -> None:
     await coordinator.send(root, _reserve_notice(coordinator.root_finish_tool))
 
 
+async def _reap_ended_child(
+    coordinator: AgentCoordinator,
+    context: dict[str, Any],
+    agent_id: str,
+) -> None:
+    """Stop what a sub-agent left running in the sandbox once it is no longer active.
+
+    Scan teardown removes the whole sandbox, and the root's processes live as
+    long as the scan, so neither is handled here (Strix 3e3e15b).
+    """
+    if coordinator.is_shutting_down or context.get("parent_id") is None:
+        return
+    if context.get(KEEP_PROCESSES_KEY):
+        return
+    status = await _agent_status(coordinator, agent_id)
+    if status is None or status in ACTIVE_STATUSES:
+        return
+    await reap_agent_processes(context.get("sandbox_session"), agent_id)
+
+
+async def reap_stopped_agents(
+    coordinator: AgentCoordinator,
+    context: dict[str, Any],
+    agent_ids: list[str],
+) -> None:
+    """Stop the sandbox processes of sub-agents that were stopped while parked.
+
+    A parked sub-agent stays parked when it is stopped, so its own run loop never
+    gets to clean up after it. One that is running again, or has a message
+    waiting that will wake it, keeps its processes (Strix a3f4e8b/f8e3855).
+    """
+    if coordinator.is_shutting_down:
+        return
+    async with coordinator._lock:
+        children = [
+            aid
+            for aid in agent_ids
+            if coordinator.parent_of.get(aid) is not None
+            and coordinator.statuses.get(aid) not in ACTIVE_STATUSES
+            and not coordinator.pending_counts.get(aid)
+        ]
+    session = context.get("sandbox_session")
+    await asyncio.gather(*(reap_agent_processes(session, aid) for aid in children))
+
+
 async def _notify_parent_on_exit(
     coordinator: AgentCoordinator,
     agent_id: str,
@@ -1368,6 +1427,7 @@ async def _start_child_runner(
         finally:
             if not coordinator.is_shutting_down:
                 await _notify_parent_on_exit(coordinator, child_id)
+                await _reap_ended_child(coordinator, child_ctx, child_id)
 
     task_handle = asyncio.create_task(_child_loop(), name=f"agent-{name}-{child_id}")
     await coordinator.attach_runtime(child_id, task=task_handle)

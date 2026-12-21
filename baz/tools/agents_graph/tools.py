@@ -13,8 +13,9 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
+from baz.core.agent_processes import KEEP_PROCESSES_KEY
 from baz.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
-from baz.core.execution import notify_parent_on_terminal
+from baz.core.execution import notify_parent_on_terminal, reap_stopped_agents
 from baz.core.hooks import LLM_TURN_KEY
 from baz.recon.inventory import selfhosted_scope_missing
 from baz.report.state import get_global_report_state
@@ -757,6 +758,7 @@ async def agent_finish(
     success: bool = True,
     report_to_parent: bool = True,
     final_recommendations: list[str] | None = None,
+    keep_background_processes: bool = False,
 ) -> str:
     """Subagent termination — post a completion report to the parent.
 
@@ -806,6 +808,12 @@ async def agent_finish(
         final_recommendations: Optional next-step suggestions for the
             parent (e.g., "prioritize testing X", "spawn an agent to
             cover Y").
+        keep_background_processes: Leave the processes you started running
+            after you finish. Default ``False``: everything you left running
+            (servers, listeners, tunnels, scans) is stopped so it does not hold
+            memory for the rest of the scan. Set ``True`` only for a service
+            other agents were told to use (a PoC page server, a cloudflared
+            tunnel, an interactsh listener), and name it in your report.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -862,6 +870,7 @@ async def agent_finish(
         )
         parent_notified = True
 
+    inner[KEEP_PROCESSES_KEY] = bool(keep_background_processes)
     await coordinator.set_status(me, "completed")
     if not parent_notified:
         # Silence here would leave a parent waiting on a report that is never coming.
@@ -966,6 +975,8 @@ async def stop_agent(
             default=str,
         )
 
+    async with coordinator._lock:
+        statuses_before = dict(coordinator.statuses)
     if cascade:
         stopped = await coordinator.cancel_descendants_graceful(target_agent_id)
     else:
@@ -977,6 +988,10 @@ async def stop_agent(
         orphaned = [aid for aid in stopped if coordinator.parent_of.get(aid) not in (None, me)]
     for aid in orphaned:
         await notify_parent_on_terminal(coordinator, aid, "stopped")
+
+    # A running agent cleans up as its turn ends; a parked one never runs again.
+    parked = [aid for aid in stopped if statuses_before.get(aid) in ACTIVE_STATUSES - {"running"}]
+    await reap_stopped_agents(coordinator, inner, parked)
 
     logger.info(
         "stop_agent: target=%s cascade=%s reason=%r",

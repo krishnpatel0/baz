@@ -799,6 +799,50 @@ def _do_delete(
     }
 
 
+async def _check_duplicate_of_filed(
+    report_state: Any, candidate: dict[str, Any], checked: set[Any] | None = None
+) -> tuple[dict[str, Any], list[dict[str, Any]], set[Any]]:
+    """The duplicate verdict against every filed report not yet in ``checked``.
+
+    Reports filed while a check ran are checked too (from Strix 7c19539). The
+    caller must insert before its next ``await``, or two agents filing the same
+    finding at once could both pass. Returns the verdict, the reports on file
+    and the ids now checked, so a later call only looks at newer reports.
+    """
+    from baz.report.dedupe import check_duplicate
+
+    seen: set[Any] = set(checked or ())
+    dedupe: dict[str, Any] = {}
+    while True:
+        existing = report_state.get_existing_vulnerabilities()
+        unchecked = [r for r in existing if r.get("id") not in seen]
+        if not unchecked:
+            return dedupe, existing, seen
+        dedupe = await check_duplicate(candidate, unchecked)
+        if dedupe.get("is_duplicate"):
+            return dedupe, existing, seen
+        seen.update(r.get("id") for r in unchecked)
+
+
+def _duplicate_refusal(dedupe: dict[str, Any], existing: list[dict[str, Any]]) -> dict[str, Any]:
+    duplicate_id = str(dedupe.get("duplicate_id") or "")
+    duplicate_title = next(
+        (r.get("title", "Unknown") for r in existing if r.get("id") == duplicate_id),
+        "",
+    )
+    return {
+        "success": False,
+        "error": (
+            f"Potential duplicate of '{duplicate_title}' "
+            f"(id={duplicate_id[:8]}...) — do not re-report the same vulnerability"
+        ),
+        "duplicate_of": duplicate_id,
+        "duplicate_title": duplicate_title,
+        "confidence": dedupe.get("confidence", 0.0),
+        "reason": dedupe.get("reason", ""),
+    }
+
+
 async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
     *,
     title: str,
@@ -932,9 +976,6 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
                 "warning": "Report could not be persisted - report state unavailable",
             }
 
-        from baz.report.dedupe import check_duplicate
-
-        existing = report_state.get_existing_vulnerabilities()
         candidate = {
             "title": title,
             "description": description,
@@ -975,24 +1016,9 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
             "http_exchange_ids": normalized_http_exchange_ids,
         }
 
-        dedupe = await check_duplicate(candidate, existing)
+        dedupe, existing, checked = await _check_duplicate_of_filed(report_state, candidate)
         if dedupe.get("is_duplicate"):
-            duplicate_id = str(dedupe.get("duplicate_id") or "")
-            duplicate_title = next(
-                (r.get("title", "Unknown") for r in existing if r.get("id") == duplicate_id),
-                "",
-            )
-            return {
-                "success": False,
-                "error": (
-                    f"Potential duplicate of '{duplicate_title}' "
-                    f"(id={duplicate_id[:8]}...) — do not re-report the same vulnerability"
-                ),
-                "duplicate_of": duplicate_id,
-                "duplicate_title": duplicate_title,
-                "confidence": dedupe.get("confidence", 0.0),
-                "reason": dedupe.get("reason", ""),
-            }
+            return _duplicate_refusal(dedupe, existing)
 
         pending_bundle = None
         step_results: list[Any] = []
@@ -1007,6 +1033,13 @@ async def _do_create(  # noqa: PLR0911, PLR0912, PLR0915
             )
             if refusal is not None:
                 return refusal
+            # Capture takes time: re-check only the reports filed meanwhile, then
+            # insert with no await in between.
+            dedupe, existing, checked = await _check_duplicate_of_filed(
+                report_state, candidate, checked
+            )
+            if dedupe.get("is_duplicate"):
+                return _duplicate_refusal(dedupe, existing)
 
         report_id = report_state.add_vulnerability_report(
             **report_fields,
@@ -2738,9 +2771,6 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
                 "warning": "Report could not be persisted - report state unavailable",
             }
 
-        from baz.report.dedupe import check_duplicate
-
-        existing = report_state.get_existing_vulnerabilities()
         candidate = {
             "title": title,
             "description": description,
@@ -2749,7 +2779,7 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             "dependency_metadata": dependency_metadata,
             "technical_analysis": technical_analysis,
         }
-        dedupe = await check_duplicate(candidate, existing)
+        dedupe, _, _ = await _check_duplicate_of_filed(report_state, candidate)
         if dedupe.get("is_duplicate"):
             duplicate_id = dedupe.get("duplicate_id", "")
             return {

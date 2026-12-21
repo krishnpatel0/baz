@@ -21,6 +21,7 @@ from baz.agents import toolsets
 from baz.agents.prompt import render_system_prompt
 from baz.config import load_settings
 from baz.config.tool_call_arguments import describe_malformed_arguments
+from baz.core.agent_processes import tag_command
 from baz.tools.accounts import login_session, read_mail, test_accounts
 from baz.tools.agents_graph.tools import (
     agent_finish,
@@ -376,10 +377,12 @@ def _configure_filesystem_tools(
         elif isinstance(tool, CustomTool):
             setattr(toolset, name, _bound_custom_tool(tool))
         elif isinstance(tool, FunctionTool):
+            # Errors come back as results on every API (Strix 9ae36ac): on the
+            # Responses API a raised error otherwise ends the agent's turn.
             setattr(
                 toolset,
                 name,
-                _with_bounded_result(
+                _function_tool_with_error_result(
                     _with_strictness(_with_coerced_arguments(tool), strict_schemas)
                 ),
             )
@@ -524,6 +527,28 @@ _POLL_ADVICE = (
 )
 
 
+# Linux PATH_MAX. A longer workdir is a runaway model turn spilling into the
+# argument, which would otherwise overflow the sandbox's argument-size limit.
+_WORKDIR_MAX_CHARS = 4096
+
+
+def _tagged_input(ctx: Any, parsed: dict[str, Any], raw_input: str) -> str:
+    """Tag the command's process tree with the agent id.
+
+    Whatever the agent leaves running is stopped when it ends (Strix
+    3e3e15b/52a8e65). Login-shell behaviour is kept by the tagging shell.
+    """
+    if not isinstance(parsed.get("cmd"), str):
+        return raw_input
+    context = getattr(ctx, "context", None)
+    agent_id = context.get("agent_id") if isinstance(context, dict) else None
+    login = parsed.get("login", True) is not False
+    tagged = tag_command(parsed["cmd"], parsed.get("shell"), agent_id, login=login)
+    if tagged == parsed["cmd"]:
+        return raw_input
+    return json.dumps({**parsed, "cmd": tagged, "login": False})
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
     invoke_tool = tool.on_invoke_tool
     tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
@@ -544,8 +569,16 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 # wasted turns re-running it. With a TTY it is read reliably.
                 parsed["tty"] = forced_tty = True
             _apply_shell_output_cap(parsed)
+            workdir = parsed.get("workdir")
+            if isinstance(workdir, str) and len(workdir) > _WORKDIR_MAX_CHARS:
+                return (
+                    "exec_command: the call was not executed because workdir is "
+                    f"{len(workdir)} characters long, so the arguments were malformed. "
+                    "Re-issue the call with workdir set to a directory path only."
+                )
             raw_input = json.dumps(parsed)
             _log_shell_command(ctx, parsed)
+            raw_input = _tagged_input(ctx, parsed, raw_input)
         command = " ".join(str(parsed.get("cmd") or "").split()) if isinstance(parsed, dict) else ""
         repeats = _count_repeat(ctx, command) if command else 0
         if repeats >= _POLL_REFUSE_AT and _POLL_RE.match(command):
@@ -621,9 +654,9 @@ def _configure_shell_tools(
             wrapped = _wrap_exec_command(wrapped)
         elif tool.name == "write_stdin":
             wrapped = _wrap_write_stdin(wrapped)
-        if chat_completions:
-            wrapped = _function_tool_with_error_result(wrapped)
-        setattr(toolset, name, wrapped)
+        # Errors come back as results on every API, Responses included (Strix 9ae36ac).
+        del chat_completions
+        setattr(toolset, name, _function_tool_with_error_result(wrapped))
 
 
 def _make_shell_configurator(*, chat_completions: bool, strict_schemas: bool) -> Any:

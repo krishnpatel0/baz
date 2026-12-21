@@ -46,7 +46,7 @@ Everything these agents find is a fact note or a lead note, and new hosts and en
 | Browser extension | `asset_acquisition`, `browser_extensions` |
 | IoT, firmware, device cloud | `iot_firmware`, `reverse_engineering` |
 | Code-execution product (notebooks, CI, cloud IDE, AI code tools) | `sandbox_escape`, `linux_privilege_escalation` |
-| IP ranges, infrastructure | `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem` |
+| IP ranges, infrastructure, internal networks (VPN or office LAN in scope) | `internal_network`, `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem`, `active_directory` |
 
 When the task says RESUMED RECON or PREVIOUS RECON, recon continues from `/workspace/recon` or `/workspace/known` instead of starting over, and what changed is hunted first. When it says SHARED MEMORY has untested patterns, spawn one campaign agent (skill `shared_memory`) to re-test them here.
 
