@@ -231,6 +231,15 @@ class IntegrationSettings(BaseSettings):
         alias="POSTMAN_API_KEY",
         repr=False,
     )
+    # Operator-capable search for dorks (site:, inurl:, ext:, intitle:...). Exa
+    # and Perplexity ignore those operators; any one of these runs them.
+    serper_api_key: str | None = Field(default=None, alias="SERPER_API_KEY", repr=False)
+    serpapi_api_key: str | None = Field(default=None, alias="SERPAPI_API_KEY", repr=False)
+    brave_search_api_key: str | None = Field(
+        default=None, alias="BRAVE_SEARCH_API_KEY", repr=False
+    )
+    google_cse_api_key: str | None = Field(default=None, alias="GOOGLE_CSE_API_KEY", repr=False)
+    google_cse_id: str | None = Field(default=None, alias="GOOGLE_CSE_ID")
     # Bug bounty platforms (--program). The username also builds the platform's
     # research email alias (username@wearehackerone.com and the like).
     hackerone_username: str | None = Field(default=None, alias="H1_API_USERNAME")

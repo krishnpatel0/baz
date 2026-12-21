@@ -11,6 +11,8 @@ collections, documents, buckets, indexed files — and surface it before anythin
 noisy runs. A dork that returns noise is worse than none: an agent burns turns
 triaging it. Run what pays first.
 
+For the full catalogue (several hundred more Google/Bing, code-search, Shodan/Censys/FOFA, Wayback/urlscan and technology-specific queries), `load_skill("dork-library")`.
+
 ## What actually pays (disclosed reports)
 
 | Source | Paid examples |
@@ -39,7 +41,7 @@ domain like `uberinternal.com` returns almost only real leaks, and they are in s
 2. **Code and CI leaks** (Sourcegraph, GitHub API, trufflehog): highest yield.
 3. **API and collaboration platforms** (Postman first).
 4. **URL intelligence** (urlscan, OTX): tokens, reset links and internal hosts in URLs.
-5. **Search-engine arsenal** (Google via `web_search`, Bing via `curl`).
+5. **Search-engine arsenal** (`dork_search`, which keeps the operators).
 6. **Buckets.**
 7. **Record and verify** every hit (below).
 
@@ -48,8 +50,15 @@ passive: nothing here is sent to the target until you verify a hit.
 
 ## How to run each source
 
-`web_search` runs Google-style operator queries (one query per call, so each dork
-you ran is on record). Everything else is a command in the sandbox:
+`dork_search` runs Google-style operator queries with the operators intact (one
+query per call, so each dork you ran is on record). Never send a dork to
+`web_search`: it ignores `site:`, `inurl:`, `ext:` and the rest. It tries a search
+API (when a key is set), then keyless metasearch (`ddgs`), then the Obscura
+headless browser in your sandbox (`obscura fetch <results-url> --dump links`); only
+if all return nothing does it hand you Bing/DuckDuckGo links for your own browser.
+Keyless engines return fewer hits for heavy operator queries: when one comes back
+empty, split it or drop one `intext:` term before concluding.
+Everything else is a command in the sandbox:
 
 ```bash
 q(){ python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$1"; }
@@ -126,7 +135,7 @@ Employees' personal repos and forks are where the large payouts came from: a
 work config pushed to a personal dotfiles repo, a token in a side project. Only
 report what belongs to the target (its domain, its services) and still works.
 
-### CI logs (search with `web_search`)
+### CI logs (search with `dork_search`)
 
 | Query | Finds |
 |---|---|
@@ -144,7 +153,7 @@ Open each workspace or collection in the browser
 and request headers: `currentValue` fields, `Authorization`, `x-api-key`. Most
 tokens are expired; one live admin key is a critical.
 
-| Query (`web_search`) | Finds |
+| Query (`dork_search`) | Finds |
 |---|---|
 | `site:postman.com OR site:documenter.getpostman.com "{domain}"` | Postman, as indexed by Google |
 | `site:app.swaggerhub.com OR site:apiary.io OR site:readme.io OR site:stoplight.io OR site:rapidapi.com "{domain}"` | API definitions with servers, keys, internal routes |
@@ -179,7 +188,7 @@ do not use it). Old ones show the URL patterns to test.
 
 ## 4. Search-engine arsenal
 
-Run with `web_search`. `{domain}` = apex, `{brand}` = company name. If an
+Run with `dork_search`. `{domain}` = apex, `{brand}` = company name. If an
 operator-heavy query returns nothing, split it into smaller queries (search
 engines cap the number of `OR` terms) rather than dropping it.
 
@@ -212,6 +221,8 @@ engines cap the number of `OR` terms) rather than dropping it.
 | `site:digitaloceanspaces.com OR site:r2.dev OR site:backblazeb2.com OR site:wasabisys.com "{brand}"` | other object stores |
 | `site:firebaseio.com OR site:firebaseapp.com OR site:web.app "{brand}"` | Firebase: `GET /.json`, rules (`firebase` skill) |
 | `site:jfrog.io "{domain}"` | Artifactory instances ($15,000 pattern): anonymous repos, credentials |
+| `"blob.core.windows.net" "sig=" "{brand}"` | Azure SAS URLs left in pages and docs: check `sp`/`se`/`srt` permissions and expiry |
+| `site:files.slack.com "{brand}"` | public Slack file links (paid pattern): confirm unauthenticated access |
 
 **Panels and consoles**
 
@@ -227,6 +238,8 @@ engines cap the number of `OR` terms) rather than dropping it.
 | `site:{domain} (inurl:/content/usergenerated OR inurl:/content/dam OR inurl:/jcr:content OR inurl:/libs/granite OR inurl:/etc/clientlibs OR inurl:/bin/wcm OR inurl:/crx/de)` | Adobe Experience Manager: known AEM bypasses (`aem` paths) |
 | `site:{domain} (inurl:"/wp-admin" OR inurl:"/wp-login.php" OR inurl:"/xmlrpc.php" OR inurl:"/wp-json/wp/v2/users")` | WordPress (`wordpress` skill) |
 | `site:{domain} inurl:login \| inurl:signin \| intitle:login \| intitle:signin \| inurl:secure` | login surfaces |
+| `site:{domain} (inurl:/public/question/ OR inurl:/public/dashboard/)` | Metabase public links: read what data they expose |
+| `site:{domain} inurl:/metrics intext:"# HELP"` | Prometheus exporters: internal hostnames and labels |
 
 **Surface and parameters**
 
@@ -258,6 +271,23 @@ engines cap the number of `OR` terms) rather than dropping it.
 | `site:{domain} ("DEBUG = True" OR "Whoops! There was an error" OR "RuntimeError at /" OR "Symfony Exception" OR "Werkzeug Debugger" OR "Action Controller: Exception caught")` | debug mode: environment and secrets; Werkzeug console is RCE |
 | `site:{domain} ("Traceback (most recent call last)" OR "Whitelabel Error Page" OR "Server Error in '/' Application" OR "at java.lang")` | stack traces: framework, versions, paths |
 | `site:openbugbounty.org inurl:reports intext:"{domain}"` | XSS and redirects already found by others: check whether they are fixed |
+| `site:{domain} inurl:token= (inurl:reset OR inurl:verify OR inurl:confirm OR inurl:invite_code=)` | reset, confirm and invite links indexed by Google (paid pattern): test whether still valid, report, never use |
+| `site:{domain} ext:map intext:sourcesContent` | source maps with original source: download, mine for secrets and routes |
+| `site:{domain} ext:har intext:"Authorization"` | HAR files with live tokens: validate once, stop |
+| `site:{domain} (ext:tfstate OR ext:tfvars)` | Terraform state and variables: resource IDs and keys, stop at proof |
+
+**Advanced chained (low noise; more in `dork-library` sections 1 and 6)**
+
+| Query | A hit means / next |
+|---|---|
+| `site:{domain} inurl:"X-Amz-Signature=" OR inurl:"GoogleAccessId=" OR inurl:"sv=" inurl:"sig="` | signed storage URLs indexed: check expiry and permissions (`sp=`), stop |
+| `site:{domain} inurl:"code=" inurl:"state=" inurl:callback -inurl:error` | OAuth callbacks with codes in the index: report only if still redeemable |
+| `site:{domain} ext:env intext:"APP_ENV=production" intext:"DB_HOST=" -intext:"your_" -intext:"example"` | real production env file: validate reachability only, stop |
+| `site:{domain} intext:"Werkzeug Debugger" OR intext:"You're seeing this error because you have DEBUG = True"` | live debug console or page: report, never use the console |
+| `site:{domain} inurl:/actuator/env OR inurl:/actuator/heapdump OR inurl:/actuator/configprops` | Spring Actuator: read property names, never download a heap dump |
+| `site:notion.site OR site:airtable.com/shr OR site:app.box.com/s "{brand}" internal` | SaaS share links of the target: read the first screen, stop |
+| `site:{domain} ext:map intext:"sourcesContent" intext:"apiKey" OR intext:"secret"` | source maps embedding secrets: download once, grep |
+| `https://web.archive.org/cdx/search/cdx?url=*.{domain}/*&output=text&fl=original&collapse=urlkey&filter=original:.*\.(sql\|bak\|zip\|env\|pem)$&filter=statuscode:200` | archived backups and keys that once returned 200: check live copy |
 
 **Exposure by IP**: `rip <IP>` for each origin IP (not a CDN) lists the other
 sites it hosts (virtual hosts: confirm ownership before testing them).

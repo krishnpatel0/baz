@@ -32,6 +32,7 @@ from baz.tools.agents_graph.tools import (
 )
 from baz.tools.browser import browser_tools
 from baz.tools.coverage.tools import list_coverage, record_coverage, update_coverage
+from baz.tools.dork_search.tool import dork_search
 from baz.tools.finish.tool import finish_scan
 from baz.tools.knowledge import (
     get_disclosed_report,
@@ -728,6 +729,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     list_coverage,
     web_search,
     web_get_contents,
+    dork_search,
     create_vulnerability_report,
     create_dependency_report,
     update_vulnerability_report,
