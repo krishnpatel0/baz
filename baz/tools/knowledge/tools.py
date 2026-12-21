@@ -63,7 +63,11 @@ async def search_disclosed_reports(
     program: str = "",
     limit: int = 5,
 ) -> str:
-    """Search thousands of real, publicly disclosed HackerOne reports.
+    """Search ~11k real disclosed bug-bounty reports and researcher write-ups.
+
+    Full-text HackerOne reports plus research notes from other platforms and
+    blogs (Intigriti, Bugcrowd, YesWeHack, cloud, Android and sandbox-escape
+    research; their ids start with ``ext-``).
 
     Use it to learn how a bug class was actually found and proven on real
     programs: which parameter or feature was vulnerable, what the payload or
@@ -80,12 +84,17 @@ async def search_disclosed_reports(
         query: Free text — feature, parameter, technology or technique, e.g.
             "password reset token host header", "graphql batching rate limit",
             "s3 bucket takeover cname".
-        vuln_class: Optional Baz class to restrict to, e.g. xss, idor,
-            access_control, account_takeover, ssrf, sql_injection, rce, ssti,
-            path_traversal, open_redirect, information_disclosure,
-            business_logic, request_smuggling, cache_poisoning, race_conditions,
-            cors, csrf, oauth, saml, jwt, graphql, subdomain_takeover,
-            file_upload, xxe, deserialization. Empty searches every class.
+        vuln_class: Optional class to restrict to. The library's classes:
+            xss, information_disclosure, access_control, idor,
+            business_logic, authentication (JWT, OAuth, SAML, MFA, sessions),
+            account_takeover, rce, ssrf, sql_injection, path_traversal,
+            open_redirect, csrf, clickjacking, header_injection,
+            request_smuggling, cache_poisoning, cors, race_conditions,
+            deserialization, xxe, file_upload, subdomain_takeover, graphql,
+            ldap_injection, crypto, denial_of_service, memory_safety,
+            misconfiguration, cloud, android, sandbox_escape. Empty searches
+            every class; a class with no match falls back to all classes.
+            Free text usually beats the filter.
         program: Optional program name filter (substring), e.g. "shopify".
         limit: Number of reports, 1-10 (default 5).
     """
@@ -98,6 +107,19 @@ async def search_disclosed_reports(
     )
     if hits is None:
         return store.NOT_BUILT
+    if not hits and vuln_class:
+        # Many classes are filed under a broader one (jwt under authentication):
+        # an empty filtered search retries across every class.
+        hits = await asyncio.to_thread(
+            store.search_reports,
+            query,
+            vuln_class=None,
+            program=program or None,
+            limit=max(1, min(limit, 10)),
+        )
+        if hits is None:
+            return store.NOT_BUILT
+        return _format_reports(hits or [], query, "")
     return _format_reports(hits, query, vuln_class)
 
 
@@ -110,7 +132,8 @@ async def get_disclosed_report(ctx: RunContextWrapper, report_id: str) -> str:
     argument.
 
     Args:
-        report_id: The numeric id (e.g. "1069854") or the report URL.
+        report_id: The id from a search hit (e.g. "1069854" or "ext-effa50552c34")
+            or the report URL.
     """
     report = await asyncio.to_thread(store.get_report, report_id)
     if report is None:

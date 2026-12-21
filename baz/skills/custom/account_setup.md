@@ -180,7 +180,7 @@ login is captured once and shared:
   Logged in → carry on. That works across agents and across scans and resumes.
 - **Inside one scan**, a named context is shared by every agent: a tab opened with
   `isolatedContext="attacker"` is already logged in if anyone logged in there.
-- **Scripts and API work** (curl, Python, `repeat_request`, `send_request`) take
+- **Scripts and API work** (curl, Python, `repeat_request`) take
   `cookie_header` and `headers` from `use`; never log in from a script.
 - **Only when `use` lands on the login page** is the session dead: `mark` it
   `expired`, log in once (one agent, in that context), `save` again, and tell the

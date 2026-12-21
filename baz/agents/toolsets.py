@@ -38,27 +38,11 @@ REPORT_TOOLS = frozenset(
         "reporting_guide",
     }
 )
-_NO_REPORT_SKILLS = frozenset(
-    {
-        "reconnaissance/asset_discovery",
-        "reconnaissance/hidden_surface",
-        "reconnaissance/osint_org",
-        "reconnaissance/search_dorks",
-        "reconnaissance/shodan",
-        "reconnaissance/version_hunting",
-        "reconnaissance/parameter_discovery",
-        "reconnaissance/vhost_and_visual_recon",
-        "reconnaissance/javascript_analysis",
-        "tooling/subfinder",
-        "tooling/httpx",
-        "tooling/naabu",
-        "tooling/nmap",
-        "tooling/katana",
-        "tooling/ffuf",
-        "custom/shared_memory",
-        "custom/account_setup",
-    }
-)
+# Only the account and shared-memory agents never file. Recon, dork and
+# hidden-surface agents keep the report tools: an exposed .env with live keys or
+# an unauthenticated admin panel is a finding, and handing it to another agent
+# loses time and detail.
+_NO_REPORT_SKILLS = frozenset({"custom/shared_memory", "custom/account_setup"})
 
 PROXY_TOOLS = frozenset(
     {
@@ -81,12 +65,9 @@ _NO_BROWSER_SKILLS = frozenset(
         "reconnaissance/infrastructure_lifecycle",
         "reconnaissance/origin_and_waf",
         "reconnaissance/osint_org",
-        "reconnaissance/search_dorks",
         "reconnaissance/secret_validation",
         "reconnaissance/version_hunting",
-        "reconnaissance/parameter_discovery",
         "reconnaissance/shodan",
-        "reconnaissance/hidden_surface",
         "custom/dependency_cve_scanning",
         "custom/source_aware_sast",
         "custom/npx_confusion",
@@ -176,8 +157,16 @@ def _category(skill: str) -> str:
     return skill.split("/", 1)[0] if "/" in skill else ""
 
 
+# Skills inside a "no browser / no proxy" category that still work a web front
+# end: dApps and wallets are web apps.
+_WEB_FRONT_END_SKILLS = frozenset({"web3/web3_offchain"})
+
+
 def _all_outside(skills: list[str], categories: frozenset[str], names: frozenset[str]) -> bool:
-    return bool(skills) and all(_category(s) in categories or s in names for s in skills)
+    return bool(skills) and all(
+        (_category(s) in categories or s in names) and s not in _WEB_FRONT_END_SKILLS
+        for s in skills
+    )
 
 
 def _any_inside(skills: list[str], categories: frozenset[str], names: frozenset[str]) -> bool:

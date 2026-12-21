@@ -56,15 +56,22 @@ def test_sqli_child_keeps_browser_and_proxy() -> None:
     assert {"create_vulnerability_report", "reporting_guide"} <= names
 
 
-def test_recon_child_files_nothing_and_skips_browser_guide() -> None:
+def test_recon_child_can_file_but_skips_the_browser() -> None:
+    # Recon finds real bugs (a live .env, an open admin panel): it files them itself.
     agent = build_baz_agent(
         name="x", skills=["asset_discovery", "subfinder", "httpx"], is_root=False
     )
     names = _names(agent)
-    assert "create_vulnerability_report" not in names
-    assert "reporting_guide" not in names
+    assert "create_vulnerability_report" in names
     assert "browser_navigate" not in names
     assert "create_note" in names
+
+
+def test_dork_and_account_children() -> None:
+    dork = _names(build_baz_agent(name="d", skills=["search_dorks"], is_root=False))
+    assert "browser_navigate" in dork  # dork_search's browser fallback needs it
+    account = _names(build_baz_agent(name="a", skills=["account_setup"], is_root=False))
+    assert "create_vulnerability_report" not in account
 
 
 def test_report_tools_are_slim_and_the_guide_is_full() -> None:
