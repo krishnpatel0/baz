@@ -49,6 +49,8 @@ from baz.report.writer import render_vulnerability_md, write_vulnerabilities
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 def _png() -> bytes:
     buf = io.BytesIO()
@@ -604,13 +606,16 @@ def test_exchange_filter_targets_the_finding_endpoint() -> None:
     assert exchange_filter('evil" OR 1', None) is None
 
 
-def test_impact_sample_keeps_twenty_records_and_counts_sensitive_fields(tmp_path: Path) -> None:
+def test_impact_sample_previews_five_and_writes_all_to_a_file(tmp_path: Path) -> None:
     records = [{"id": i, "full_name": f"U{i}", "email": f"u{i}@corp.example"} for i in range(50)]
     evidence = capture_impact(tmp_path, records, total_seen=5000)
     assert evidence is not None
     body = json.loads((tmp_path / evidence.note).read_text(encoding="utf-8"))
-    assert len(body["records"]) == 20
-    assert body["_sensitive_fields"]["email"] == 20
+    assert len(body["records"]) == 5
+    assert body["_sensitive_fields"]["email"] == 5
+    full = tmp_path / body["_full_data"]["file"]
+    assert body["_full_data"]["records"] == 50
+    assert full.read_text(encoding="utf-8").count("\n") == 51
 
 
 def test_oversized_impact_sample_stays_valid_json(tmp_path: Path) -> None:
@@ -738,7 +743,7 @@ def test_open_redirect_filing_names_the_missing_shots(tmp_path: Path) -> None:
     bundle = open_bundle(tmp_path, "vuln-0003", "Open redirect")
     only_cmd = [StepResult(number=1, title="t", kind="command", ok=True, observed="200 OK")]
     [warning] = class_evidence_warnings(bundle, only_cmd, title="Open Redirect in /go", cwe=None)
-    assert "Location:" in warning and "browser" in warning
+    assert "Location:" in warning and "screenshot" in warning
     complete = [
         StepResult(
             number=1,
@@ -836,3 +841,76 @@ def test_long_titles_are_refused_with_the_format() -> None:
     )
     [error] = _validate_title(long)
     assert "80 or fewer" in error
+
+
+def test_live_screenshot_and_history_exchange_are_not_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from baz.evidence import gather  # noqa: PLC0415
+
+    async def fake_fetch(exchange_id: str) -> tuple[str, str]:
+        assert exchange_id == "req-42"
+        return (
+            "GET /go?next=https://evil.example HTTP/1.1\r\nHost: t.example",
+            "HTTP/1.1 302 Found\r\nLocation: https://evil.example",
+        )
+
+    monkeypatch.setattr(gather, "fetch_exchange", fake_fetch)
+    session = SandboxStub(files={"/workspace/evidence/alert.png": _png()})
+    bundle = open_bundle(tmp_path, "vuln-0008", "redirect")
+    steps = [
+        {"kind": "exchange", "title": "302 to attacker", "id": "req-42", "expect": "evil.example"},
+        {
+            "kind": "screenshot",
+            "title": "victim lands on attacker page",
+            "path": "/workspace/evidence/alert.png",
+            "url": "https://evil.example/",
+        },
+    ]
+    sent, shot = asyncio.run(capture_steps(bundle, steps, sandbox_session=session))
+    assert sent.ok and "Location: https://evil.example" in sent.observed
+    assert shot.ok and shot.url == "https://evil.example/"
+    assert _is_png((bundle.root / sent.artifacts[0]["file"]).read_bytes())
+    assert _is_png((bundle.root / shot.artifacts[0]["file"]).read_bytes())
+    assert not any("timeout" in c or "curl" in c for c in session.commands)  # nothing re-run
+
+
+def test_large_leak_keeps_five_in_report_and_all_in_a_separate_file(tmp_path: Path) -> None:
+    rows = [{"id": i, "email": f"u{i}@corp.example", "phone": f"+1555{i:07d}"} for i in range(700)]
+    session = SandboxStub(files={"/workspace/out/users.json": json.dumps({"data": rows}).encode()})
+    bundle = open_bundle(tmp_path / "vulnerabilities", "vuln-0009", "PII leak")
+    [result] = asyncio.run(
+        capture_steps(
+            bundle,
+            [{"kind": "file", "title": "export", "path": "/workspace/out/users.json"}],
+            sandbox_session=session,
+        )
+    )
+    assert result.ok
+    bundle.seal({"id": "vuln-0009"})
+    curate_for_submission(bundle.root)
+    assert (bundle.root / "users.json").is_file()  # the exploit's own file, all 700
+    assert not list(bundle.root.glob("*-full.*"))  # not duplicated
+    md = render_vulnerability_md(
+        {"id": "vuln-0009", "title": "PII leak", "evidence_bundle": str(bundle.root)}
+    )
+    assert "u4@corp.example" in md and "u5@corp.example" not in md
+    assert "all 700 records the exploit returned are in [`users.json`]" in md
+
+
+def test_folder_keeps_impact_data_and_outputs_but_not_raw_http(tmp_path: Path) -> None:
+    bundle = open_bundle(tmp_path / "vulnerabilities", "vuln-0010", "x")
+    root = bundle.root
+    for name, kind in (
+        ("01-leak-request.http", "http"),
+        ("session.har", "file"),
+        ("export.xlsx", "file"),
+        ("01-users-preview.json", "impact"),
+        ("users.json", "file"),
+    ):
+        (root / name).write_text("x", encoding="utf-8")
+        bundle.register(root / name, kind=kind, label=name, step=1)
+    bundle.seal({"id": "vuln-0010"})
+    curate_for_submission(root)
+    kept = sorted(p.name for p in root.iterdir())
+    assert kept == ["01-users-preview.json", "export.xlsx", "users.json"]

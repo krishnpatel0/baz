@@ -258,6 +258,22 @@ def render_http_pair(
 # -- browser -----------------------------------------------------------------------
 
 
+def render_captured(data: bytes, *, title: str, url: str = "") -> bytes:
+    """A screenshot the agent took live: kept as-is, framed like the others.
+
+    With a ``url`` it gets the same address bar as a harness browser capture;
+    either way it is scaled to the common width and captioned.
+    """
+    with Image.open(io.BytesIO(data)) as raw:  # raises on anything not an image
+        image = raw.convert("RGB")
+    if url:
+        return render_browser(data, url=url, title=title)
+    if image.width != IMAGE_WIDTH:
+        height = max(1, round(image.height * IMAGE_WIDTH / image.width))
+        image = image.resize((IMAGE_WIDTH, height), Image.Resampling.LANCZOS)
+    return _png(_caption(image, title, f"captured live while reproducing · {_stamp()}"))
+
+
 def render_browser(
     screenshot: bytes | None,
     *,

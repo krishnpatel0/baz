@@ -242,8 +242,13 @@ class EvidenceNeed:
     """Whether the passing steps / folder already show it."""
 
 
+_SAME_PROOF = {"http": {"http", "exchange"}, "browser": {"browser", "screenshot"}}
+
+
 def _passing(results: list[StepResult], kind: str | None = None) -> list[StepResult]:
-    return [r for r in results if r.ok and (kind is None or r.kind == kind)]
+    """Passing steps; a history exchange counts as `http`, a live shot as `browser`."""
+    kinds = _SAME_PROOF.get(kind or "", {kind})
+    return [r for r in results if r.ok and (kind is None or r.kind in kinds)]
 
 
 def _seen(results: list[StepResult], pattern: str, kind: str | None = None) -> bool:
@@ -278,7 +283,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 ),
             ),
             EvidenceNeed(
-                "a `browser` step that opens the crafted link and lands on the attacker "
+                "a `screenshot` step that opens the crafted link and lands on the attacker "
                 "domain, with the address bar showing it",
                 lambda r, _f: bool(_passing(r, "browser")),
             ),
@@ -294,7 +299,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
             ),
             EvidenceNeed(
-                "a `browser` step on the victim-side page whose `script` reads proof of "
+                "a `screenshot` step on the victim-side page whose `script` reads proof of "
                 "execution (e.g. `() => window.__xss_marker || document.title`), with the "
                 "page and address bar visible",
                 lambda r, _f: bool(_passing(r, "browser")),
@@ -378,7 +383,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda _r, f: any(name.endswith((".html", ".htm")) for name in f),
             ),
             EvidenceNeed(
-                "a `browser` step where the victim's logged-in browser opens that page, then "
+                "a `screenshot` step where the victim's logged-in browser opens that page, then "
                 "a step showing the victim's account changed",
                 lambda r, _f: bool(_passing(r, "browser")) and len(_passing(r)) >= 2,
             ),
@@ -395,7 +400,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda r, _f: _seen(r, r"access-control-allow-origin:\s*https?://"),
             ),
             EvidenceNeed(
-                "a `browser` step on an attacker-origin page whose script fetches the data "
+                "a `screenshot` step on an attacker-origin page whose script fetches the data "
                 "with credentials and prints it",
                 lambda r, _f: bool(_passing(r, "browser")),
             ),
@@ -411,7 +416,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda r, _f: bool(_passing(r, "http") or _passing(r, "command")),
             ),
             EvidenceNeed(
-                "the end state: a `browser` step logged in as the victim account (its "
+                "the end state: a `screenshot` step logged in as the victim account (its "
                 "email/name visible), or the victim's profile API returning to the attacker",
                 lambda r, _f: bool(_passing(r, "browser")) or len(_passing(r)) >= 3,
             ),
@@ -441,7 +446,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda r, _f: _seen(r, r"\bdig\b|cname|nslookup|host ", "command"),
             ),
             EvidenceNeed(
-                "a `browser` step on the subdomain serving your own harmless claim page",
+                "a `screenshot` step on the subdomain serving your own harmless claim page",
                 lambda r, _f: bool(_passing(r, "browser")),
             ),
         ),
@@ -455,7 +460,7 @@ CLASS_EVIDENCE: tuple[tuple[str, str, tuple[EvidenceNeed, ...]], ...] = (
                 lambda _r, f: any(name.endswith((".html", ".htm")) for name in f),
             ),
             EvidenceNeed(
-                "a `browser` step showing the target framed inside the attacker page with "
+                "a `screenshot` step showing the target framed inside the attacker page with "
                 "the sensitive button under the decoy",
                 lambda r, _f: bool(_passing(r, "browser")),
             ),

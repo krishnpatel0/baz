@@ -27,6 +27,7 @@ bypass, the blocked origin) — triagers trust a finding that shows both sides.
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import re
@@ -35,7 +36,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from baz.evidence import render
+from baz.evidence import gather, render
 from baz.evidence.gather import read_any_from_sandbox, safe_name
 
 
@@ -45,7 +46,10 @@ MAX_STEPS = 10
 STEP_TIMEOUT_SECONDS = 90
 EXCERPT_LINES = 24
 TEXT_LIMIT = 400_000
-KINDS = ("command", "http", "browser", "file")
+KINDS = ("command", "http", "browser", "file", "exchange", "screenshot")
+LIVE_KINDS = ("exchange", "screenshot")
+"""Kinds taken from what already happened, never re-run: a request/response from
+the proxy history, and a screenshot the agent took at the moment of the bug."""
 
 _SCRIPT_PATH = re.compile(
     r"(?<![\w/])((?:/workspace|/tmp|/home/pentester)/[\w./-]+\.(?:py|sh|js|rb|go|php))"
@@ -115,7 +119,13 @@ def normalize_steps(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
         if kind not in KINDS:
             errors.append(f"step {index}: kind must be one of {', '.join(KINDS)}")
             continue
-        needed = {"command": "command", "http": "request", "file": "path"}.get(kind)
+        needed = {
+            "command": "command",
+            "http": "request",
+            "file": "path",
+            "exchange": "id",
+            "screenshot": "path",
+        }.get(kind)
         if needed and not str(step.get(needed) or "").strip():
             errors.append(f"step {index} ({kind}): '{needed}' is required")
             continue
@@ -156,6 +166,10 @@ async def capture_steps(
                 await _run_http(bundle, step, result, sandbox_session)
             elif result.kind == "browser":
                 await _run_browser(bundle, step, result, browser_runtime, agent_id)
+            elif result.kind == "exchange":
+                await _from_exchange(bundle, step, result)
+            elif result.kind == "screenshot":
+                await _from_screenshot(bundle, step, result, sandbox_session)
             else:
                 await _copy_file(bundle, step, result, sandbox_session)
         except Exception as exc:
@@ -192,9 +206,7 @@ async def _run_command(bundle: Any, step: dict[str, Any], result: StepResult, se
         workdir = f"{STAGE_ROOT}/{folder}"
         prompt = f"pentester@baz-sandbox:~/{folder}$ "
         for sandbox_path, name, _ in staged:
-            command = re.sub(
-                rf"(?<![\w/]){re.escape(sandbox_path)}(?![\w./-])", name, command
-            )
+            command = re.sub(rf"(?<![\w/]){re.escape(sandbox_path)}(?![\w./-])", name, command)
     result.command = command
     result.scripts = [[sandbox_path, name] for sandbox_path, name, _ in staged]
     wrapped = (
@@ -474,6 +486,70 @@ async def _run_browser(
     _attach(bundle, f"{stem}.png", image, "screenshot", result, result.shows or "browser")
 
 
+# -- live: proxy history and screenshots taken while reproducing ------------------------
+
+
+async def _from_exchange(bundle: Any, step: dict[str, Any], result: StepResult) -> None:
+    """Render a request/response the agent already sent, from the proxy history."""
+    exchange_id = str(step["id"]).strip()
+    request_text, response_text = await gather.fetch_exchange(exchange_id)
+    if not request_text or not response_text:
+        result.error = f"proxy exchange {exchange_id} has no recorded request/response"
+        return
+    request_text = request_text.replace("\r\n", "\n").strip()
+    response_text = response_text.replace("\r\n", "\n").strip()
+    result.request = request_text
+    result.url = request_text.split("\n", 1)[0]
+    if result.expect is not None:
+        result.ok = _passed(response_text, result.expect, None)
+    else:
+        status = re.match(r"HTTP/[\d.]+\s+(\d+)", response_text)
+        result.ok = status is not None and status.group(1)[0] in "23"
+    result.observed = excerpt(response_text, result.expect)
+    image = render.render_http_pair(
+        request_text[:TEXT_LIMIT],
+        response_text[:TEXT_LIMIT],
+        title=f"Step {result.number} · {result.title}",
+        expect=result.expect,
+    )
+    stem = _stem(result)
+    _attach(
+        bundle, f"{stem}.png", image, "screenshot", result, result.shows or "request and response"
+    )
+
+
+async def _from_screenshot(
+    bundle: Any, step: dict[str, Any], result: StepResult, session: Any
+) -> None:
+    """Attach a screenshot the agent took live, at the moment the bug showed."""
+    path = str(step["path"]).strip()
+    result.path = path
+    data = await read_any_from_sandbox(session, path)
+    if not data:
+        result.error = f"could not read {path} in the sandbox"
+        return
+    try:
+        image = render.render_captured(
+            data,
+            title=f"Step {result.number} · {result.title}",
+            url=str(step.get("url") or ""),
+        )
+    except (OSError, ValueError):
+        result.error = f"{path} is not a readable image"
+        return
+    result.url = str(step.get("url") or "")
+    result.ok = True
+    result.observed = result.shows or "screenshot taken live while reproducing"
+    _attach(
+        bundle,
+        f"{_stem(result)}.png",
+        image,
+        "screenshot",
+        result,
+        result.shows or "captured live while reproducing",
+    )
+
+
 # -- file --------------------------------------------------------------------------------
 
 
@@ -491,6 +567,7 @@ async def _copy_file(bundle: Any, step: dict[str, Any], result: StepResult, sess
         result.expect is None
         or result.expect.lower() in data[:TEXT_LIMIT].decode("utf-8", errors="replace").lower()
     )
+    before = {capture.path for capture in bundle.captures}
     _attach(
         bundle,
         name,
@@ -500,6 +577,51 @@ async def _copy_file(bundle: Any, step: dict[str, Any], result: StepResult, sess
         result.shows or summary or "exploit output file",
         numbered=False,
     )
+    attached = next((c.path for c in bundle.captures if c.path not in before), name)
+    records = parse_records(name, data)
+    if records and len(records) > 1:
+        # Exposed data: the exploit's own file is the full data handed over;
+        # the report gets a short preview of it to print.
+        stem = re.sub(r"[^a-z0-9]+", "-", name.rsplit(".", 1)[0].lower()).strip("-") or "data"
+        sample = bundle.record_impact(
+            records,
+            label=f"{stem}-preview",
+            total_seen=int(step.get("total_seen") or 0) or None,
+            full_file=attached,
+        )
+        if sample:
+            result.artifacts.append({"file": sample, "caption": "preview of the exposed records"})
+
+
+def parse_records(name: str, data: bytes) -> list[dict[str, Any]] | None:
+    """Rows of a data file the exploit produced (JSON, JSON Lines or CSV), if any.
+
+    For JSON, a top-level array of objects, or the first array of objects found
+    one level down (``{"data": [...]}``, ``{"users": [...]}``).
+    """
+    lowered = name.lower()
+    text = data[:MAX_RECORDS_BYTES].decode("utf-8", errors="replace")
+    try:
+        if lowered.endswith(".csv"):
+            return [dict(row) for row in csv.DictReader(text.splitlines())] or None
+        if lowered.endswith((".jsonl", ".ndjson")):
+            rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+            return [row for row in rows if isinstance(row, dict)] or None
+        if lowered.endswith(".json"):
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                parsed = next(
+                    (v for v in parsed.values() if isinstance(v, list) and v),
+                    None,
+                )
+            if isinstance(parsed, list):
+                return [row for row in parsed if isinstance(row, dict)] or None
+    except (ValueError, csv.Error):
+        return None
+    return None
+
+
+MAX_RECORDS_BYTES = 30 * 1024 * 1024
 
 
 def summarize_file(name: str, data: bytes) -> str:

@@ -59,12 +59,16 @@ IMPACT_DIRNAME = ""
 from them, and a single empty prefix keeps those call sites identical to the
 directory-per-kind layout they replaced."""
 
-MAX_IMPACT_RECORDS = 20
-"""Records kept as impact proof. Enough to show the exposure is systematic —
-many distinct users, not one test account — while staying a sample rather than
-a copy of the breach. Pair it with ``total_seen`` for the scale."""
+MAX_IMPACT_RECORDS = 5
+"""Records in the preview sample the report prints: enough to show real data
+from several different users without turning the report into a data dump."""
+
+MAX_FULL_RECORDS = 10_000
+"""Records kept in the separate full data file handed over with the finding —
+everything the proving request(s) returned, not a bulk crawl of the target."""
 
 MAX_IMPACT_BYTES = 256 * 1024
+MAX_FULL_BYTES = 25 * 1024 * 1024
 
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
@@ -299,6 +303,9 @@ class ImpactEvidence:
     total_seen: int = 0
     redacted: bool = False
     note: str = ""
+    full_file: str = ""
+    """The separate file holding every record returned, when there were more
+    than the preview shows (``.csv`` for flat records, ``.jsonl`` otherwise)."""
 
     @property
     def truncated(self) -> bool:
@@ -312,6 +319,7 @@ def capture_impact(
     label: str = "sample-records",
     total_seen: int | None = None,
     filename: str | None = None,
+    full_file: str | None = None,
 ) -> ImpactEvidence | None:
     """Persist a bounded, marked sample of the data the exploit returned.
 
@@ -358,10 +366,59 @@ def capture_impact(
     # other artifact so the report can cite it by name and it sorts in step order.
     root.mkdir(parents=True, exist_ok=True)
     name = filename or f"{_slug(label)}.json"
-    (root / name).write_text(body + "\n", encoding="utf-8")
+
+    # Everything the exploit returned goes to its own file beside the report, so
+    # the report stays readable (a few rows) while the full exposure is handed
+    # over intact: 700 leaked records are 700 rows in a .csv, not 700 in the .md.
+    if not full_file and len(records) > len(kept):
+        full_file = write_full_data(root, records, stem=name.rsplit(".", 1)[0] + "-full")
+    payload = json.loads(body)
+    if full_file:
+        payload["_full_data"] = {"file": full_file, "records": len(records)}
+    (root / name).write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8"
+    )
 
     return ImpactEvidence(
         records=kept,
         total_seen=total_seen or len(records),
         note=name,
+        full_file=full_file or "",
     )
+
+
+def write_full_data(root: Path, records: list[Any], *, stem: str) -> str:
+    """Write every record to ``<stem>.csv`` (flat records) or ``<stem>.jsonl``.
+
+    Capped at ``MAX_FULL_RECORDS`` records and ``MAX_FULL_BYTES``; the file says
+    so in its last line when it had to stop. Returns the file name.
+    """
+    rows = list(records[:MAX_FULL_RECORDS])
+    flat = bool(rows) and all(
+        isinstance(row, dict) and all(not isinstance(value, (dict, list)) for value in row.values())
+        for row in rows
+    )
+    if flat:
+        import csv  # noqa: PLC0415
+        import io as _io  # noqa: PLC0415
+
+        columns: list[str] = []
+        for row in rows:
+            columns.extend(str(key) for key in row if str(key) not in columns)
+        buffer = _io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({str(k): "" if v is None else v for k, v in row.items()})
+        text, name = buffer.getvalue(), f"{stem}.csv"
+    else:
+        text = "\n".join(json.dumps(row, ensure_ascii=False, default=str) for row in rows) + "\n"
+        name = f"{stem}.jsonl"
+    data = text.encode("utf-8")
+    if len(data) > MAX_FULL_BYTES:
+        cut = data[:MAX_FULL_BYTES].rsplit(b"\n", 1)[0]
+        data = cut + b"\n# truncated at the size limit\n"
+    elif len(records) > len(rows):
+        data += f"# {len(records) - len(rows)} more record(s) not written\n".encode()
+    (root / name).write_bytes(data)
+    return name

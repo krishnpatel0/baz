@@ -134,6 +134,20 @@ def screenshot_label(container_path: str) -> str:
     return stem.replace("_", " ").replace("-", " ").strip() or "screenshot"
 
 
+async def fetch_exchange(exchange_id: str) -> tuple[str, str]:
+    """The raw request and response of one proxied exchange, from history."""
+    texts: list[str] = []
+    for part in ("request", "response"):
+        result = await caido_api.view_request(exchange_id, part=part)
+        raw = getattr(getattr(result, part, None), "raw", None)
+        texts.append(
+            bytes(raw).decode("utf-8", errors="replace")
+            if isinstance(raw, (bytes, bytearray))
+            else ""
+        )
+    return texts[0], texts[1]
+
+
 async def capture_http_exchange(bundle: Any, exchange_id: str) -> None:
     """Store one proxied request and its response as ``.http`` files."""
     request_result = await caido_api.view_request(exchange_id, part="request")

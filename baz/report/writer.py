@@ -419,29 +419,41 @@ def _fenced(code: str, language: str = "") -> list[str]:
     return [f"{fence}{language}", code.rstrip("\n"), fence]
 
 
-def _step_lines(step: dict[str, Any]) -> list[str]:
-    """One "Steps to Reproduce" entry: action, observed result, cited evidence."""
-    heading = f"### {step.get('number')}. {step.get('title') or 'Step'}"
-    if step.get("control"):
-        heading += " (control)"
-    lines = [heading, ""]
+def _step_action(step: dict[str, Any]) -> list[str]:
+    """What the triager does (or looks at) for one step."""
     kind = step.get("kind")
-    if kind == "http" and step.get("request"):
+    lines: list[str] = []
+    if kind in ("http", "exchange") and step.get("request"):
         lines += ["Send the following request:", "", *_fenced(str(step["request"]), "http")]
     elif kind == "command" and step.get("command"):
         lines += ["Run:", "", *_fenced(str(step["command"]), "bash")]
-    elif kind == "browser":
+    elif kind in ("browser", "screenshot"):
         if step.get("url"):
-            lines.append(f"Open `{step['url']}` in a browser.")
+            verb = "Open" if kind == "browser" else "In the browser, at"
+            lines.append(
+                f"{verb} `{step['url']}`" + (" in a browser." if kind == "browser" else ":")
+            )
+        if kind == "screenshot" and step.get("shows"):
+            lines.append(str(step["shows"]))
         if step.get("script"):
             lines += ["", "In the DevTools console of that page, run:", ""]
             lines += _fenced(str(step["script"]), "javascript")
     elif kind == "file" and step.get("path"):
         lines.append(f"The exploit wrote `{step['path']}`.")
-    lines.append("")
+    return lines
+
+
+def _step_lines(step: dict[str, Any]) -> list[str]:
+    """One "Steps to Reproduce" entry: action, observed result, cited evidence."""
+    heading = f"### {step.get('number')}. {step.get('title') or 'Step'}"
+    if step.get("control"):
+        heading += " (control)"
+    kind = step.get("kind")
+    lines = [heading, "", *_step_action(step), ""]
     observed = str(step.get("observed") or "").strip()
-    if observed:
-        lines += ["**Observed:**", "", *_fenced(observed, "http" if kind == "http" else "text"), ""]
+    if observed and kind != "screenshot":
+        language = "http" if kind in ("http", "exchange") else "text"
+        lines += ["**Observed:**", "", *_fenced(observed, language), ""]
     if not step.get("ok"):
         reason = step.get("error") or "the expected output did not appear"
         lines += [f"> Not reproduced when the harness re-ran this step: {reason}.", ""]
@@ -592,7 +604,7 @@ def _submission_steps(report: dict[str, Any]) -> list[dict[str, Any]]:
     return trimmed
 
 
-_TABLE_ROWS = 15
+_TABLE_ROWS = 5
 _TABLE_COLUMNS = 8
 _CELL_CHARS = 60
 
@@ -642,7 +654,18 @@ def _data_exposed_lines(report: dict[str, Any]) -> list[str]:
     for name, sample in samples:
         records = [r for r in sample.get("records") or [] if r is not None]
         note = str(sample.get("_note") or f"Sample of {len(records)} record(s)")
-        lines += [f"{note}. Full sample: [`{name}`]({name}).", ""]
+        raw_full = sample.get("_full_data")
+        full: dict[str, Any] = raw_full if isinstance(raw_full, dict) else {}
+        full_name = str(full.get("file") or "")
+        if full_name:
+            count = int(full.get("records") or 0)
+            lines += [
+                f"{note}. The first {min(len(records), _TABLE_ROWS)} are shown below; all "
+                f"{count:,} records the exploit returned are in [`{full_name}`]({full_name}).",
+                "",
+            ]
+        else:
+            lines += [f"{note}. Sample file: [`{name}`]({name}).", ""]
         sensitive = sample.get("_sensitive_fields")
         if isinstance(sensitive, dict) and sensitive:
             kinds = ", ".join(f"{key} ({value})" for key, value in sensitive.items())
@@ -659,8 +682,6 @@ def _data_exposed_lines(report: dict[str, Any]) -> list[str]:
             lines.append("|" + "---|" * len(columns))
             for record in dicts[:_TABLE_ROWS]:
                 lines.append("| " + " | ".join(_cell(record.get(c, "")) for c in columns) + " |")
-            if len(dicts) > _TABLE_ROWS:
-                lines.append(f"\n…and {len(dicts) - _TABLE_ROWS} more in `{name}`.")
             lines.append("")
         else:
             shown = json.dumps(records[:_TABLE_ROWS], indent=2, ensure_ascii=False, default=str)

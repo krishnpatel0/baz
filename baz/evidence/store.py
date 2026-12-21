@@ -130,8 +130,16 @@ def _submission_keep(root: Path) -> set[str]:
     return keep
 
 
+_RAW_HTTP_SUFFIXES = (".http", ".har")
+
+
 def _impact_files(root: Path) -> set[str]:
-    """Names of the finding's ``impact`` and ``file`` captures, from its sealed record."""
+    """Impact data to hand over with the report, from the finding's sealed record.
+
+    The data preview and full data file (``impact`` captures) and files the
+    exploit produced or downloaded (``file`` captures). Raw HTTP files stay
+    out: the request/response screenshots already show the exchange.
+    """
     record = bundle_record_file(root, "finding.json")
     try:
         captures = json.loads(record.read_text(encoding="utf-8"))["bundle"]["captures"]
@@ -142,7 +150,9 @@ def _impact_files(root: Path) -> set[str]:
         for capture in captures
         if isinstance(capture, dict)
         and capture.get("kind") in {"impact", "file"}
-        and not str(capture.get("path", "")).lower().endswith(tuple(_POC_SCRIPT_SUFFIXES))
+        and not str(capture.get("path", ""))
+        .lower()
+        .endswith((*_POC_SCRIPT_SUFFIXES, *_RAW_HTTP_SUFFIXES))
     }
 
 
@@ -273,8 +283,14 @@ class EvidenceBundle:
         *,
         label: str = "sample-records",
         total_seen: int | None = None,
+        full_file: str | None = None,
     ) -> str:
-        """Save proof data returned by the exploit; return its bundle-relative path."""
+        """Save proof data returned by the exploit; return its bundle-relative path.
+
+        ``full_file`` names a data file already in the folder that holds every
+        record (the exploit's own export); otherwise one is written when there
+        are more records than the preview shows.
+        """
         step = self.next_step("impact")
         filename = f"{step:02d}-{_slug(label)}.json"
         evidence = capture_impact(
@@ -283,11 +299,20 @@ class EvidenceBundle:
             label=label,
             total_seen=total_seen,
             filename=filename,
+            full_file=full_file,
         )
         if evidence is None:
             return ""
         self.record(f"impact sample saved: {evidence.note}")
         self.register(self.root / evidence.note, kind="impact", label=label, step=step)
+        if evidence.full_file and evidence.full_file != full_file:
+            self.record(f"full exposed data saved: {evidence.full_file}")
+            self.register(
+                self.root / evidence.full_file,
+                kind="impact",
+                label=f"all records returned by the exploit ({len(records):,})",
+                step=step,
+            )
         return evidence.note
 
     def capture_screenshot(
